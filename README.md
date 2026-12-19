@@ -15,7 +15,7 @@ root.mainloop()
 
 ## Modules
 
-- Foundation: `theme`, `look`, `ctl`, `tooltip`, `icons`, `imaging`, `chrome`-free
+- Foundation: `theme`, `look`, `ctl`, `tooltip`, `icons`, `imaging`
 - Controls: `buttons`, `sliders`, `search`, `indicators`, `fields`, `input`
 - Pickers: `pickers`, `lookup`
 - Data views: `grid`, `tree`, `tiles`, `duallist`, `propgrid`, `table`, `records`, `model`, `bind`, `value`, `validate`, `cells`
