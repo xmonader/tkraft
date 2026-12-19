@@ -20,12 +20,70 @@ from __future__ import annotations
 import collections
 import json as jsonlib
 import socket
+import sys
 import threading
+import time
 import tkinter as tk
 from collections.abc import Callable
 from typing import Any
 
-from .tkrad_services import _Component
+from .thread import Dispatcher
+
+
+def _fire(owner: Any, handler: Callable[..., Any] | None, *args: Any) -> None:
+    if handler is None:
+        return
+    try:
+        handler(owner, *args)
+    except Exception:  # noqa: BLE001
+        owner.master.winfo_toplevel().report_callback_exception(*sys.exc_info())
+
+
+class _Component:
+    def __init__(self, master: tk.Misc, name: str) -> None:
+        self.master, self.name = master, name
+        self._dispatcher = Dispatcher.of(master)
+        self._lock = threading.Lock()
+        self._threads: list[threading.Thread] = []
+        self._closed = False
+        self._backlog = 0
+        self._dispatcher.on_close(self.close)
+
+    def _start(self, target: Callable[..., None], *args: Any, label: str = "") -> threading.Thread:
+        thread = threading.Thread(target=target, args=args, name=f"{type(self).__name__}:{self.name}:{label}", daemon=True)
+        with self._lock:
+            self._threads = [t for t in self._threads if t.is_alive()]
+            self._threads.append(thread)
+        thread.start()
+        return thread
+
+    def _post(self, handler: Callable[..., Any] | None, *args: Any) -> None:
+        if handler is not None and not self._closed:
+            with self._lock:
+                self._backlog += 1
+            self._dispatcher.post(lambda: self._run_posted(handler, args))
+
+    def _run_posted(self, handler: Callable[..., Any], args: tuple[Any, ...]) -> None:
+        with self._lock:
+            self._backlog -= 1
+        if not self._closed:
+            _fire(self, handler, *args)
+
+    def _wait_for_the_ui(self, limit: int = 2000) -> None:
+        while self._backlog > limit and not self._closed:
+            time.sleep(0.005)
+
+    def _join(self, seconds: float = 3.0) -> None:
+        deadline = time.monotonic() + seconds
+        for thread in list(self._threads):
+            if thread is not threading.current_thread():
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    thread.join(remaining)
+
+    def close(self) -> None:
+        self._closed = True
+        self._join(0.5)
 
 FRAMINGS = ("lines", "bytes", "json")
 MAX_DATAGRAM = 65507
