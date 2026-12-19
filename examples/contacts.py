@@ -54,7 +54,7 @@ def main() -> None:
             notifier.show("Contact added", kind="success")
 
     def delete_contact() -> None:
-        selected = g.selected_rows()
+        selected = list(g.selection)
         if not selected:
             notifier.show("Select a row first", kind="warning")
             return
@@ -76,10 +76,9 @@ def main() -> None:
 
     # live search filters the model view through the grid's filter row already;
     # also keep the status updated
-    def on_select(_indices) -> None:
-        selected = g.selected_rows()
-        if selected:
-            row = table.row(selected[0])
+    def on_select(indices) -> None:
+        if indices:
+            row = table.row(indices[0])
             status.config(text=f"Selected: {row['name']} <{row['email']}>")
 
     g.on_select = on_select
