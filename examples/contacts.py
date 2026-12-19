@@ -43,15 +43,17 @@ def main() -> None:
     ttk.Label(bar, text="search").pack(side="left", padx=(0, 16))
 
     def add_contact() -> None:
-        dialog = dialogs.InputDialog(root, "New contact", [
-            {"label": "Name", "type": "text", "value": ""},
-            {"label": "Email", "type": "text", "value": ""},
-            {"label": "Phone", "type": "text", "value": ""},
-        ])
-        result = dialog.result
-        if result:
-            table.append({"name": result[0], "email": result[1], "phone": result[2]})
-            notifier.show("Contact added", kind="success")
+        name = dialogs.InputDialog(root, title="New contact", prompt="Name:", required=True).execute()
+        if name is None:
+            return
+        email = dialogs.InputDialog(root, title="New contact", prompt="Email:").execute()
+        if email is None:
+            return
+        phone = dialogs.InputDialog(root, title="New contact", prompt="Phone:").execute()
+        if phone is None:
+            return
+        table.append({"name": name, "email": email, "phone": phone})
+        notifier.show("Contact added", kind="success")
 
     def delete_contact() -> None:
         selected = list(g.selection)
@@ -61,7 +63,7 @@ def main() -> None:
         index = selected[0]
         row = table.row(index)
         if tk.messagebox.askyesno("Delete", f"Delete {row['name']}?"):
-            table.delete(index)
+            table.remove(index)
             notifier.show("Contact deleted", kind="info")
 
     ttk.Button(bar, text="Add", command=add_contact).pack(side="left", padx=4)
