@@ -329,7 +329,7 @@ def test_watchers_hear_changes(screen: tk.Tk) -> None:
     field.value = D(2024, 1, 1)
     field.value = D(2024, 1, 1)
     assert calls == [1]
-    from tkrad import tkrad_value
+    from tkraft import value as tkrad_value
 
     assert tkrad_value.read(field) == D(2024, 1, 1)
     tkrad_value.write(field, "2025-02-02")
@@ -442,7 +442,7 @@ def test_items_come_from_a_model_and_follow_it(screen: tk.Tk) -> None:
 
 
 def test_it_works_with_the_value_helpers(screen: tk.Tk) -> None:
-    from tkrad import tkrad_value
+    from tkraft import value as tkrad_value
 
     box = AutoCombobox(screen, items=FRUIT)
     tkrad_value.write(box, "grape")
