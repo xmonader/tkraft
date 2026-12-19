@@ -1,0 +1,984 @@
+"""Look, dark mode, tokens and high-DPI support for TKRad applications (standard library only).
+
+Generated projects copy this file next to the forms when the project theme is switched on. The
+IDE imports it too, for the built-in token defaults and for validating token values.
+
+A form attaches the theme once::
+
+    self.theme = theme.attach(self, app_theme.CONFIG)
+
+and user code switches it at run time::
+
+    self.theme.set_mode("dark")      # "light", "dark" or "system"
+
+Windows DPI awareness has to be set before the first Tk root exists, so generated form
+modules call :func:`enable_dpi_awareness` when they are imported.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import tkinter as tk
+import weakref
+from collections.abc import Callable
+from fractions import Fraction
+from tkinter import font as tkfont
+from tkinter import ttk
+from typing import Any
+
+MODES = ("light", "dark", "system")
+APPEARANCES = ("light", "dark")
+REFERENCE_PREFIX = "@"
+HEX_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+POLL_MS = 3000
+COLLECT_MS = 50  # how often the main thread looks for the detector's answer
+NOTEBOOK_TAB_HEIGHT = 26  # the designer's tab strip height; the notebook theme matches it
+TAB_CHROME = 8  # measured: pixels clam adds to a tab beyond its text and padding
+
+LIGHT = {
+    "window": "#f5f6f8",
+    "surface": "#ffffff",
+    "surface_alt": "#e9ecf1",
+    "text": "#1b2030",
+    "text_muted": "#566074",
+    "text_disabled": "#8c94a3",
+    "border": "#cfd5df",
+    "accent": "#2563eb",
+    "accent_hover": "#1d4fd0",
+    "accent_text": "#ffffff",
+    "danger": "#c62828",
+    "success": "#1b7f3b",
+    "warning": "#a15c00",
+}
+DARK = {
+    "window": "#16181d",
+    "surface": "#1f232b",
+    "surface_alt": "#2b303b",
+    "text": "#e7eaf0",
+    "text_muted": "#a2abbb",
+    "text_disabled": "#6a7283",
+    "border": "#3a4150",
+    "accent": "#5b9bff",
+    "accent_hover": "#7db0ff",
+    "accent_text": "#07101f",
+    "danger": "#ff6b6b",
+    "success": "#4cc57a",
+    "warning": "#f0b429",
+}
+BUILTIN_COLORS = {name: {"light": LIGHT[name], "dark": DARK[name]} for name in LIGHT}
+BUILTIN_FONTS: dict[str, dict[str, Any]] = {
+    "body": {"family": "", "size": 10, "weight": "normal", "italic": False},
+    "heading": {"family": "", "size": 14, "weight": "bold", "italic": False},
+    "caption": {"family": "", "size": 9, "weight": "normal", "italic": False},
+    "mono": {"family": "", "size": 10, "weight": "normal", "italic": False},
+}
+BUILTIN_SPACING = {"xs": 4, "sm": 8, "md": 12, "lg": 20, "xl": 32}
+FONT_WEIGHTS = ("normal", "bold")
+UI_FAMILIES = {
+    "win32": ("Segoe UI",),
+    "darwin": ("SF Pro Text", ".AppleSystemUIFont", "Helvetica Neue"),
+}
+LINUX_UI_FAMILIES = ("Inter", "Noto Sans", "Cantarell", "Ubuntu", "DejaVu Sans")
+
+# Classic Tk widgets, by Tk class: option -> colour token. These are the options the theme owns.
+COLOR_RULES: dict[str, tuple[tuple[str, str], ...]] = {
+    "Tk": (("background", "window"),),
+    "Toplevel": (("background", "window"),),
+    "Frame": (("background", "window"),),
+    "Labelframe": (("background", "window"), ("foreground", "text")),
+    "Label": (("background", "window"), ("foreground", "text"),
+              ("disabledforeground", "text_disabled")),
+    "Button": (
+        ("background", "surface_alt"), ("foreground", "text"),
+        ("activebackground", "border"), ("activeforeground", "text"),
+        ("disabledforeground", "text_disabled"),
+        ("highlightbackground", "border"), ("highlightcolor", "accent"),
+    ),
+    "Menubutton": (
+        ("background", "surface_alt"), ("foreground", "text"),
+        ("activebackground", "border"), ("activeforeground", "text"),
+        ("disabledforeground", "text_disabled"),
+        ("highlightbackground", "border"), ("highlightcolor", "accent"),
+    ),
+    "Checkbutton": (
+        ("background", "window"), ("foreground", "text"), ("selectcolor", "surface"),
+        ("activebackground", "window"), ("activeforeground", "text"),
+        ("disabledforeground", "text_disabled"),
+    ),
+    "Radiobutton": (
+        ("background", "window"), ("foreground", "text"), ("selectcolor", "surface"),
+        ("activebackground", "window"), ("activeforeground", "text"),
+        ("disabledforeground", "text_disabled"),
+    ),
+    "Entry": (
+        ("background", "surface"), ("foreground", "text"), ("insertbackground", "text"),
+        ("selectbackground", "accent"), ("selectforeground", "accent_text"),
+        ("disabledbackground", "surface_alt"), ("readonlybackground", "surface_alt"),
+        ("disabledforeground", "text_disabled"),
+        ("highlightbackground", "border"), ("highlightcolor", "accent"),
+    ),
+    "Spinbox": (
+        ("background", "surface"), ("foreground", "text"), ("insertbackground", "text"),
+        ("selectbackground", "accent"), ("selectforeground", "accent_text"),
+        ("disabledbackground", "surface_alt"), ("readonlybackground", "surface_alt"),
+        ("disabledforeground", "text_disabled"), ("buttonbackground", "surface_alt"),
+        ("highlightbackground", "border"), ("highlightcolor", "accent"),
+    ),
+    "Text": (
+        ("background", "surface"), ("foreground", "text"), ("insertbackground", "text"),
+        ("selectbackground", "accent"), ("selectforeground", "accent_text"),
+        ("highlightbackground", "border"), ("highlightcolor", "accent"),
+    ),
+    "Listbox": (
+        ("background", "surface"), ("foreground", "text"),
+        ("selectbackground", "accent"), ("selectforeground", "accent_text"),
+        ("disabledforeground", "text_disabled"),
+        ("highlightbackground", "border"), ("highlightcolor", "accent"),
+    ),
+    "Canvas": (
+        ("background", "surface"), ("highlightbackground", "border"),
+        ("highlightcolor", "accent"), ("selectbackground", "accent"),
+        ("selectforeground", "accent_text"),
+    ),
+    "Scale": (
+        ("background", "window"), ("foreground", "text"), ("troughcolor", "border"),
+        ("activebackground", "accent"), ("highlightbackground", "window"),
+    ),
+    "Menu": (
+        ("background", "surface"), ("foreground", "text"),
+        ("activebackground", "accent"), ("activeforeground", "accent_text"),
+        ("disabledforeground", "text_disabled"), ("selectcolor", "accent"),
+    ),
+}
+# Sizes the theme sets once, in design pixels (scaled by the DPI factor).
+STATIC_RULES: dict[str, tuple[tuple[str, int | str], ...]] = {
+    "Button": (("relief", "flat"), ("borderwidth", 0), ("highlightthickness", 1)),
+    "Menubutton": (("relief", "flat"), ("borderwidth", 0), ("highlightthickness", 1)),
+    "Entry": (("relief", "flat"), ("borderwidth", 0), ("highlightthickness", 1)),
+    "Spinbox": (("relief", "flat"), ("borderwidth", 0), ("highlightthickness", 1)),
+    "Text": (("relief", "flat"), ("borderwidth", 0), ("highlightthickness", 1)),
+    "Listbox": (("relief", "flat"), ("borderwidth", 0), ("highlightthickness", 1)),
+    "Checkbutton": (("highlightthickness", 0),),
+    "Radiobutton": (("highlightthickness", 0),),
+    "Scale": (
+        ("relief", "flat"), ("sliderrelief", "flat"), ("borderwidth", 0),
+        ("highlightthickness", 0), ("sliderlength", 28), ("width", 14),
+    ),
+    "Menu": (("relief", "flat"), ("borderwidth", 0)),
+}
+SCALED_STATIC = {"borderwidth", "highlightthickness", "sliderlength", "width"}
+
+
+def _database_name(option: str) -> str:
+    """The option-database spelling of a widget option (``selectbackground`` -> ``selectBackground``)."""
+    return re.sub(
+        r"(?<=.)(background|foreground|color|thickness|width|length|relief)$",
+        lambda match: match.group(1).capitalize(),
+        option,
+    )
+
+
+def ring(widget: tk.Misc, colour: str) -> bool:
+    """Swap a 3D relief for a flat ring of ``colour``; False when there is no border to draw."""
+    relief = str(widget.cget("relief"))
+    width = int(float(str(widget.cget("borderwidth"))))
+    if relief == "flat" or width <= 0:
+        return False
+    widget.configure(
+        relief="flat", borderwidth=0, highlightthickness=width,
+        highlightbackground=colour, highlightcolor=colour,
+    )
+    return True
+
+
+class ThemeError(ValueError):
+    """A theme configuration or token is invalid."""
+
+
+def is_reference(value: object) -> bool:
+    """Whether a property value is a token reference such as ``@accent``."""
+    return isinstance(value, str) and value.startswith(REFERENCE_PREFIX) and len(value) > 1
+
+
+def reference_name(value: str) -> str:
+    return value[len(REFERENCE_PREFIX):]
+
+
+def merged_tokens(config: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Built-in tokens with the project's overrides and additions applied.
+
+    Returns ``{"colors": ..., "fonts": ..., "spacing": ...}``; colours map to
+    ``{"light": ..., "dark": ...}``.
+    """
+    config = config or {}
+    colors = {name: dict(pair) for name, pair in BUILTIN_COLORS.items()}
+    for name, pair in config.get("colors", {}).items():
+        colors[name] = {**colors.get(name, {}), **pair}
+    fonts = {name: dict(spec) for name, spec in BUILTIN_FONTS.items()}
+    for name, spec in config.get("fonts", {}).items():
+        fonts[name] = {**fonts.get(name, BUILTIN_FONTS["body"]), **spec}
+    spacing = {**BUILTIN_SPACING, **config.get("spacing", {})}
+    return {"colors": colors, "fonts": fonts, "spacing": spacing}
+
+
+def contrast_ratio(first: str, second: str) -> float:
+    """WCAG contrast ratio of two ``#rrggbb`` colours (1 to 21)."""
+
+    def luminance(color: str) -> float:
+        digits = color.lstrip("#")
+        if len(digits) == 3:
+            digits = "".join(character * 2 for character in digits)
+        channels = [int(digits[index:index + 2], 16) / 255 for index in (0, 2, 4)]
+        linear = [
+            value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+            for value in channels
+        ]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+# ---- Windows DPI awareness -------------------------------------------------------------
+
+
+def enable_dpi_awareness(platform: str | None = None, windll: Any = None) -> bool:
+    """Make the process DPI aware on Windows; do nothing elsewhere.
+
+    Must run before the first Tk root is created, or Windows keeps bitmap-scaling the window.
+    ``platform`` and ``windll`` exist so the branches can be tested off Windows. Returns whether
+    awareness is now set.
+    """
+    if (sys.platform if platform is None else platform) != "win32":
+        return False
+    if windll is None:
+        import ctypes
+
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return False
+    try:
+        windll.shcore.SetProcessDpiAwareness(1)  # system DPI aware: what Tk 8.6 supports
+        return True
+    except OSError:
+        # E_ACCESSDENIED: awareness was already set (manifest or an earlier call), which is fine.
+        return True
+    except AttributeError:
+        pass  # Windows 7 and older: no shcore.dll function, use the older call
+    try:
+        return bool(windll.user32.SetProcessDPIAware())
+    except (AttributeError, OSError):
+        return False
+
+
+def _xft_dpi(display: str = "") -> float | None:
+    """The X server's Xft.dpi resource, which desktop environments set for HiDPI screens."""
+    try:
+        result = subprocess.run(
+            ["xrdb", *(["-display", display] if display else []), "-query"], capture_output=True, text=True, timeout=2, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"^Xft\.dpi:\s*([0-9.]+)", result.stdout, re.MULTILINE)
+    return float(match.group(1)) if match else None
+
+
+def detect_scale(root: tk.Misc) -> float:
+    """The DPI scale factor: 1.0 is 96 dpi, 2.0 is 192 dpi.
+
+    ``TKRAD_SCALE`` overrides everything (useful for testing and for users who want a size).
+    """
+    override = os.environ.get("TKRAD_SCALE", "").strip()
+    if override:
+        try:
+            value = float(override)
+        except ValueError as error:
+            raise ThemeError(f"TKRAD_SCALE must be a number, not {override!r}") from error
+        if not 0.5 <= value <= 4:
+            raise ThemeError(f"TKRAD_SCALE must be between 0.5 and 4, not {override!r}")
+        return value
+    if sys.platform == "win32":
+        value = root.winfo_fpixels("1i") / 96
+    elif sys.platform == "darwin":
+        return 1.0  # Tk on macOS works in points; the system scales them
+    else:
+        dpi = _xft_dpi(str(root.winfo_screen()))
+        gdk = os.environ.get("GDK_SCALE", "").strip()
+        if dpi:
+            value = dpi / 96
+        elif gdk.isdigit():
+            value = float(gdk)
+        else:
+            # No desktop setting: use what the X server reports (Tk's own idea of the screen's
+            # dpi, which is 96 on most setups and 192 on a display started with -dpi 192).
+            # Never below 1.0, so a server that reports a low dpi does not shrink the app, and
+            # in quarter steps, because a small screen's size in millimetres is only rounded
+            # (a 640 pixel wide Xvfb reports 99 dpi, which must not scale a window by 4 percent).
+            value = max(1.0, round(root.winfo_fpixels("1i") / 96 * 4) / 4)
+    return min(4.0, max(0.5, round(value, 2)))
+
+
+def scaled(value: float, scale: float) -> int:
+    """``value`` design pixels at ``scale``, rounded half away from zero."""
+    scaled_value = value * scale
+    return int(scaled_value + 0.5) if scaled_value >= 0 else -int(-scaled_value + 0.5)
+
+
+def scale_image(image: tk.PhotoImage, scale: float) -> tk.PhotoImage:
+    """A copy of ``image`` enlarged by ``scale`` (Tk can only zoom and subsample by integers)."""
+    ratio = Fraction(scale).limit_denominator(4)
+    if ratio == 1:
+        return image
+    result = image.zoom(ratio.numerator) if ratio.numerator > 1 else image
+    if ratio.denominator > 1:
+        result = result.subsample(ratio.denominator)
+    return result
+
+
+# ---- System appearance -----------------------------------------------------------------
+
+
+def _run(command: list[str]) -> str:
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=2, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return result.stdout if result.returncode == 0 else ""
+
+
+def detect_system_mode() -> str:
+    """``"dark"`` when the operating system prefers dark apps, otherwise ``"light"``."""
+    if sys.platform == "win32":
+        import winreg
+
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            ) as key:
+                return "light" if winreg.QueryValueEx(key, "AppsUseLightTheme")[0] else "dark"
+        except OSError:
+            return "light"  # key missing on old Windows versions: they have no dark mode
+    if sys.platform == "darwin":
+        return "dark" if "dark" in _run(["defaults", "read", "-g", "AppleInterfaceStyle"]).lower() else "light"
+    if "dark" in os.environ.get("GTK_THEME", "").lower():
+        return "dark"
+    scheme = _run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"]).lower()
+    if scheme:
+        return "dark" if "dark" in scheme else "light"
+    return "dark" if "dark" in _run(
+        ["gsettings", "get", "org.gnome.desktop.interface", "gtk-theme"]
+    ).lower() else "light"
+
+
+def _set_titlebar_dark(window: tk.Misc, dark: bool) -> bool:
+    """Ask Windows 10/11 for a dark title bar. Not run off Windows; returns whether it was set."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    try:
+        window.update_idletasks()
+        handle = ctypes.windll.user32.GetParent(window.winfo_id())
+        value = ctypes.c_int(1 if dark else 0)
+        for attribute in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE, and its pre-20H1 number
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                handle, attribute, ctypes.byref(value), ctypes.sizeof(value)
+            ) == 0:
+                return True
+    except (AttributeError, OSError):
+        return False
+    return False
+
+
+# ---- Check and radio indicators (X11) -----------------------------------------------------
+
+
+def _distance_to_segments(x: float, y: float, points: list[tuple[float, float]]) -> float:
+    best = float("inf")
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        dx, dy = x2 - x1, y2 - y1
+        t = max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)))
+        best = min(best, math.hypot(x - (x1 + t * dx), y - (y1 + t * dy)))
+    return best
+
+
+def indicator_pixels(
+    size: int, shape: str, checked: bool, palette: dict[str, str]
+) -> list[list[str]]:
+    """Rows of ``#rrggbb`` colours (``""`` is transparent) for a check box or a radio button."""
+    border_width = max(1.0, size / 14)
+    accent, surface = palette["accent"], palette["surface"]
+    outline = accent if checked else palette["border"]
+    fill = accent if checked and shape == "check" else surface
+    mark = [(0.24 * size, 0.54 * size), (0.43 * size, 0.72 * size), (0.76 * size, 0.30 * size)]
+    rows: list[list[str]] = []
+    for row in range(size):
+        pixels: list[str] = []
+        for column in range(size):
+            x, y = column + 0.5, row + 0.5
+            if shape == "radio":
+                edge = math.hypot(x - size / 2, y - size / 2) - (size / 2 - 0.5)
+            else:
+                radius = size * 0.22
+                inner = size / 2 - radius
+                edge = math.hypot(max(abs(x - size / 2) - inner, 0), max(abs(y - size / 2) - inner, 0)) - radius
+            if edge > 0.5:
+                pixels.append("")
+            elif edge > -border_width:
+                pixels.append(outline)
+            elif shape == "check" and checked and _distance_to_segments(x, y, mark) < size * 0.07:
+                pixels.append(palette["accent_text"])
+            elif shape == "radio" and checked and math.hypot(x - size / 2, y - size / 2) < size * 0.2:
+                pixels.append(accent)
+            else:
+                pixels.append(fill)
+        rows.append(pixels)
+    return rows
+
+
+# ---- The theme -------------------------------------------------------------------------
+
+
+def _same_color(widget: tk.Misc, first: str, second: str) -> bool:
+    if first == second:
+        return True
+    try:
+        return widget.winfo_rgb(first) == widget.winfo_rgb(second)
+    except tk.TclError:
+        return False  # not a colour (an empty option): compared as text above
+
+
+class Theme:
+    """The theme of one Tk application: palette, fonts, DPI scale and live repainting."""
+
+    def __init__(
+        self,
+        root: tk.Tk,
+        config: dict[str, Any] | None = None,
+        detector: Callable[[], str] = detect_system_mode,
+    ) -> None:
+        config = config or {}
+        mode = config.get("mode", "system")
+        if mode not in MODES:
+            raise ThemeError(f"Theme mode must be one of {', '.join(MODES)}, not {mode!r}")
+        tokens = merged_tokens(config)
+        self.root = root
+        self.colors: dict[str, dict[str, str]] = tokens["colors"]
+        self.font_specs: dict[str, dict[str, Any]] = tokens["fonts"]
+        self.spacing: dict[str, int] = tokens["spacing"]
+        self.scale = detect_scale(root) if config.get("dpi", True) else 1.0
+        self._detector = detector
+        self._mode = mode
+        self._listeners: list[Callable[[str], None]] = []
+        self._bound: weakref.WeakKeyDictionary[tk.Misc, dict[str, str]] = (
+            weakref.WeakKeyDictionary()
+        )
+        self._fonts: dict[str, tkfont.Font] = {}
+        self._kept: weakref.WeakKeyDictionary[tk.Misc, set[str]] = weakref.WeakKeyDictionary()
+        self._indicators: weakref.WeakKeyDictionary[tk.Misc, str] = weakref.WeakKeyDictionary()
+        self._indicator_images: dict[str, tk.PhotoImage] = {}
+        self._poll_job: str | None = None
+        self._collect_job: str | None = None
+        self._worker: threading.Thread | None = None
+        self._answers: queue.Queue[tuple[int, str, BaseException | None]] = queue.Queue()
+        self._generation = 0  # bumped when an answer in flight must be ignored
+        self.appearance = self._resolve(mode)
+        self._apply_scaling()
+        self._setup_fonts()
+        self._setup_ttk()
+        self._setup_options()
+        self._style_tree(None)
+        self._schedule_poll()
+        root.bind("<Destroy>", self._on_root_destroy, add="+")
+
+    # -- modes ---------------------------------------------------------------------------
+
+    @property
+    def mode(self) -> str:
+        """The chosen mode: ``light``, ``dark`` or ``system``."""
+        return self._mode
+
+    def _resolve(self, mode: str) -> str:
+        if mode == "system":
+            detected = self._detector()
+            return detected if detected in APPEARANCES else "light"
+        return mode
+
+    def set_mode(self, mode: str) -> None:
+        """Switch to ``light``, ``dark`` or ``system`` and repaint every open window."""
+        if mode not in MODES:
+            raise ThemeError(f"Theme mode must be one of {', '.join(MODES)}, not {mode!r}")
+        self._mode = mode
+        self._cancel_poll()
+        self._change_appearance(self._resolve(mode))
+        self._schedule_poll()
+
+    def toggle(self) -> str:
+        """Flip between light and dark (leaving ``system``) and return the new mode."""
+        self.set_mode("dark" if self.appearance == "light" else "light")
+        return self._mode
+
+    def on_change(self, callback: Callable[[str], None]) -> None:
+        """Call ``callback(appearance)`` after the theme repaints, with ``light`` or ``dark``."""
+        self._listeners.append(callback)
+
+    def _schedule_poll(self) -> None:
+        if self._mode == "system" and self._poll_job is None:
+            self._poll_job = self.root.after(POLL_MS, self._poll)
+
+    def _cancel_poll(self) -> None:
+        self._generation += 1  # an answer still being fetched belongs to the old mode
+        if self._poll_job is not None:
+            self.root.after_cancel(self._poll_job)
+            self._poll_job = None
+        # _collect keeps running: it must still drain that answer and free the worker slot
+
+    def _on_root_destroy(self, event: tk.Event) -> None:
+        if event.widget is self.root:
+            self._generation += 1
+            self._poll_job = self._collect_job = None  # Tk cancels its own timers on destroy
+
+    def _poll(self) -> None:
+        """Ask the system for its appearance without waiting for the answer.
+
+        The detector may run slow commands, so it runs on a worker thread. The worker only
+        puts its answer on a queue; ``_collect`` reads it on the Tk thread, the one thread that
+        may touch widgets. A poll that finds a worker still running does nothing.
+        """
+        self._poll_job = None
+        if self._mode != "system" or self._worker is not None:
+            return
+        generation = self._generation
+        self._worker = threading.Thread(
+            target=self._detect, args=(generation,), name="tkrad-theme-detector", daemon=True
+        )
+        self._worker.start()
+        self._collect_job = self.root.after(COLLECT_MS, self._collect)
+
+    def _detect(self, generation: int) -> None:
+        try:
+            self._answers.put((generation, self._detector(), None))
+        except Exception as error:  # noqa: BLE001 - handed to the Tk thread and reported there
+            self._answers.put((generation, "", error))
+
+    def _collect(self) -> None:
+        self._collect_job = None
+        try:
+            generation, detected, error = self._answers.get_nowait()
+        except queue.Empty:
+            self._collect_job = self.root.after(COLLECT_MS, self._collect)
+            return
+        self._worker = None
+        if generation != self._generation or self._mode != "system":
+            self._schedule_poll()
+            return
+        try:
+            if error is not None:
+                self.root.report_callback_exception(type(error), error, error.__traceback__)
+            else:
+                self._change_appearance(detected if detected in APPEARANCES else "light")
+        finally:
+            self._schedule_poll()
+
+    def _change_appearance(self, appearance: str) -> None:
+        if appearance == self.appearance:
+            return
+        previous = self.palette()
+        self.appearance = appearance
+        self._setup_ttk()
+        self._setup_options()
+        self._style_tree(previous)
+        for listener in list(self._listeners):
+            try:
+                listener(appearance)
+            except Exception:  # noqa: BLE001 - one broken listener must not stop the others
+                self.root.report_callback_exception(*sys.exc_info())
+
+    # -- tokens --------------------------------------------------------------------------
+
+    def palette(self, appearance: str | None = None) -> dict[str, str]:
+        chosen = appearance or self.appearance
+        return {name: pair[chosen] for name, pair in self.colors.items() if chosen in pair}
+
+    def colour(self, name: str) -> str:
+        """The current colour of a token."""
+        try:
+            return self.colors[name][self.appearance]
+        except KeyError:
+            raise ThemeError(
+                f"Unknown colour token {name!r}; known tokens: {', '.join(sorted(self.colors))}"
+            ) from None
+
+    color = colour
+
+    def space(self, name: str) -> int:
+        """A spacing token in screen pixels (already scaled)."""
+        try:
+            return self.px(self.spacing[name])
+        except KeyError:
+            raise ThemeError(
+                f"Unknown spacing token {name!r}; known tokens: {', '.join(sorted(self.spacing))}"
+            ) from None
+
+    def font(self, name: str) -> tkfont.Font:
+        """The named font of a token; changing it with ``.configure`` updates every widget."""
+        if name not in self.font_specs:
+            raise ThemeError(
+                f"Unknown font token {name!r}; known tokens: {', '.join(sorted(self.font_specs))}"
+            )
+        if name not in self._fonts:
+            self._fonts[name] = tkfont.Font(
+                root=self.root, name=f"TkRad_{name}", exists=False, **self._font_options(name)
+            )
+        return self._fonts[name]
+
+    def keep(self, widget: tk.Misc, *options: str) -> None:
+        """Never repaint these options of ``widget``: they hold a colour you chose, even when it
+        happens to equal one of the theme's colours (white on a light theme, for example)."""
+        self._kept.setdefault(widget, set()).update(options)
+
+    def edge(self, widget: tk.Misc) -> None:
+        """Draw a widget's 3D relief (groove, ridge, sunken, raised) as a ring in the border colour.
+
+        Tk derives the light and dark edges of a relief from the background, which gives bright
+        grey lines on a dark theme and cannot follow a colour token. The ring takes the same
+        space as the border it replaces. A flat relief or a zero border draws nothing, so a relief
+        the user set to flat stays flat; the ring follows the mode like any bound colour.
+        """
+        if ring(widget, self.colour("border")):
+            self.bind(widget, highlightbackground="border", highlightcolor="border")
+
+    def bind(self, widget: tk.Misc, **options: str) -> None:
+        """Keep ``option=token`` colours on ``widget`` and update them when the mode changes."""
+        for option, token in options.items():
+            widget.configure(**{option: self.colour(token)})
+        self._bound.setdefault(widget, {}).update(options)
+
+    # -- scaling -------------------------------------------------------------------------
+
+    def px(self, value: float) -> int:
+        """A design-time pixel size on this screen."""
+        return scaled(value, self.scale)
+
+    def size(self, width: int, height: int) -> str:
+        """A ``WxH`` geometry for a design-time window size, kept inside the screen."""
+        screen_width, screen_height = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        return (
+            f"{min(self.px(width), screen_width)}x"
+            f"{min(self.px(height), max(1, screen_height - self.px(64)))}"
+        )
+
+    def place(self, widget: tk.Misc, **options: float) -> None:
+        """``widget.place`` with the pixel arguments scaled; relative arguments are unchanged."""
+        for name in ("x", "y", "width", "height"):
+            if name in options:
+                options[name] = self.px(options[name])
+        widget.place(**options)
+
+    def scale_image(self, image: tk.PhotoImage) -> tk.PhotoImage:
+        return scale_image(image, self.scale)
+
+    def _apply_scaling(self) -> None:
+        """Make Tk's points-to-pixels factor match the scale so fonts and sizes agree."""
+        if sys.platform != "darwin":
+            self.root.tk.call("tk", "scaling", 96 * self.scale / 72)
+
+    # -- fonts ---------------------------------------------------------------------------
+
+    def _ui_family(self) -> str:
+        installed = {name.lower(): name for name in tkfont.families(self.root)}
+        candidates = UI_FAMILIES.get(sys.platform, LINUX_UI_FAMILIES)
+        for candidate in candidates:
+            if candidate.lower() in installed:
+                return installed[candidate.lower()]
+        return str(tkfont.nametofont("TkDefaultFont", root=self.root).actual("family"))
+
+    def _font_options(self, name: str) -> dict[str, Any]:
+        spec = self.font_specs[name]
+        if spec.get("family"):
+            family = spec["family"]
+        elif name == "mono":
+            family = str(tkfont.nametofont("TkFixedFont", root=self.root).actual("family"))
+        else:
+            family = self._ui_family()
+        return {
+            "family": family,
+            "size": spec["size"],
+            "weight": spec.get("weight", "normal"),
+            "slant": "italic" if spec.get("italic") else "roman",
+        }
+
+    def _setup_fonts(self) -> None:
+        body = self._font_options("body")
+        for system in (
+            "TkDefaultFont", "TkTextFont", "TkMenuFont", "TkIconFont", "TkTooltipFont",
+            "TkCaptionFont", "TkSmallCaptionFont",
+        ):
+            tkfont.nametofont(system, root=self.root).configure(**body)
+        tkfont.nametofont("TkHeadingFont", root=self.root).configure(**{**body, "weight": "bold"})
+        tkfont.nametofont("TkFixedFont", root=self.root).configure(**self._font_options("mono"))
+        for name in self.font_specs:
+            self.font(name)
+
+    # -- ttk -----------------------------------------------------------------------------
+
+    def _setup_ttk(self) -> None:
+        style = ttk.Style(self.root)
+        if "tkrad" not in style.theme_names():
+            style.theme_create("tkrad", parent="clam")
+        style.theme_use("tkrad")
+        p = self.palette()
+        px = self.px
+        pad = (px(10), px(5))
+        body = tkfont.nametofont("TkDefaultFont", root=self.root)
+        # clam's tab is the text, twice the vertical padding and about 8 pixels of border and focus
+        # space. The designer lays tab-page children out for a NOTEBOOK_TAB_HEIGHT strip.
+        tab_pad = max(1, round((px(NOTEBOOK_TAB_HEIGHT) - body.metrics("linespace") - TAB_CHROME) / 2))
+        style.configure(
+            ".", background=p["window"], foreground=p["text"], fieldbackground=p["surface"],
+            bordercolor=p["border"], darkcolor=p["border"], lightcolor=p["border"],
+            troughcolor=p["surface_alt"], focuscolor=p["accent"], selectbackground=p["accent"],
+            selectforeground=p["accent_text"], insertcolor=p["text"], font="TkDefaultFont",
+        )
+        style.map(
+            ".", foreground=[("disabled", p["text_disabled"])],
+            background=[("disabled", p["window"])],
+        )
+        flat = {"relief": "flat", "borderwidth": 1}
+        style.configure("TButton", padding=pad, background=p["surface_alt"], anchor="center", **flat)
+        style.map(
+            "TButton",
+            background=[("pressed", p["border"]), ("active", p["border"])],
+            bordercolor=[("focus", p["accent"])],
+        )
+        style.configure(
+            "Accent.TButton", background=p["accent"], foreground=p["accent_text"],
+            bordercolor=p["accent"],
+        )
+        style.map(
+            "Accent.TButton",
+            background=[("pressed", p["accent_hover"]), ("active", p["accent_hover"])],
+            foreground=[("disabled", p["text_disabled"])],
+        )
+        for entry in ("TEntry", "TCombobox", "TSpinbox"):
+            style.configure(
+                entry, padding=(px(6), px(4)), arrowsize=px(14), fieldbackground=p["surface"],
+                foreground=p["text"], bordercolor=p["border"], insertcolor=p["text"],
+                arrowcolor=p["text_muted"], background=p["surface_alt"],
+            )
+            style.map(
+                entry,
+                bordercolor=[("focus", p["accent"])],
+                fieldbackground=[("readonly", p["surface_alt"]), ("disabled", p["surface_alt"])],
+                foreground=[("disabled", p["text_disabled"])],
+            )
+        for toggle in ("TCheckbutton", "TRadiobutton"):
+            style.configure(
+                toggle, background=p["window"], indicatorbackground=p["surface"],
+                indicatorforeground=p["accent"], indicatormargin=px(2), padding=px(2),
+            )
+            style.map(
+                toggle,
+                background=[("active", p["window"])],
+                indicatorbackground=[("selected", p["accent"]), ("pressed", p["surface_alt"])],
+                indicatorforeground=[("selected", p["accent_text"])],
+            )
+        style.configure("TLabel", background=p["window"], foreground=p["text"])
+        style.configure("TFrame", background=p["window"])
+        style.configure(
+            "TLabelframe", background=p["window"], bordercolor=p["border"], relief="solid",
+        )
+        style.configure("TLabelframe.Label", background=p["window"], foreground=p["text_muted"])
+        style.configure("TSeparator", background=p["border"])
+        style.configure("TMenubutton", padding=pad, background=p["surface_alt"], **flat)
+        style.configure(
+            "TProgressbar", background=p["accent"], troughcolor=p["surface_alt"],
+            bordercolor=p["border"], thickness=px(8),
+        )
+        style.configure(
+            "TScale", background=p["window"], troughcolor=p["surface_alt"],
+            bordercolor=p["border"],
+        )
+        style.configure(
+            "TScrollbar", background=p["surface_alt"], troughcolor=p["window"],
+            bordercolor=p["window"], arrowcolor=p["text_muted"], arrowsize=px(14),
+            gripcount=0,
+        )
+        style.map("TScrollbar", background=[("active", p["border"]), ("pressed", p["border"])])
+        style.configure("TNotebook", background=p["window"], bordercolor=p["border"], tabmargins=0)
+        style.configure(
+            "TNotebook.Tab", background=p["surface_alt"], foreground=p["text_muted"],
+            padding=(px(14), tab_pad), bordercolor=p["border"],
+        )
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", p["surface"])],
+            foreground=[("selected", p["text"])],
+        )
+        row = max(px(24), body.metrics("linespace") + px(8))
+        style.configure(
+            "Treeview", background=p["surface"], fieldbackground=p["surface"],
+            foreground=p["text"], rowheight=row, bordercolor=p["border"],
+        )
+        style.map(
+            "Treeview",
+            background=[("selected", p["accent"])],
+            foreground=[("selected", p["accent_text"])],
+        )
+        style.configure(
+            "Treeview.Heading", background=p["surface_alt"], foreground=p["text"],
+            padding=(px(6), px(4)), relief="flat", bordercolor=p["border"],
+        )
+        style.map("Treeview.Heading", background=[("active", p["border"])])
+
+    # -- classic Tk widgets --------------------------------------------------------------
+
+    def _setup_options(self) -> None:
+        """Defaults for classic widgets created from now on (the option database)."""
+        palette = self.palette()
+        for widget_class, rules in COLOR_RULES.items():
+            for option, token in rules:
+                self.root.option_add(f"*{widget_class}.{_database_name(option)}", palette[token], 60)
+        for widget_class, rules in STATIC_RULES.items():
+            for option, value in rules:
+                if option in SCALED_STATIC:
+                    value = self.px(int(value))
+                self.root.option_add(f"*{widget_class}.{_database_name(option)}", value, 60)
+        # The drop-down list of a Combobox is a classic Listbox inside a popup window.
+        self.root.option_add("*TCombobox*Listbox.background", palette["surface"], 60)
+        self.root.option_add("*TCombobox*Listbox.foreground", palette["text"], 60)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", palette["accent"], 60)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", palette["accent_text"], 60)
+
+    def _walk(self, widget: tk.Misc) -> list[tk.Misc]:
+        found = [widget]
+        for child in widget.winfo_children():
+            found.extend(self._walk(child))
+        return found
+
+    def _style_tree(self, previous: dict[str, str] | None) -> None:
+        """Repaint existing widgets; only options still holding the previous theme value change.
+
+        A colour set explicitly differs from the previous theme value, so it is left alone, and one
+        that happens to be equal is protected with :meth:`keep` (generated forms call it).
+        Token-bound colours are always refreshed.
+        """
+        current = self.palette()
+        for widget in self._walk(self.root):
+            try:
+                widget_class = widget.winfo_class()
+                if previous is not None:
+                    kept = self._kept.get(widget, ())
+                    for option, token in COLOR_RULES.get(widget_class, ()):
+                        if option in kept:
+                            continue
+                        try:
+                            value = str(widget.cget(option))
+                        except tk.TclError:
+                            continue  # this Tk version's widget has no such option
+                        if _same_color(widget, value, previous[token]):
+                            widget.configure(**{option: current[token]})
+                if widget.winfo_toplevel() is widget:
+                    _set_titlebar_dark(widget, self.appearance == "dark")
+            except tk.TclError:
+                continue  # the widget was destroyed while the tree was walked
+        for widget, bindings in list(self._bound.items()):
+            try:
+                widget.configure(**{option: current[token] for option, token in bindings.items()})
+            except tk.TclError:
+                continue  # destroyed bound widget; the weak map drops it later
+        for widget, kind in list(self._indicators.items()):
+            try:
+                self._paint_indicator(widget, kind)
+            except tk.TclError:
+                continue  # destroyed widget
+        # Images of the other appearance are in use until the repaint above; drop them now.
+        self._indicator_images = {
+            key: image
+            for key, image in self._indicator_images.items()
+            if key.startswith(f"{self.appearance}-")
+        }
+
+    def indicator(self, widget: tk.Misc) -> None:
+        """Draw the box of a Checkbutton or Radiobutton with the theme's colours and scale.
+
+        Only on X11: Tk draws a fixed-size box there that neither follows the theme nor the DPI
+        scale. Windows and macOS draw native indicators that already scale, so nothing is done.
+        """
+        if self.root.tk.call("tk", "windowingsystem") != "x11":
+            return
+        kind = widget.winfo_class()
+        if kind not in {"Checkbutton", "Radiobutton"}:
+            raise ThemeError(f"indicator() is for Checkbutton and Radiobutton, not {kind}")
+        widget.configure(
+            indicatoron=False, compound="left", relief="flat", overrelief="flat",
+            offrelief="flat", borderwidth=0, highlightthickness=0,
+        )
+        self._indicators[widget] = kind
+        self._paint_indicator(widget, kind)
+
+    def _indicator_image(self, shape: str, checked: bool) -> tk.PhotoImage:
+        key = f"{self.appearance}-{shape}-{checked}"
+        if key not in self._indicator_images:
+            size, gap = max(12, self.px(16)), self.px(6)
+            image = tk.PhotoImage(master=self.root, width=size + gap, height=size)
+            rows = indicator_pixels(size, shape, checked, self.palette())
+            image.put(" ".join("{" + " ".join(pixel or "#000000" for pixel in row) + "}" for row in rows))
+            for y, row in enumerate(rows):
+                for x, pixel in enumerate(row):
+                    if not pixel:
+                        image.transparency_set(x, y, True)
+            for y in range(size):
+                for x in range(size, size + gap):
+                    image.transparency_set(x, y, True)
+            self._indicator_images[key] = image
+        return self._indicator_images[key]
+
+    def _paint_indicator(self, widget: tk.Misc, kind: str) -> None:
+        shape = "check" if kind == "Checkbutton" else "radio"
+        background = str(widget.cget("background"))
+        widget.configure(
+            image=self._indicator_image(shape, False),
+            selectimage=self._indicator_image(shape, True),
+            selectcolor=background,
+            activebackground=background,
+        )
+
+    def apply(self, window: tk.Misc | None = None) -> None:
+        """Set the dark title bar of a window created after the theme (Windows only)."""
+        _set_titlebar_dark(window or self.root, self.appearance == "dark")
+
+
+def attach(window: tk.Misc, config: dict[str, Any] | None = None) -> Theme:
+    """The theme of the window's application, created on first use.
+
+    Forms of one application share one theme; later calls return it (their config is ignored).
+    """
+    root = window._root()
+    existing = getattr(root, "_tkrad_theme", None)
+    if existing is not None:
+        existing.apply(window)
+        return existing
+    theme = Theme(root, config)
+    root._tkrad_theme = theme  # type: ignore[attr-defined]
+    return theme
+
+
+def get(window: tk.Misc) -> Theme | None:
+    """The theme attached to the window's application, if any."""
+    return getattr(window._root(), "_tkrad_theme", None)
+
+
+__all__ = [
+    "Theme", "ThemeError", "attach", "get", "enable_dpi_awareness", "detect_scale",
+    "detect_system_mode", "scale_image", "merged_tokens", "is_reference", "contrast_ratio"
+]
