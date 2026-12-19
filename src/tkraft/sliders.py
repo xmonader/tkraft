@@ -1,0 +1,429 @@
+"""RangeSlider, Dial and Rating. Standard library only.
+
+    RangeSlider(parent, minimum=0, maximum=100, low=20, high=80, step=5)   # value is (low, high)
+    Dial(parent, minimum=0, maximum=10, value=3, step=0.5)                   # a rotary knob
+    Rating(parent, maximum=5, value=3.5, allow_half=True)                    # stars
+
+Drawn controls (``ctl.Control``): theme colours, focus ring, ``state="disabled"``, a ``value`` that
+is watched, and ``on_change(value)``.
+
+Keys. RangeSlider: Left/Down and Right/Up move the chosen handle by one step, Page Up and Page Down by ten,
+Home and End to the end of its reach, Space chooses the other handle. Dial: the same keys move the value.
+Rating: Left and Right move by one star (or half), Home clears, End gives all stars, a digit gives that many.
+"""
+
+from __future__ import annotations
+
+import math
+import tkinter as tk
+from typing import Any
+
+from . import ctl as ctl
+from . import look as look
+
+ORIENTS = ("horizontal", "vertical")
+GOLD = "#e8a600"
+
+
+class _Scale:
+    """A numeric range with a step: snapping and clamping that keep whole numbers whole."""
+
+    def __init__(self, minimum: Any, maximum: Any, step: Any) -> None:
+        self.minimum, self.maximum, self.step = ctl.number(minimum, "minimum"), ctl.number(maximum, "maximum"), ctl.number(step, "step")
+        if self.maximum <= self.minimum:
+            raise ValueError(f"maximum ({maximum}) must be greater than minimum ({minimum})")
+        if self.step <= 0 or self.step > self.maximum - self.minimum:
+            raise ValueError("step must be above zero and no larger than the range")
+        self.whole = all(float(item).is_integer() for item in (self.minimum, self.maximum, self.step))
+
+    def snap(self, value: float) -> Any:
+        count = round((min(max(value, self.minimum), self.maximum) - self.minimum) / self.step)
+        snapped = min(self.maximum, self.minimum + count * self.step)
+        return int(snapped) if self.whole else round(snapped, 10)
+
+    def check(self, value: Any, name: str) -> Any:
+        number = ctl.number(value, name)
+        if not self.minimum <= number <= self.maximum:
+            raise ValueError(f"{name} must be from {self.minimum:g} to {self.maximum:g}, not {number:g}")
+        return self.snap(number)
+
+    def fraction(self, value: float) -> float:
+        return (value - self.minimum) / (self.maximum - self.minimum)
+
+    def at(self, fraction: float) -> Any:
+        return self.snap(self.minimum + min(1.0, max(0.0, fraction)) * (self.maximum - self.minimum))
+
+
+class RangeSlider(ctl.Control):
+    """A slider with two handles; ``value`` is ``(low, high)`` and low never passes high."""
+
+    default_size = (240, 36)
+
+    def __init__(self, master: tk.Misc, minimum: Any = 0, maximum: Any = 100, low: Any = 25, high: Any = 75,
+                 step: Any = 1, orient: str = "horizontal", state: str = "normal", **options: Any) -> None:
+        if orient not in ORIENTS:
+            raise ValueError(f"orient must be horizontal or vertical, not {orient!r}")
+        self.orient = orient
+        self.scale = _Scale(minimum, maximum, step)
+        self._low, self._high = self.scale.check(low, "low"), self.scale.check(high, "high")
+        if self._low > self._high:
+            raise ValueError(f"low ({low}) cannot be above high ({high})")
+        self._active = "low"
+        self._drag = ""
+        if orient == "vertical":
+            options.setdefault("width", self.default_size[1])
+            options.setdefault("height", self.default_size[0])
+        super().__init__(master, state=state, **options)
+        self.listen("<ButtonPress-1>", self._press)
+        self.listen("<B1-Motion>", self._motion)
+        self.listen("<ButtonRelease-1>", lambda _e: setattr(self, "_drag", ""))
+        for keys, direction in ((("<Left>", "<Down>"), -1), (("<Right>", "<Up>"), 1)):
+            for key in keys:
+                self.listen(key, lambda _e, d=direction: self._nudge(d) or "break")
+        self.listen("<Prior>", lambda _e: self._nudge(10) or "break")
+        self.listen("<Next>", lambda _e: self._nudge(-10) or "break")
+        self.listen("<Home>", lambda _e: self._place(self._active, self.scale.minimum) or "break")
+        self.listen("<End>", lambda _e: self._place(self._active, self.scale.maximum) or "break")
+        self.listen("<space>", self._switch)
+
+    @property
+    def minimum(self) -> Any:
+        return self.scale.snap(self.scale.minimum)
+
+    @property
+    def maximum(self) -> Any:
+        return self.scale.snap(self.scale.maximum)
+
+    @property
+    def low(self) -> Any:
+        return self._low
+
+    @property
+    def high(self) -> Any:
+        return self._high
+
+    @property
+    def active(self) -> str:
+        """The handle the keys move: ``low`` or ``high``."""
+        return self._active
+
+    @property
+    def value(self) -> tuple[Any, Any]:
+        return (self._low, self._high)
+
+    @value.setter
+    def value(self, pair: Any) -> None:
+        try:
+            low, high = pair
+        except (TypeError, ValueError):
+            raise ValueError(f"value must be a (low, high) pair, not {pair!r}") from None
+        low, high = self.scale.check(low, "low"), self.scale.check(high, "high")
+        if low > high:
+            raise ValueError(f"low ({low}) cannot be above high ({high})")
+        if (low, high) != (self._low, self._high):
+            self._low, self._high = low, high
+            self.invalidate()
+            self._changed()
+
+    def _place(self, which: str, target: float) -> None:
+        """Move a handle to ``target`` (snapped), stopping at the other handle."""
+        if not self.enabled:
+            return
+        snapped = self.scale.snap(target)
+        low, high = (min(snapped, self._high), self._high) if which == "low" else (self._low, max(snapped, self._low))
+        if (low, high) != (self._low, self._high):
+            self._low, self._high = low, high
+            self.invalidate()
+            self._changed()
+
+    def _nudge(self, steps: int) -> None:
+        if self.enabled:
+            current = self._low if self._active == "low" else self._high
+            self._place(self._active, current + steps * self.scale.step)
+
+    def _switch(self, _event: tk.Event) -> str:
+        if self.enabled:
+            self._active = "high" if self._active == "low" else "low"
+            self.invalidate()
+        return "break"
+
+    # -- geometry and mouse --------------------------------------------------------------------------
+
+    def _extent(self) -> tuple[float, float, float]:
+        """(start, end, cross) of the track along its axis, and the cross-axis centre."""
+        width, height = self.winfo_width(), self.winfo_height()
+        if width < 4 or height < 4:
+            width, height = int(self.cget("width")), int(self.cget("height"))
+        reach = self.px(9) + self.px(3)
+        if self.orient == "horizontal":
+            return reach, width - reach, height / 2
+        return height - reach, reach, width / 2  # vertical: the minimum is at the bottom
+
+    def _coordinate(self, value: float) -> float:
+        start, end, _cross = self._extent()
+        return start + (end - start) * self.scale.fraction(value)
+
+    def _fraction_at(self, event: tk.Event) -> float:
+        start, end, _cross = self._extent()
+        coordinate = event.x if self.orient == "horizontal" else event.y
+        return (coordinate - start) / (end - start) if end != start else 0.0
+
+    def _press(self, event: tk.Event) -> None:
+        if not self.enabled:
+            return
+        position = self.scale.minimum + self._fraction_at(event) * (self.scale.maximum - self.scale.minimum)
+        gap_low, gap_high = abs(position - self._low), abs(position - self._high)
+        self._drag = "low" if gap_low < gap_high or (gap_low == gap_high and position < self._low) else "high"
+        self._active = self._drag
+        self._place(self._drag, position)
+        self.invalidate()
+
+    def _motion(self, event: tk.Event) -> None:
+        if self._drag and self.enabled:
+            self._place(self._drag, self.scale.minimum + self._fraction_at(event) * (self.scale.maximum - self.scale.minimum))
+
+    # -- drawing -----------------------------------------------------------------------------------
+
+    def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
+        start, end, cross = self._extent()
+        thick = self.px(5)
+        accent = palette["accent"] if self.enabled else look.blend(self, palette["accent"], palette["window"], 0.55)
+        a, b = self._coordinate(self._low), self._coordinate(self._high)
+        # a thick line with round ends stays smooth at 1x, where a smoothed polygon only 5 pixels high bulges
+        if self.orient == "horizontal":
+            self.create_line(start, cross, end, cross, width=thick, capstyle="round", fill=palette["surface_alt"])
+            self.create_line(a, cross, max(a, b), cross, width=thick, capstyle="round", fill=accent)
+        else:
+            self.create_line(cross, end, cross, start, width=thick, capstyle="round", fill=palette["surface_alt"])
+            self.create_line(cross, min(a, b), cross, max(a, b), width=thick, capstyle="round", fill=accent)
+        radius = self.px(8)
+        for which, along in (("low", a), ("high", b)):
+            x, y = (along, cross) if self.orient == "horizontal" else (cross, along)
+            self.create_oval(x - radius, y - radius, x + radius, y + radius, fill=palette["surface"], outline=accent, width=self.px(2))
+            if self._focused and self.enabled and which == self._active:
+                grow = self.px(3)
+                self.create_oval(x - radius - grow, y - radius - grow, x + radius + grow, y + radius + grow, outline=palette["accent"], width=self.px(2), tags="ring")
+
+
+class Dial(ctl.Control):
+    """A rotary knob. Drag round it, use the wheel or the keys. ``value`` is between ``minimum`` and ``maximum``."""
+
+    default_size = (96, 96)
+    START, SWEEP = 225.0, 270.0  # degrees, Tk style: counter-clockwise from three o'clock; the knob turns clockwise
+
+    def __init__(self, master: tk.Misc, minimum: Any = 0, maximum: Any = 100, value: Any = 0, step: Any = 1,
+                 show_value: bool = True, state: str = "normal", **options: Any) -> None:
+        self.scale = _Scale(minimum, maximum, step)
+        self._value = self.scale.check(value, "value")
+        self.show_value = bool(show_value)
+        super().__init__(master, state=state, **options)
+        self.listen("<ButtonPress-1>", self._turn)
+        self.listen("<B1-Motion>", self._turn)
+        self.listen("<MouseWheel>", self._wheel)
+        self.listen("<Button-4>", lambda e: self._wheel(e, 1))
+        self.listen("<Button-5>", lambda e: self._wheel(e, -1))
+        for keys, direction in ((("<Left>", "<Down>"), -1), (("<Right>", "<Up>"), 1)):
+            for key in keys:
+                self.listen(key, lambda _e, d=direction: self._nudge(d) or "break")
+        self.listen("<Prior>", lambda _e: self._nudge(10) or "break")
+        self.listen("<Next>", lambda _e: self._nudge(-10) or "break")
+        self.listen("<Home>", lambda _e: self._set(self.scale.minimum) or "break")
+        self.listen("<End>", lambda _e: self._set(self.scale.maximum) or "break")
+
+    @property
+    def minimum(self) -> Any:
+        return self.scale.snap(self.scale.minimum)
+
+    @property
+    def maximum(self) -> Any:
+        return self.scale.snap(self.scale.maximum)
+
+    @property
+    def value(self) -> Any:
+        return self._value
+
+    @value.setter
+    def value(self, value: Any) -> None:
+        self._set(self.scale.check(value, "value"))
+
+    def _set(self, value: float) -> None:
+        if not self.enabled:
+            return
+        snapped = self.scale.snap(value)
+        if snapped != self._value:
+            self._value = snapped
+            self.invalidate()
+            self._changed()
+
+    def _nudge(self, steps: int) -> None:
+        self._set(self._value + steps * self.scale.step)
+
+    def _wheel(self, event: tk.Event, direction: int = 0) -> str:
+        if not direction:
+            direction = 1 if getattr(event, "delta", 0) > 0 else -1
+        self._nudge(direction)
+        return "break"
+
+    def _turn(self, event: tk.Event) -> None:
+        if not self.enabled:
+            return
+        cx, cy = self.winfo_width() / 2, self.winfo_height() / 2
+        if abs(event.x - cx) < 1 and abs(event.y - cy) < 1:
+            return
+        angle = math.degrees(math.atan2(cy - event.y, event.x - cx)) % 360
+        turned = (self.START - angle) % 360  # clockwise from the start
+        if turned > self.SWEEP:  # in the gap at the bottom: the nearer end
+            turned = self.SWEEP if turned < self.SWEEP + (360 - self.SWEEP) / 2 else 0.0
+        self._set(self.scale.minimum + turned / self.SWEEP * (self.scale.maximum - self.scale.minimum))
+
+    def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
+        cx, cy = width / 2, height / 2
+        thick = max(self.px(4), round(min(width, height) / 11))
+        radius = min(width, height) / 2 - self.px(4) - thick / 2
+        if radius < 6:
+            return
+        box = (cx - radius, cy - radius, cx + radius, cy + radius)
+        fraction = self.scale.fraction(self._value)
+        accent = palette["accent"] if self.enabled else look.blend(self, palette["accent"], palette["window"], 0.55)
+        self.create_arc(*box, start=self.START, extent=-self.SWEEP, style="arc", width=thick, outline=palette["surface_alt"])
+        if fraction > 0:
+            self.create_arc(*box, start=self.START, extent=-self.SWEEP * fraction, style="arc", width=thick, outline=accent)
+        knob = radius - thick / 2 - self.px(3)
+        if knob > 4:
+            self.create_oval(cx - knob, cy - knob, cx + knob, cy + knob, fill=palette["surface"], outline=palette["border"], width=self.px(1))
+            theta = math.radians(self.START - self.SWEEP * fraction)
+            self.create_line(cx + knob * 0.35 * math.cos(theta), cy - knob * 0.35 * math.sin(theta),
+                             cx + knob * 0.9 * math.cos(theta), cy - knob * 0.9 * math.sin(theta),
+                             fill=accent, width=self.px(3), capstyle="round")
+        if self.show_value and knob > 14:
+            text = f"{self._value:g}" if isinstance(self._value, float) else str(self._value)
+            font = self.font(0.9, "bold")
+            self.create_text(cx, cy + knob * 0.38, text=ctl.fit_text(font, text, int(knob * 1.6)), font=font, fill=self.ink(palette))
+        if self._focused and self.enabled:
+            ring = radius + thick / 2 + self.px(1)
+            self.create_oval(cx - ring, cy - ring, cx + ring, cy + ring, outline=palette["accent"], width=self.px(1), tags="ring")
+
+
+def _star(cx: float, cy: float, outer: float) -> list[tuple[float, float]]:
+    inner = outer * 0.42
+    return [
+        (cx + (outer if i % 2 == 0 else inner) * math.cos(math.radians(-90 + 36 * i)),
+         cy + (outer if i % 2 == 0 else inner) * math.sin(math.radians(-90 + 36 * i)))
+        for i in range(10)
+    ]
+
+
+def _clip_left(points: list[tuple[float, float]], limit: float) -> list[tuple[float, float]]:
+    """The part of a polygon at or left of ``x == limit`` (Sutherland-Hodgman against one edge)."""
+    clipped: list[tuple[float, float]] = []
+    for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1]):
+        inside1, inside2 = x1 <= limit, x2 <= limit
+        if inside1:
+            clipped.append((x1, y1))
+        if inside1 != inside2:
+            t = (limit - x1) / (x2 - x1)
+            clipped.append((limit, y1 + t * (y2 - y1)))
+    return clipped
+
+
+class Rating(ctl.Control):
+    """A row of stars. ``value`` is 0 to ``maximum`` (in halves when ``allow_half``). Clicking the star
+    that is already the value clears it."""
+
+    default_size = (130, 28)
+
+    def __init__(self, master: tk.Misc, maximum: int = 5, value: Any = 0, allow_half: bool = False, state: str = "normal", **options: Any) -> None:
+        self.maximum = ctl.whole(maximum, "maximum", 1, 20)
+        self.allow_half = bool(allow_half)
+        self._value = self._check(value)
+        self._hover: float | None = None
+        super().__init__(master, state=state, **options)
+        self.listen("<Motion>", self._motion)
+        self.listen("<Leave>", lambda _e: self._preview(None))
+        self.listen("<ButtonRelease-1>", self._click)
+        self.listen("<Left>", lambda _e: self._nudge(-1) or "break")
+        self.listen("<Right>", lambda _e: self._nudge(1) or "break")
+        self.listen("<Home>", lambda _e: self._set(0) or "break")
+        self.listen("<End>", lambda _e: self._set(self.maximum) or "break")
+        self.listen("<Key>", self._digit)
+
+    @property
+    def _unit(self) -> float:
+        return 0.5 if self.allow_half else 1.0
+
+    def _check(self, value: Any) -> Any:
+        number = ctl.number(value, "value")
+        if not 0 <= number <= self.maximum:
+            raise ValueError(f"value must be from 0 to {self.maximum}, not {number:g}")
+        if number % self._unit:
+            raise ValueError(f"value must be a {'multiple of 0.5' if self.allow_half else 'whole number'}, not {number:g}")
+        return int(number) if number == int(number) else number
+
+    @property
+    def value(self) -> Any:
+        return self._value
+
+    @value.setter
+    def value(self, value: Any) -> None:
+        self._set(self._check(value))
+
+    def _set(self, value: float) -> None:
+        if self.enabled and value != self._value:
+            self._value = int(value) if value == int(value) else value
+            self.invalidate()
+            self._changed()
+
+    def _nudge(self, direction: int) -> None:
+        self._set(min(self.maximum, max(0, self._value + direction * self._unit)))
+
+    def _digit(self, event: tk.Event) -> None:
+        if self.enabled and event.char.isdigit() and 0 <= int(event.char) <= self.maximum:
+            self._set(int(event.char))
+
+    def _cell(self) -> float:
+        return min(self.winfo_width() / self.maximum, self.winfo_height() * 1.15)
+
+    def _value_at(self, x: int) -> float:
+        cell = self._cell()
+        if cell <= 0 or x < 0:
+            return 0
+        position = min(self.maximum, x / cell)
+        whole_part = math.floor(position)
+        if self.allow_half:
+            return min(self.maximum, whole_part + (0.5 if position - whole_part < 0.5 else 1.0))
+        return min(self.maximum, whole_part + 1)
+
+    def _motion(self, event: tk.Event) -> None:
+        if self.enabled:
+            self._preview(self._value_at(event.x))
+
+    def _preview(self, value: float | None) -> None:
+        if value != self._hover:
+            self._hover = value
+            self.configure(cursor="hand2" if value is not None else "")
+            self.invalidate()
+
+    def _click(self, event: tk.Event) -> None:
+        if not self.enabled or not 0 <= event.y < self.winfo_height():
+            return
+        chosen = self._value_at(event.x)
+        self._set(0 if chosen == self._value else chosen)
+
+    def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
+        cell = self._cell()
+        shown = self._hover if self._hover is not None else self._value
+        outer = max(4.0, min(cell, height) / 2 - self.px(3))
+        fill = GOLD if self.enabled else look.blend(self, GOLD, palette["window"], 0.6)
+        line = palette["text_muted"] if self.enabled else palette["text_disabled"]
+        for index in range(self.maximum):
+            cx, cy = cell * index + cell / 2, height / 2
+            points = _star(cx, cy, outer)
+            self.create_polygon(points, fill=palette["surface_alt"] if self.enabled else "", outline=line, width=self.px(1))
+            part = min(1.0, max(0.0, shown - index))
+            if part >= 1.0:
+                self.create_polygon(points, fill=fill, outline=fill, width=self.px(1))
+            elif part > 0:
+                clipped = _clip_left(points, cx)
+                if len(clipped) >= 3:
+                    self.create_polygon(clipped, fill=fill, outline=fill, width=self.px(1))
+        self.ring(1, 1, min(width - 1, cell * self.maximum), height - 1, palette, 4)
