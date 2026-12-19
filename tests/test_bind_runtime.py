@@ -91,7 +91,7 @@ def test_changing_the_object_changes_the_control_without_echoing_back(form: Form
     binder.add(name, "name")
     binder.bind(person)
     tk_root.update()
-    original_trace = name._var.trace_add("write", lambda *_: writes.append(name._var.get()))
+    name._var.trace_add("write", lambda *_: writes.append(name._var.get()))
     person.name = "Linus"
     binder.sync()
     assert name._var.get() == "Linus"
@@ -304,7 +304,6 @@ def test_expressions_over_bound_fields_follow_in_both_directions(form: Form, tk_
 
 def test_an_error_in_an_expression_is_reported_once_and_the_control_keeps_its_state(form: Form) -> None:
     binder = Binder(form)
-    box = entry(form, "box_e")
     other = tk.Button(form, text="b")
     other.place(x=0, y=100)
     binder.expression(other, "enabled", "self.missing_control.value")

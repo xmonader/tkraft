@@ -13,8 +13,6 @@ from tkraft import fields as tkrad_fields
 from tkraft import theme as tkrad_theme
 from tkraft import validate as tkrad_validate
 from tkraft import value as tkrad_value
-
-KEY_BINDING = re.compile(r"^<(?:[A-Za-z0-9]+-)*[A-Za-z0-9_]+>$")
 from tkraft.fields import (
     CheckGroup,
     LabeledEntry,
@@ -27,6 +25,8 @@ from tkraft.fields import (
     shortcut_from_event,
     shortcut_of,
 )
+
+KEY_BINDING = re.compile(r"^<(?:[A-Za-z0-9]+-)*[A-Za-z0-9_]+>$")
 
 
 @pytest.fixture(autouse=True)
