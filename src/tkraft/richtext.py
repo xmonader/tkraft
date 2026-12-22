@@ -1026,6 +1026,8 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             raise ValueError("not a file of this computer")
         else:
             path = os.path.join(self.base_dir, source)
+            if os.path.exists(path) and not os.path.isfile(path):  # reading a device or a pipe may never end
+                raise ValueError("not a file")
         try:
             opened = imaging.open_picture(self, path)
             room = look.px(self, self.max_image_width)
@@ -1340,7 +1342,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         lines = [[(part, look_of if part is None else _format({**dict(look_of), "link": address or None})) for part, look_of in line] for line in lines]
         with self._step("Link" if address else "Remove link"):
             after = self._change(start, end, lines, paras, kind)
-        if kind == "text":
+        if kind == "text" and look.alive(self):
             self.text.tag_remove("sel", "1.0", "end")
             self.text.mark_set("insert", after)
 
@@ -1439,6 +1441,8 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             self.text.tag_remove("sel", "1.0", "end")
 
     def _caret_to(self, index: str) -> None:
+        if not look.alive(self):  # ``on_change`` has closed the window
+            return
         self.text.tag_remove("sel", "1.0", "end")
         self.text.mark_set("insert", index)
         self.text.see("insert")
@@ -1467,7 +1471,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             paras[0] = paras[0]._replace(more=False)
         if paras[-1].type in OBJECTS:  # room to go on typing
             lines, paras, extra = [*lines, []], [*paras, para._replace(more=False) if tail else PLAIN], 1
-        elif len(lines) > 1 and not lines[-1]:
+        elif len(lines) > 1 and not lines[-1] and (tail or paras[-1] == PLAIN):
             paras[-1] = para._replace(more=False)
         after = self._change(index, index, lines, paras)
         return f"{self._row(after)}.0" if extra else after
@@ -1480,7 +1484,11 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         if chosen is None or self.state == "disabled":
             return False
         lines = self._slice(*chosen)
-        paras = self._paras[self._row(chosen[0]) - 1:self._row(chosen[1])]
+        first, last = self._row(chosen[0]), self._row(chosen[1])
+        paras = self._paras[first - 1:last]
+        if last > first and chosen[1].endswith(".0") and not self._continues(last - 1) and self.text.compare(chosen[1], "<", f"{last}.end"):
+            paras[-1] = PLAIN  # only the line end before it was chosen
+        paras = [PLAIN if para.type in OBJECTS and not line else para for line, para in zip(lines, paras)]
         document = list(to_blocks(lines, [paras[0]._replace(more=False), *paras[1:]]))
         self.clipboard_clear()
         self.clipboard_append(rich_format.plain_text(document, markers=len(document) > 1))
@@ -1493,7 +1501,8 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             return False
         with self._step("Cut"):
             self._erase_selection()
-        self.text.see("insert")
+        if look.alive(self):
+            self.text.see("insert")
         return True
 
     def paste(self, plain: bool = False) -> bool:
@@ -1502,7 +1511,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             return False
         found: tuple[list[Line], list[Para]] | None = None
         if not plain:
-            with contextlib.suppress(tk.TclError, ValueError):  # another program holds it, or it is not a document
+            with contextlib.suppress(tk.TclError, ValueError, RecursionError):  # another program holds it, or it is not a document
                 found = to_lines(list(rich_format.blocks(json.loads(self.clipboard_get(type=CLIPBOARD_TYPE)))))
         try:
             text = "" if found else rich_format.clean_text(self.clipboard_get())
@@ -1652,12 +1661,14 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
     def _tab(self) -> None:
         if self._selection() is None and self.block["type"] == "code":
             self._type("insert", CODE_INDENT)
-            self.text.see("insert")
+            if look.alive(self):
+                self.text.see("insert")
         elif not self.indent(1):
             with self._step("Typing", typing=True):
                 self._erase_selection()
                 self._type("insert", "\t")
-            self.text.see("insert")
+            if look.alive(self):
+                self.text.see("insert")
 
     def _remove_line(self, row: int) -> None:
         """Take a whole line out, with its line end."""

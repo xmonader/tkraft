@@ -1014,19 +1014,23 @@ class Document:
 
     @classmethod
     def from_model(cls, source: Any, columns: Iterable[str] | None = None, heading: bool = True, **options: Any) -> Document:
-        """A table of a ``model.Model``, a list of dictionaries, or a ``DataGrid`` as it shows: sorted, filtered and with
-        its totals. ``columns`` picks columns by key. The title is also a heading unless ``heading`` is False."""
+        """A table of a ``model.Model``, a list of dictionaries, or a ``DataGrid`` as it shows: sorted, filtered, with
+        its totals and without its hidden columns. ``columns`` picks columns by key. The title is also a heading unless ``heading`` is False."""
         from . import model as models
 
         totals: dict[str, str] = {}
+        shown_columns = None
         if hasattr(source, "view") and hasattr(source, "totals_now"):  # a DataGrid
             grid, source = source, source.view
+            shown_columns = grid.visible_columns
             values = grid.totals_now()
             for item in grid.footer:
                 value = values[item["key"]]
                 shown = f"{value:,}" if item["function"] == "count" else source.column(item["key"]).display(value)
                 totals[item["key"]] = f"{item.get('label', '')} {shown}".strip()
         model = models.TableModel.of(source)
+        if columns is None:
+            columns = shown_columns
         found = [model.column(key) for key in columns] if columns is not None else list(model.columns)
         document = cls(**options)
         if document.title and heading:

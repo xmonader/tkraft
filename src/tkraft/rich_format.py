@@ -25,13 +25,15 @@ Three types have more keys. "check" has ``checked`` (a bool). "code" has ``langu
 "image" has ``src`` (the path of a file, a web address or a ``data:image/...;base64,`` address), ``alt`` (a string) and
 ``width`` (design pixels, 0 for the picture's own width).
 
+A line break has no format of its own: it gets those of the text before it in its block.
+
 A numbered item does not hold its number: ``numbers(document)`` works them out. The empty document is ``[]``, and one empty
 plain paragraph is the same document.
 
 ``blocks`` accepts blocks that leave out keys, and yields them complete. It raises ``ValueError`` for what cannot be a
 document.
 
-Markdown keeps the block types, list levels, line breaks, bold, italic, strikethrough, inline code and links; underline is
+Markdown keeps the block types, list levels (an item is at most one level below the one before it), line breaks, bold, italic, strikethrough, inline code and links; underline is
 written as ``<u>``. It has no alignment, colours, sizes, font families or image widths, and no bold spaces: a space at the
 end of a bold word is written after the closing stars. HTML keeps everything. Both leave out an address that could run a
 program (``javascript:`` and the like) and keep its text. A heading of level 4 to 6 is read as level 3, and a Markdown
@@ -140,6 +142,23 @@ def join_runs(runs: Iterable[Run]) -> list[Run]:
     return [{"text": "".join(parts), **look} for parts, look in zip(texts, looks)]
 
 
+def _breaks_joined(runs: list[Run]) -> list[Run]:
+    """A line break shows no format of its own: it gets the one of the text before it, so equal documents compare equal."""
+    if not any("\n" in run["text"] for run in runs):
+        return runs
+    found: list[Run] = []
+    before: Format = {}
+    for run in runs:
+        look = {name: value for name, value in run.items() if name != "text"}
+        for number, part in enumerate(run["text"].split("\n")):
+            if number:
+                found.append({"text": "\n", **before})
+            if part:
+                found.append({"text": part, **look})
+                before = look
+    return join_runs(found)
+
+
 def _one_line(value: Any, name: str) -> str:
     if value is None:
         return ""
@@ -163,7 +182,7 @@ def _clean_block(block: Any) -> Block:
     runs = block.get("runs") or []
     if not isinstance(runs, (list, tuple)):
         raise ValueError(f"runs must be a list, not {runs!r}")
-    runs = join_runs(_clean_run(run) for run in runs)
+    runs = _breaks_joined(join_runs(_clean_run(run) for run in runs))
     if kind == "code":
         runs = join_runs({"text": run["text"]} for run in runs)
     found: Block = {"type": kind, "level": level, "align": align, "runs": [] if kind in OBJECTS else runs}
@@ -417,7 +436,8 @@ def _markdown_lines(runs: list[Run]) -> list[str]:
             lines.append("".join("&#9;" if char == "\t" else "&#32;" for char in line))
             continue
         if _LINE_START.match(body) or markdown.TABLE_LINE.match(body):
-            body = "\\" + body
+            place = len(body) - len(body.lstrip())  # behind a no-break space, which Markdown does not escape
+            body = body[:place] + "\\" + body[place:]
         body = _LINE_NUMBER.sub(r"\1\\\2", body, count=1) if _LINE_NUMBER.match(body) else body
         start, end = line[: len(line) - len(line.lstrip(" \t"))], line[len(line.rstrip(" \t")):]
         edges = ["".join("&#9;" if char == "\t" else "&#32;" for char in part) for part in (start, end)]
@@ -446,12 +466,14 @@ def to_markdown(document: Any) -> str:
         elif kind == "code":
             text = "".join(run["text"] for run in block["runs"])
             fence = "`" * max(3, max((len(row) for row in re.findall(r"`+", text)), default=0) + 1)
-            source = f"{fence}{block['language']}\n{text}\n{fence}"
+            language = _ENTITY.sub("&amp;", re.sub(r"\\(?=[!-/:-@\[-`{-~])", r"\\\\", block["language"]))
+            source = f"{fence}{language}\n{text}\n{fence}"
         else:
             lines = _markdown_lines(block["runs"])
             if kind == "heading":
                 body = "<br>".join(line.removesuffix("\\") if index + 1 < len(lines) else line for index, line in enumerate(lines))
-                body = re.sub(r"(#+)$", r"\\\1", body)  # or they close the heading
+                bare = body.rstrip("#")
+                body = body if bare == body else bare + "\\" + body[len(bare):]  # or they close the heading
                 source = ("#" * block["level"] + " " + body).rstrip(" ")
             elif kind == "quote":
                 source = "\n".join("> " + (line or _EMPTY) for line in lines)
@@ -478,9 +500,10 @@ def to_markdown(document: Any) -> str:
 
 # -- reading Markdown ---------------------------------------------------------------------------------------------------
 
-_FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})\s*([^`]*?)\s*$")
+# What repeats and could match the same characters as its neighbour is possessive (``*+``): a long row of spaces is read once.
+_FENCE = re.compile(r"( {0,3})(`{3,}+|~{3,}+)([^`]*)$")
 _RULE = re.compile(r" {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$")
-_HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))??(?:[ \t]+#+)?[ \t]*$")
+_HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t](.*))?$")
 _ITEM = re.compile(r"([ \t]*)([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*)|$)")
 _CHECK = re.compile(r"\[([ xX])\](?:[ \t]+|$)")
 _INLINE_TAG = re.compile(r"</?([a-zA-Z][a-zA-Z0-9]*)(?:\s[^<>]*)?/?>")
@@ -530,8 +553,10 @@ def _code_ends(text: str) -> dict[int, tuple[str, int]]:
         size = end - start
         if number <= skip:
             continue
-        before = text[:start]
-        if (len(before) - len(before.rstrip("\\"))) % 2 if start and text[start - 1] == "\\" else False:
+        slashes = start
+        while slashes and text[slashes - 1] == "\\":
+            slashes -= 1
+        if (start - slashes) % 2:
             # The first backtick is escaped; the others of the row still count, as a shorter row.
             size, start = size - 1, start + 1
             if not size:
@@ -551,23 +576,25 @@ def _code_ends(text: str) -> dict[int, tuple[str, int]]:
     return found
 
 
-_DESTINATION = re.compile(r"\(\s*(?:<((?:\\.|[^<>\\\n])*)>|((?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))*))(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
+_DESTINATION = re.compile(
+    r"\(\s*+(?:<((?:\\.|[^<>\\\n])*+)>|((?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*+\))*+))(?:\s++(?:\"[^\"]*\"|'[^']*'))?+\s*+\)")
+_DEEPEST_LABEL = 20  # links and pictures inside each other; what is deeper is text
 
 
 class _Inline:
     """Reads the inline part of Markdown into runs. A picture becomes a ("image", source, alt) entry."""
 
-    def __init__(self, text: str) -> None:
-        self.text = text
+    def __init__(self, text: str, look: Format | None = None, depth: int = 0) -> None:
+        self.depth = depth  # labels around this text
         self.pieces: list[Any] = []  # a run, a picture, or [mark, count, opens, closes, place] for delimiters
-        self._read(text, {})
+        self._read(text, look or {})
 
     def runs(self) -> list[Any]:
         return self.pieces
 
     def _read(self, text: str, look: Format) -> None:
         out: list[Any] = []
-        codes, brackets = _code_ends(text), _bracket_ends(text)
+        codes, brackets = _code_ends(text), _bracket_ends(text) if self.depth < _DEEPEST_LABEL else {}
         plain: list[str] = []
         tags: list[tuple[str, str]] = []
         index = 0
@@ -604,15 +631,12 @@ class _Inline:
                 label = text[start + 1:brackets[start]]
                 here = {**look, **{name: True for _tag, name in tags}}
                 if char == "!":
-                    alt = "".join(piece["text"] if isinstance(piece, dict) else piece[2] for piece in _Inline(label).runs())
+                    alt = "".join(piece["text"] if isinstance(piece, dict) else piece[2] for piece in _Inline(label, None, self.depth + 1).runs())
                     out.append(("image", address, alt))
                 else:
                     if safe_link(address):
                         here["link"] = safe_link(address)
-                    inner = _Inline.__new__(_Inline)
-                    inner.pieces = []
-                    inner._read(label, here)
-                    out.extend(inner.pieces)
+                    out.extend(_Inline(label, here, self.depth + 1).runs())
                 index = match.end()
             elif char == "<" and (match := _AUTOLINK.match(text, index)):
                 flush()
@@ -653,6 +677,7 @@ def _resolve(pieces: list[Any]) -> list[Any]:
     looks: list[Format] = [{} for _piece in pieces]
     counts = [piece[1] if isinstance(piece, list) else 0 for piece in pieces]
     openers: list[int] = []
+    searched: dict[tuple[Any, ...], int] = {}  # kind of closing row: the last opening row that is known not to fit it
     ranges: list[tuple[int, int, str]] = []
     for index, piece in enumerate(pieces):
         if not isinstance(piece, list):
@@ -661,8 +686,11 @@ def _resolve(pieces: list[Any]) -> list[Any]:
         failed = False
         while closes and counts[index] and not failed:
             failed = True
+            kind = (char, opens, whole % 3, counts[index] > 1)
             for place in reversed(range(len(openers))):
                 start = openers[place]
+                if start <= searched.get(kind, -1):
+                    break
                 other = pieces[start]
                 if other[0] != char or (char == "~" and (counts[start] < 2 or counts[index] < 2)):
                     continue
@@ -677,6 +705,8 @@ def _resolve(pieces: list[Any]) -> list[Any]:
                     openers.pop()
                 failed = False
                 break
+            if failed and openers:
+                searched[kind] = openers[-1]
         if opens and counts[index]:
             openers.append(index)
     starts: dict[int, list[str]] = {}
@@ -776,7 +806,7 @@ def _read_markdown(lines: list[str], depth: int = 0) -> list[Block]:
                 code.append(row[cut:])
                 index += 1
             index += 1
-            found.append({"type": "code", "language": _unescape(fence.group(3)), "runs": [{"text": "\n".join(code)}]})
+            found.append({"type": "code", "language": _unescape(fence.group(3).strip()), "runs": [{"text": "\n".join(code)}]})
         elif text and target["type"] == "paragraph" and wide < 4 and re.fullmatch(r"(=+|-+)[ \t]*", body):
             target = {"type": "heading", "level": 1 if body[0] == "=" else 2}
             flush()
@@ -788,7 +818,9 @@ def _read_markdown(lines: list[str], depth: int = 0) -> list[Block]:
             flush()
             items = inside
             target = {"type": "heading", "level": min(3, len(match.group(1)))}
-            text.append(match.group(2) or "")
+            title = (match.group(2) or "").strip(" \t")
+            bare = title.rstrip("#")
+            text.append(bare.rstrip(" \t") if not bare or bare[-1] in " \t" else title)  # a row of # at the end closes it
             flush()
         elif body.startswith(">"):
             flush()
@@ -956,7 +988,7 @@ def css_colour(text: str) -> str:
         return "#" + "".join(char * 2 for char in text[1:])
     if _HEX.fullmatch(text):
         return text
-    match = re.fullmatch(r"rgba?\(\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*(?:[,/]\s*([\d.]+%?)\s*)?\)", text)
+    match = re.fullmatch(r"rgba?\(\s*(\d{1,3})(?:\s*+,\s*|\s+)(\d{1,3})(?:\s*+,\s*|\s+)(\d{1,3})\s*(?:[,/]\s*([\d.]+%?)\s*)?\)", text)
     if match and match.group(4) not in ("0", "0.0", "0%"):
         return "#{:02x}{:02x}{:02x}".format(*(min(255, int(part)) for part in match.groups()[:3]))
     return ""
@@ -993,8 +1025,10 @@ def _style_formats(style: dict[str, str], look: Format) -> None:
         points = round(float(size.group(1)) * (1 if size.group(2) == "pt" else 0.75))
         if 1 <= points <= MAX_SIZE:
             look["size"] = points
-    family = style.get("font-family", "").split(",")[0].strip().strip("'\"").strip()
-    if family and _FAMILY.fullmatch(family) and family.lower() not in ("inherit", "initial", "serif", "sans-serif", "monospace", "system-ui"):
+    written = style.get("font-family", "").split(",")[0].strip()
+    family = written.strip("'\"").strip()
+    general = written.lower() in ("inherit", "initial", "serif", "sans-serif", "monospace", "system-ui")  # in quotes it is the name of a font
+    if family and _FAMILY.fullmatch(family) and not general:
         look["family"] = family
 
 

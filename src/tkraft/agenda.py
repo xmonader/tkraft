@@ -2284,13 +2284,21 @@ class Agenda(look.StateOption, tk.Frame):
         go to the next slot. None past the ends of the calendar."""
         slot = datetime.timedelta(minutes=self.slot_minutes)
 
+        clock = self.store.clock
+
+        def shown(moment: Moment) -> Moment:
+            return clock.wall(clock.moment(moment))
+
         def move(moment: Moment) -> Moment:
             moved = moment + datetime.timedelta(days=days)
             if minutes:
                 moved += datetime.timedelta(minutes=minutes)
                 midnight = _midnight(moved.date())
                 moved = midnight + math.floor((moved - midnight) / slot + 0.5) * slot
-            return moved.replace(fold=moment.fold)
+            moved = moved.replace(fold=moment.fold)
+            while minutes < 0 and shown(moved) != moved:  # an hour left out in spring counts as the one after it: go on to the one before
+                moved -= slot
+            return moved
 
         step = slot if minutes else ONE_DAY
         try:
@@ -2301,7 +2309,7 @@ class Agenda(look.StateOption, tk.Frame):
             if kind == "end":
                 end = move(end)
                 if end <= start and end != item.end:
-                    end = start + slot if minutes else end + ((start - end) // step + 1) * step
+                    end = shown(start + slot) if minutes else end + ((start - end) // step + 1) * step
             else:
                 start = move(start)
                 if start >= end and start != item.start:

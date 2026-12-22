@@ -39,6 +39,7 @@ from . import chart as charts
 from . import dialogs, fieldbox, imaging, look, navigation, overlay, paint, pdf, press
 from .markdown import MarkdownView
 from .print_layout import BoxOp, Document, ImageOp, Layout, Op, PathOp, TextOp, moved
+from .richtext import RichTextEditor
 from .slider import NumberStepper
 from .tasks import BackgroundTask
 
@@ -85,11 +86,25 @@ def _on_windows() -> bool:
     return sys.platform == "win32"
 
 
-def _run(command: list[str], seconds: float) -> subprocess.CompletedProcess[str]:
-    """Run a program of CUPS. The arguments go to it as they are: no shell reads them."""
+def _run(command: list[str], seconds: float, check: Callable[[], None] = lambda: None) -> subprocess.CompletedProcess[str]:
+    """Run a program of CUPS. The arguments go to it as they are: no shell reads them. ``check`` is called while it runs; when
+    that raises, the program is ended."""
+    end = time.monotonic() + seconds
     try:
-        return subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=seconds, env={**os.environ, "LC_ALL": "C"}, check=False)
+        with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                              errors="replace", env={**os.environ, "LC_ALL": "C"}) as process:
+            try:
+                while True:
+                    try:
+                        out, problems = process.communicate(timeout=max(0.0, min(0.1, end - time.monotonic())))
+                        return subprocess.CompletedProcess(command, process.returncode, out, problems)
+                    except subprocess.TimeoutExpired:
+                        check()
+                        if time.monotonic() >= end:
+                            raise
+            except BaseException:
+                process.kill()
+                raise
     except FileNotFoundError as error:
         raise PrintError(f"The program {command[0]!r} is missing. Install the CUPS client programs to print (package cups-client or cups).") from error
     except subprocess.TimeoutExpired as error:
@@ -185,7 +200,7 @@ def _send(layout: Layout, paper: Any, printer: str, copies: int, pages: str, dup
         title = re.sub(r"[\x00-\x1f\x7f]+", " ", layout.title).strip()[:120] or "Document"
         media = str(paper) if isinstance(paper, str) else "Custom.{:.0f}x{:.0f}".format(*sorted((layout.width, layout.height)))
         command = ["lp", *(["-d", printer] if printer else []), "-n", str(copies), "-t", title, "-o", f"media={media}", "-o", f"sides={DUPLEX[way]}", path]
-        done = _run(command, SEND_SECONDS)
+        done = _run(command, SEND_SECONDS, check)
     except OSError as error:
         raise PrintError(f"The file for the printer cannot be written: {error.strerror or error}") from error
     finally:
@@ -240,6 +255,9 @@ class _Picture(imaging.Source):
             import io
 
             self._pil = imaging.pillow().open(io.BytesIO(self.data))
+            from PIL import ImageOps
+
+            self._pil = ImageOps.exif_transpose(self._pil)  # upright, as on paper
             self._pil.load()
             self.width, self.height = self._pil.size
         except imaging.MissingPillow:
@@ -1237,7 +1255,7 @@ class _PrintWindow(dialogs._Modal):
 
 class PrintDialog:
     """Asks for the printer, the copies, the pages and the sides, and sends the job. ``execute()`` returns the ``PrintJob``,
-    or None when it was cancelled. A failure is shown in the dialog, which stays open. ``page`` is the page in view."""
+    or None when it was cancelled, which also stops a job that the printing system has not taken yet. A failure is shown in the dialog, which stays open. ``page`` is the page in view."""
 
     def __init__(self, master: tk.Misc, document: Document, page: int = 1, printer: str = "", copies: int = 1, pages: str = "",
                  duplex: str | bool | None = "none") -> None:
@@ -1262,8 +1280,67 @@ class PrintDialog:
 # -- printing a widget ---------------------------------------------------------------------------------------------
 
 
+def _inside(path: list[tuple[float, float]], width: float, height: float) -> list[list[tuple[float, float]]]:
+    """The parts of a line that are within a box from 0, 0."""
+    found: list[list[tuple[float, float]]] = []
+    for (x1, y1), (x2, y2) in zip(path, path[1:]):
+        low, high = 0.0, 1.0  # the share of this piece that is inside
+        for start, step, edge in ((x1, x2 - x1, width), (y1, y2 - y1, height)):
+            if step:
+                ends = sorted((-start / step, (edge - start) / step))
+                low, high = max(low, ends[0]), min(high, ends[1])
+            elif not 0 <= start <= edge:
+                high = -1.0
+        if low > high:
+            continue
+        first, last = ((x1 + (x2 - x1) * share, y1 + (y2 - y1) * share) for share in (low, high))
+        if low == 0 and found and found[-1][-1] == first:
+            found[-1].append(last)
+        else:
+            found.append([first, last])
+    return found
+
+
+def _cut_shape(shape: list[tuple[float, float]], width: float, height: float) -> list[tuple[float, float]]:
+    """The part of a filled shape that is within a box from 0, 0: what is beyond each side is cut off in turn."""
+    for axis, edge, sign in ((0, 0.0, 1), (0, width, -1), (1, 0.0, 1), (1, height, -1)):
+        kept: list[tuple[float, float]] = []
+        for before, point in zip([*shape[-1:], *shape], shape):
+            depth, there = (sign * (before[axis] - edge), sign * (point[axis] - edge))
+            if (depth < 0) != (there < 0):
+                share = depth / (depth - there)
+                kept.append((before[0] + (point[0] - before[0]) * share, before[1] + (point[1] - before[1]) * share))
+            if there >= 0:
+                kept.append(point)
+        shape = kept
+    return shape
+
+
+def _cut(op: Op, width: float, height: float) -> list[Op]:
+    """What shows of an operation that goes over the edge of a canvas. A letter is left out when a part of it is outside."""
+    if isinstance(op, BoxOp):
+        right, bottom = op.x + op.width, op.y + op.height
+        op = PathOp([(op.x, op.y), (right, op.y), (right, bottom), (op.x, bottom)], op.fill, op.outline, op.line, closed=True)
+    if isinstance(op, PathOp):
+        shape = _cut_shape(op.points, width, height) if op.fill else []
+        around = [*op.points, op.points[0]] if op.closed else op.points
+        return [*([PathOp(shape, op.fill, closed=True)] if len(shape) > 2 else []),
+                *(PathOp(path, outline=op.outline, line=op.line) for path in (_inside(around, width, height) if op.outline else ()))]
+    if isinstance(op, TextOp):
+        kept, start = "", 0.0
+        cos, sin = math.cos(math.radians(op.angle)), math.sin(math.radians(op.angle))
+        places = [op.font.width(op.text[:number], op.size) for number in range(len(op.text) + 1)]
+        for letter, *ends in zip(op.text, places, places[1:]):
+            if all(0 <= op.x + place * cos <= width and 0 <= op.y - place * sin <= height for place in ends):
+                start = start if kept else ends[0]
+                kept += letter
+        return [TextOp(op.x + start * cos, op.y - start * sin, kept, op.font, op.size, op.colour, op.font.width(kept, op.size), op.angle)] if kept else []
+    return [op]
+
+
 def canvas_ops(canvas: tk.Canvas) -> tuple[list[Op], float, float]:
-    """What is on a canvas as recorded operations, with its width and height, for ``Document.drawing``.
+    """What a canvas shows as recorded operations, with its width and height, for ``Document.drawing``. What is scrolled
+    away is left out.
 
     Texts, lines and shapes stay sharp at any size. Embedded windows, arrow heads, dashes, stipples and bitmaps are left out."""
     canvas.update_idletasks()
@@ -1272,7 +1349,7 @@ def canvas_ops(canvas: tk.Canvas) -> tuple[list[Op], float, float]:
         raise PrintError("The widget has no size yet. Show it before it is printed.")
     left, top = canvas.canvasx(0), canvas.canvasy(0)
     ops: list[Op] = []
-    pictures: dict[str, pdf.Image] = {}
+    pictures: dict[tuple[str, tuple[int, ...]], pdf.Image] = {}
 
     def colour(item: int, option: str) -> str:
         value = str(canvas.itemcget(item, option))
@@ -1281,8 +1358,14 @@ def canvas_ops(canvas: tk.Canvas) -> tuple[list[Op], float, float]:
     for item in canvas.find_all():
         kind, at = canvas.type(item), canvas.coords(item)
         state = str(canvas.itemcget(item, "state"))
-        if state == "hidden" or not at:
+        box = canvas.bbox(item)
+        if state == "hidden" or not at or not box:
             continue
+        x1, y1, x2, y2 = box[0] - left, box[1] - top, box[2] - left, box[3] - top
+        if x2 <= 0 or y2 <= 0 or x1 >= width or y1 >= height:
+            continue
+        whole = x1 >= -2 and y1 >= -2 and x2 <= width + 2 and y2 <= height + 2  # Tk adds a pixel or two around a shape
+        place = len(ops)
         points = [(at[number] - left, at[number + 1] - top) for number in range(0, len(at) - 1, 2)]
         line = float(canvas.itemcget(item, "width") or 1) if kind in ("line", "rectangle", "polygon", "oval", "arc") else 1.0
         if kind == "line":
@@ -1290,20 +1373,22 @@ def canvas_ops(canvas: tk.Canvas) -> tuple[list[Op], float, float]:
         elif kind == "polygon":
             ops.append(PathOp(points, colour(item, "fill"), colour(item, "outline"), line, closed=True))
         elif kind == "rectangle":
-            (x1, y1), (x2, y2) = points
-            ops.append(BoxOp(x1, y1, x2 - x1, y2 - y1, colour(item, "fill"), colour(item, "outline") if line else "", line))
+            (left_x, top_y), (right_x, bottom_y) = points
+            ops.append(BoxOp(left_x, top_y, right_x - left_x, bottom_y - top_y, colour(item, "fill"), colour(item, "outline") if line else "", line))
         elif kind in ("oval", "arc"):
             ops.append(_curve(canvas, item, kind, points, line, colour))
         elif kind == "text":
             ops += _text_ops(canvas, item, points[0], colour(item, "fill"))
         elif kind == "image":
             name = str(canvas.itemcget(item, "image"))
-            if not name or str(canvas.tk.call("image", "type", name)) != "photo":
-                continue
-            if name not in pictures:
-                pictures[name] = pdf.Image(canvas.tk.call(name, "data", "-format", "png"))
-            box = canvas.bbox(item)
-            ops.append(ImageOp(box[0] - left, box[1] - top, box[2] - box[0], box[3] - box[1], pictures[name]))
+            if name not in canvas.image_names() or str(canvas.tk.call("image", "type", name)) != "photo":
+                continue  # none, or one that was deleted
+            cut = tuple(round(part) for part in (max(0, -x1), max(0, -y1), min(x2, width) - x1, min(y2, height) - y1))
+            if (name, cut) not in pictures:
+                pictures[name, cut] = pdf.Image(canvas.tk.call(name, "data", "-format", "png", "-from", *cut))
+            ops.append(ImageOp(x1 + cut[0], y1 + cut[1], cut[2] - cut[0], cut[3] - cut[1], pictures[name, cut]))
+        if not whole:
+            ops[place:] = [part for op in ops[place:] for part in _cut(op, width, height)]
     return ops, float(width), float(height)
 
 
@@ -1391,13 +1476,16 @@ def _grab(widget: tk.Misc) -> pdf.Image:
 def widget_document(widget: tk.Misc, title: str = "", **options: Any) -> Document:
     """A document of a widget. ``options`` go to ``Document``.
 
-    A ``DataGrid`` becomes a table of all its rows, a ``MarkdownView`` and a ``Text`` their whole text, and a ``Chart`` or another canvas a drawing.
+    A ``DataGrid`` becomes a table of all its rows, a ``MarkdownView``, a ``RichTextEditor`` and a ``Text`` their whole text, and a ``Chart``
+    or another canvas (the ``board`` of an ``Agenda`` is one) a drawing of the part that shows.
     Of any other widget it is a picture of the screen, which needs Pillow. That picture has only what can be seen: the
     parts that are scrolled away or under another window are not in it, and Wayland does not allow it at all."""
     if hasattr(widget, "view") and hasattr(widget, "totals_now"):
         return Document.from_model(widget, title=title, **options)
     if isinstance(widget, MarkdownView):
         return Document.from_markdown(widget.value, widget.base_dir, title=title, **options)
+    if isinstance(widget, RichTextEditor):
+        return Document.from_blocks(widget.blocks(), widget.base_dir, title=title, **options)
     if isinstance(widget, tk.Text):
         return Document.from_text(widget.get("1.0", "end-1c"), title=title, **options)
     document = Document(title=title, **options)

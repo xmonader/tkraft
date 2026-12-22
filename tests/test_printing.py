@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import stat
-import subprocess
 import sys
 import time
 import tkinter as tk
@@ -154,10 +153,8 @@ def test_a_missing_program_and_one_that_hangs(programs, monkeypatch) -> None:
     with pytest.raises(PrintError, match="'lp' is missing"):
         print_document(paged(1))
 
-    def hang(command: list[str], **options: Any) -> None:
-        raise subprocess.TimeoutExpired(command, options["timeout"])
-
-    monkeypatch.setattr(subprocess, "run", hang)
+    programs("lp", "exec /bin/sleep 600")
+    monkeypatch.setattr(printing, "SEND_SECONDS", 0.2)
     with pytest.raises(PrintError, match="did not answer"):
         print_document(paged(1))
 

@@ -758,11 +758,32 @@ fonts = FontBook()  # shared: the names of the installed fonts are read once per
 # -- pictures ----------------------------------------------------------------------------------------------------
 
 
+# Where a photo goes that is stored turned or mirrored, by the orientation in its Exif data: a matrix for a box of 1 x 1.
+_TURNS = {1: (1, 0, 0, 1, 0, 0), 2: (-1, 0, 0, 1, 1, 0), 3: (-1, 0, 0, -1, 1, 1), 4: (1, 0, 0, -1, 0, 1),
+          5: (0, -1, -1, 0, 1, 1), 6: (0, -1, 1, 0, 0, 1), 7: (0, 1, 1, 0, 0, 0), 8: (0, 1, -1, 0, 1, 0)}
+
+
+def _orientation(exif: bytes) -> int:
+    """The orientation in the Exif data of a photo; 1, upright, when it has none or is not readable."""
+    try:
+        order = {b"II": "<", b"MM": ">"}[exif[:2]]
+        start = struct.unpack_from(order + "L", exif, 4)[0]
+        for place in range(struct.unpack_from(order + "H", exif, start)[0]):
+            tag, _kind, _count, value = struct.unpack_from(order + "HHLH", exif, start + 2 + 12 * place)
+            if tag == 0x112:
+                return value if value in _TURNS else 1
+    except (KeyError, struct.error):
+        pass  # the picture itself can be good
+    return 1
+
+
 class Image:
-    """A picture for a PDF: ``width`` and ``height`` in pixels and ``data``, the file it came from (PNG or JPEG)."""
+    """A picture for a PDF: ``width`` and ``height`` in pixels as it is seen and ``data``, the file it came from (PNG or
+    JPEG). A photo that a camera stored on its side is turned upright."""
 
     def __init__(self, data: bytes) -> None:
         self.data = bytes(data)
+        self.turned = 1  # as in Exif
         self.kind = "png" if self.data[:8] == b"\x89PNG\r\n\x1a\n" else "jpeg" if self.data[:2] == b"\xff\xd8" else ""
         if not self.kind:
             raise PdfError("The picture is neither PNG nor JPEG.")
@@ -783,7 +804,10 @@ class Image:
             return cls(bytes(source))
         if isinstance(source, str | os.PathLike):
             try:
-                data = Path(source).read_bytes()
+                path = Path(source)
+                if path.exists() and not path.is_file() and not path.is_dir():  # reading a device or a pipe may never end
+                    raise ValueError("it is not a file")
+                data = path.read_bytes()
             except (OSError, ValueError) as error:
                 raise PdfError(f"Cannot read the picture {os.fspath(source)}: {getattr(error, 'strerror', None) or error}") from error
             if data[:8] == b"\x89PNG\r\n\x1a\n" or data[:2] == b"\xff\xd8":
@@ -814,7 +838,7 @@ class Image:
     # -- JPEG: the file itself goes into the PDF ----------------------------------------------------------------
 
     def _read_jpeg(self) -> tuple[dict[str, str], bytes, None]:
-        data, at, adobe = self.data, 2, False
+        data, at, adobe, frame = self.data, 2, False, -1
         while True:
             while data[at] != 0xFF:
                 at += 1
@@ -825,18 +849,24 @@ class Image:
             if marker == 0x01 or 0xD0 <= marker <= 0xD8:
                 continue
             if marker in (0xD9, 0xDA):
-                raise PdfError("The JPEG picture has no size.")
+                if frame < 0:
+                    raise PdfError("The JPEG picture has no size.")
+                break  # the pixels: a file that ends before them is damaged
             length = struct.unpack_from(">H", data, at)[0]
             if marker == 0xEE and data[at + 2:at + 7] == b"Adobe":
                 adobe = True
+            if marker == 0xE1 and data[at + 2:at + 8] == b"Exif\0\0":
+                self.turned = _orientation(data[at + 8:at + length])
             if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-                break
+                frame = at
             at += length
-        bits, self.height, self.width, parts = struct.unpack_from(">BHHB", data, at + 2)
+        bits, self.height, self.width, parts = struct.unpack_from(">BHHB", data, frame + 2)
         if parts not in (1, 3, 4) or not self.width or not self.height or bits != 8:
             raise PdfError(f"This kind of JPEG picture ({parts} colours of {bits} bits) cannot be put in a PDF.")
         space = {1: "/DeviceGray", 3: "/DeviceRGB", 4: "/DeviceCMYK"}[parts]
-        entries = {"ColorSpace": space, "BitsPerComponent": "8", "Filter": "/DCTDecode"}
+        entries = {"Width": str(self.width), "Height": str(self.height), "ColorSpace": space, "BitsPerComponent": "8", "Filter": "/DCTDecode"}
+        if self.turned >= 5:  # it lies on its side
+            self.width, self.height = self.height, self.width
         if parts == 4 and adobe:
             entries["Decode"] = "[1 0 1 0 1 0 1 0]"  # Adobe stores the inks the other way round
         return entries, data, None
@@ -1096,7 +1126,9 @@ class Page:
         """A picture stretched to a box."""
         name = self.pdf._use_image(image)
         self._images.add(name)
-        self._out.append(f"q {_n(width)} 0 0 {_n(height)} {_n(x)} {_n(self.height - y - height)} cm /{name} Do Q")
+        a, b, c, d, right, up = _TURNS[image.turned]
+        place = (a * width, b * height, c * width, d * height, x + right * width, self.height - y - height + up * height)
+        self._out.append(f"q {' '.join(map(_n, place))} cm /{name} Do Q")
 
     def link(self, x: float, y: float, width: float, height: float, url: str) -> None:
         """Make an area open an address."""
