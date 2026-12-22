@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,11 +11,13 @@ sys.path.insert(0, str(ROOT / "src"))
 import tkinter as tk
 from tkinter import ttk
 
-from tkraft import logging as tlog, tasks
+from tkraft import logging as tlog
+from tkraft import tasks, theme
 
 root = tk.Tk()
 root.title("TKraft responsive demo")
 root.geometry("520x360")
+theme.attach(root, {"mode": "system"})
 
 progress = ttk.Progressbar(root, maximum=100)
 progress.pack(fill="x", padx=12, pady=8)
@@ -42,13 +43,14 @@ def work(run) -> str:
 
 task.work = work
 task.progress = lambda run, value, message="": (progress.config(value=value), status.config(text=message))
-task.done = lambda run: (status.config(text=f"Finished: {run.result}"), logger.info("finished"))
-task.error = lambda run: (status.config(text=f"Error: {run.error}"), logger.error(str(run.error)))
+task.done = lambda run, result: (status.config(text=f"Finished: {result}"), logger.info("finished"))
+task.error = lambda run, error: (status.config(text=f"Error: {error}"), logger.error(str(error)))
+task.cancelled = lambda run: (status.config(text="Cancelled"), logger.info("cancelled"))
 
 
 def start() -> None:
     if task.running:
-        task.cancel() if hasattr(task, "cancel") else None
+        task.cancel()
     else:
         progress.config(value=0)
         task.start()
