@@ -187,7 +187,7 @@ def test_dpi_off_keeps_scale_one(tk_root: tk.Tk, monkeypatch) -> None:
 @pytest.mark.parametrize("bad", ["abc", "0", "9"])
 def test_bad_scale_override_is_an_error(tk_root: tk.Tk, monkeypatch, bad: str) -> None:
     monkeypatch.setenv("TKRAD_SCALE", bad)
-    with pytest.raises(ThemeError, match="TKRAD_SCALE"):
+    with pytest.raises(ThemeError, match="TKRAFT_SCALE"):
         make(tk_root)
 
 
