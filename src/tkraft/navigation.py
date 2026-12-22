@@ -1530,7 +1530,7 @@ class Drawer:
             self._before = self.window.focus_get()
         except KeyError:
             self._before = None
-        for sequence, handler in (("<Escape>", lambda _event: self.close() if self._on_top() else None), ("<ButtonPress-1>", self._pressed),
+        for sequence, handler in (("<Escape>", lambda _event: self.close() if self._on_top() else None), ("<ButtonPress>", self._pressed),  # with a number it would hide the binding of an open drop-down
                                   ("<ButtonRelease-1>", self._released), ("<Configure>", self._resized)):
             self._bindings.append((sequence, self.window.bind(sequence, handler, add="+")))
         _floats(self.window).append(self.panel)
@@ -1603,7 +1603,7 @@ class Drawer:
     # -- a click outside ------------------------------------------------------------------------------------------
 
     def _pressed(self, event: tk.Event) -> None:
-        self._outside = self._on_top() and isinstance(event.widget, tk.Misc) and not f"{event.widget}.".startswith(f"{self.panel}.")
+        self._outside = event.num == 1 and self._on_top() and isinstance(event.widget, tk.Misc) and not f"{event.widget}.".startswith(f"{self.panel}.")
 
     def _released(self, _event: tk.Event) -> None:
         """Close on the release, after a button that was hit has run: its ``toggle`` must find the drawer open."""

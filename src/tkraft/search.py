@@ -136,7 +136,9 @@ class SearchBox(_Boxed):
         self.search()
         return "break"
 
-    def _escape(self, _event: tk.Event) -> str:
+    def _escape(self, _event: tk.Event) -> str | None:
+        if not self.value:
+            return None  # nothing to clear: the key is for the window, such as a dialog that closes
         self.clear()
         return "break"
 
@@ -307,11 +309,13 @@ class TagInput(_Boxed):
             return "break"
         return None
 
-    def _escape(self, _event: tk.Event) -> str:
+    def _escape(self, _event: tk.Event) -> str | None:
         if self._popup is not None and self._popup.is_open:
             self._close_popup()
-        else:
+        elif self.variable.get():
             self.variable.set("")
+        else:
+            return None
         return "break"
 
     def _focus_out(self, _event: tk.Event) -> None:
