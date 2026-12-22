@@ -369,8 +369,8 @@ def test_changes_to_the_model_redraw_only_what_they_touch(screen: tk.Tk) -> None
     original = grid._draw_row
     grid._draw_row = lambda position, iid: (drawn.append(position), original(position, iid))[1]
     grid.model.set_value(2, "name", "changed far above")  # not in view
-    grid.model.set_value(55, "name", "changed in view")
-    assert drawn == [5] and shown(grid)[5] == "changed in view"
+    grid.model.set_value(55, "name", "new 55")
+    assert drawn == [5] and shown(grid)[5] == "new 55"
     drawn.clear()
     grid.model.append(("last", 1, None, False, "red"))  # beyond the window: nothing to draw
     assert drawn == [] and grid.row_count == 101

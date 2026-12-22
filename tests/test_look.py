@@ -35,7 +35,7 @@ def test_check_pictures_have_three_distinct_states(screen: tk.Tk) -> None:
     assert images["off"].get(centre, centre)[:3] == (255, 255, 255)
     assert images["on"].get(2, centre)[:3] == (0, 80, 255)  # a filled box
     assert images["off"].get(2, centre)[:3] == (255, 255, 255)
-    assert images["mixed"].get(centre, centre)[:3] == (255, 255, 255)  # the bar of a mixed box
+    assert min(images["mixed"].get(centre, centre)[:3]) > 230  # the bar of a mixed box; its edge is smoothed when the size is even
     assert images["mixed"].get(centre, 3)[:3] == (0, 80, 255)
 
 
