@@ -37,6 +37,7 @@ from .chart_scene import (
 )
 
 CROWDED = 1500  # points on screen above which they become one picture
+SLIP = 1e-6  # pixels a place may lie outside the axes through rounding errors alone
 REACH = 12  # design pixels from the pointer to a point that still count as on it
 HEAT_LIGHT = ("#dbeafd", "#84b9f3", "#257de0", "#0e3d7e")
 HEAT_DARK = ("#1b2c47", "#1757ac", "#519ced", "#cce3fd")
@@ -164,7 +165,7 @@ class Plane:
 
     def inside(self, x: float, y: float) -> bool:
         left, top, right, base = self.area
-        return self.fits and left <= x <= right and top <= y <= base
+        return self.fits and left - SLIP <= x <= right + SLIP and top - SLIP <= y <= base + SLIP
 
     # -- value axes ------------------------------------------------------------------------
 
@@ -197,6 +198,8 @@ class Plane:
         if chart.share and axis == "left":
             low, high = (-100.0 if low < 0 else 0.0), (100.0 if high > 0 else 0.0)
         if log:
+            if any(track.mark == "bar" for track in tracks):
+                low *= 0.9  # the axis starts below the smallest bar, or that would have no height
             low = least if least is not None else log_floor(low)
             high = most if most is not None else log_ceil(high)
             if high <= low:
@@ -215,7 +218,8 @@ class Plane:
     def _extent_in_view(self, track: Track, values: list[Any], whole: bool, log: bool) -> tuple[float, float] | None:
         first, last = self.spread[track.name]
         if track.mark == "point" and self.chart.view is not None:
-            values = [value for x, value in zip(track.xs, values) if self.begin <= x <= self.end]
+            slack = (self.end - self.begin) * 1e-9
+            values = [value for x, value in zip(track.xs, values) if self.begin - slack <= x <= self.end + slack]
         found = extent(values, first, last, whole, log)
         if track.mark not in ("line", "area"):
             return found
@@ -366,7 +370,10 @@ class Plane:
         return (self.end - self.begin) / self.length
 
     def _runs(self, track: Track, values: list[Any], whole: bool) -> list[list[tuple[int, float, float]]]:
-        """The points of a line in view and one more on each side; fewer when there are more than pixels."""
+        """The points of a line in view and one more on each side; fewer when there are more than pixels. A logarithmic axis
+        can only show those above zero, so the others are gaps."""
+        if self.sides.get(track.axis, self.sides["left"]).log:
+            values, whole = [value if value is not None and value > 0 else None for value in values], False
         first, last = self.spread[track.name]
         first, last = max(0, first - 1), min(len(values), last + 1)
         count = math.ceil(self.length)
@@ -388,8 +395,8 @@ class Plane:
         first, last = self.spread[tracks[0].name]
         dense = slot < 1.5
         if stacked and dense:
-            total = [high - low for low, high in zip(self._edge(stacked, "lows", min), self._edge(stacked, "highs", max))]
-            chosen = largest(total, columns(tracks[0].xs, first, last, self.begin, self._pixel, math.ceil(self.length)))
+            spans = list(columns(tracks[0].xs, first, last, self.begin, self._pixel, math.ceil(self.length)))
+            chosen = sorted({*largest(self._edge(stacked, "highs", max), spans), *largest(self._edge(stacked, "lows", min), spans)})
         tops = self._outermost(stacked)
         for place, track in enumerate(tracks):
             colour = self._colour(track)
@@ -447,6 +454,8 @@ class Plane:
             near, far = (track.lows[index], track.highs[index]) if value >= 0 else (track.highs[index], track.lows[index])
         else:
             near, far = self._start(track.axis), value
+        if track.stacked and (max(near, far) < side.low or min(near, far) > side.high):
+            return None
         near, far = (min(side.high, max(side.low, edge)) for edge in (near, far))
         a, b = round(self.across(near, track.axis)), round(self.across(far, track.axis))
         if track.stacked and abs(b - a) > 3 * self.gap and near != self._start(track.axis):
@@ -536,19 +545,17 @@ class Plane:
     def _line(self, track: Track, colour: str, values: list[Any], whole: bool, add: bool = True) -> tuple[list[Path], list[Disc]]:
         sheet = self.sheet
         paths, dots = [], []
-        log = self.sides.get(track.axis, self.sides["left"]).log
         first, last = self.spread[track.name]
         roomy = self.length / max(1, last - first) >= sheet.px(18) and not (track.mark == "area" and len(self.tracks) > 1)
         for run in self._runs(track, values, whole):
-            for piece in _positive(run) if log else [run]:
-                places = [self.point(self.along(x), self.across(value, track.axis)) for _index, x, value in piece]
-                for part in clip_run(places, self.area) if len(places) > 1 else ():
-                    paths.append(Path(tuple(part), colour, sheet.px(2)))
-                for (index, _x, _value), place in zip(piece, places):
-                    if self.inside(*place) and track.values[index] is not None:
-                        self.marks.append(("point", place, track, index))
-                        if roomy or len(piece) == 1:
-                            dots.append(self._dot(*place, colour, minor=len(piece) > 1))
+            places = [self.point(self.along(x), self.across(value, track.axis)) for _index, x, value in run]
+            for part in clip_run(places, self.area) if len(places) > 1 else ():
+                paths.append(Path(tuple(part), colour, sheet.px(2)))
+            for (index, _x, _value), place in zip(run, places):
+                if self.inside(*place) and track.values[index] is not None:
+                    self.marks.append(("point", place, track, index))
+                    if roomy or len(run) == 1:
+                        dots.append(self._dot(*place, colour, minor=len(run) > 1))
         if add:
             sheet.add("marks", *paths, *dots)
         return paths, dots
@@ -562,17 +569,18 @@ class Plane:
         sheet, (left, top, right, base) = self.sheet, self.area
         largest_size = max((size for track in tracks for size in track.sizes or () if size is not None), default=0.0)
         placed = []
+        slack = (self.end - self.begin) * 1e-9
         for track in tracks:
             log = self.sides[track.axis].log
             if log:
-                spots = [(self.along(x), self.across(value), index) for index, (x, value) in enumerate(zip(track.xs, track.values))
-                         if value is not None and self.begin <= x <= self.end and value > 0]
+                spots = [(self.along(x), self.across(value, track.axis), index) for index, (x, value) in enumerate(zip(track.xs, track.values))
+                         if value is not None and self.begin - slack <= x <= self.end + slack and value > 0]
             else:  # written out: with very many points the calls would take most of the time
                 side, begin, end = self.sides[track.axis], self.begin, self.end
                 wide, tall = (right - left) / (end - begin), (base - top) / (side.high - side.low)
                 spots = [(left + (x - begin) * wide, base - (value - side.low) * tall, index) for index, (x, value) in enumerate(zip(track.xs, track.values))
-                         if value is not None and begin <= x <= end]
-            placed.append((track, [spot for spot in spots if top <= spot[1] <= base]))
+                         if value is not None and begin - slack <= x <= end + slack]
+            placed.append((track, [spot for spot in spots if top - SLIP <= spot[1] <= base + SLIP]))
         self._placed = placed
         if sum(len(spots) for _track, spots in placed) > CROWDED:
             for track, spots in placed:
@@ -722,7 +730,23 @@ class Plane:
             index = min(len(self.chart.edges) - 2, max(0, bisect_right(self.chart.edges, self.unit(x, y)) - 1))
         if index is None or not self.begin - 1e-9 <= self.tracks[0].xs[index] <= self.end + 1e-9 and self.chart.edges is None:
             return None
+        first, last = self.spread[self.tracks[0].name]
+        if last - first > self.length:
+            index = self._drawn_at(x, y, index)
         return Spot(index) if any(track.values[index] is not None for track in self.tracks) else None
+
+    def _drawn_at(self, x: float, y: float, index: int) -> int:
+        """With more values than pixels only some are drawn: the index of the one that is seen at a place, else ``index``."""
+        along, across = (y, x) if self.flip else (x, y)
+        best = (math.inf, math.inf)
+        for _shape, place, _track, at in self.marks:
+            x0, y0, x1, y1 = place if len(place) == 4 else (*place, *place)
+            a0, a1, c0, c1 = (y0, y1, x0, x1) if self.flip else (x0, x1, y0, y1)
+            aside = max(a0 - along, along - a1, 0.0)
+            away = max(c0 - across, across - c1, 0.0), aside
+            if aside <= 1 and away < best:
+                best, index = away, at
+        return index
 
     def values(self, spot: Spot) -> tuple[str, list[tuple[str, Any, str]]]:
         """The label of a spot, and the name, value and colour of every series that has one there."""
@@ -760,7 +784,8 @@ class Plane:
             return (left + right) / 2, (top + base) / 2
         track = tracks[0]
         value = track.values[spot.index]
-        across = self.across(value[3] if track.mark == "candle" else track.highs[spot.index] if track.stacked else value, track.axis)
+        end = value[3] if track.mark == "candle" else value if not track.stacked else track.lows[spot.index] if value < 0 else track.highs[spot.index]
+        across = self.across(end, track.axis)
         x, y = self.point(self.along(track.xs[spot.index]), across)
         return min(right, max(left, x)), min(base, max(top, y))
 
@@ -876,17 +901,6 @@ class Plane:
         """The marks a spot is about, in the order of the series: what the keyboard can click."""
         return [self._hit("point", self.place(Spot(spot.index, track.name)), track, spot.index) for track in self.tracks
                 if (not spot.track or track.name == spot.track) and track.values[spot.index] is not None]
-
-
-def _positive(run: list[tuple[int, float, float]]) -> list[list[tuple[int, float, float]]]:
-    """The parts of a run above zero, which are the only ones a logarithmic axis can show."""
-    parts: list[list[tuple[int, float, float]]] = [[]]
-    for item in run:
-        if item[2] > 0:
-            parts[-1].append(item)
-        elif parts[-1]:
-            parts.append([])
-    return [part for part in parts if part]
 
 
 def _ribbon(high: list[Point], low: list[Point]) -> tuple[tuple[float, float, float], ...]:

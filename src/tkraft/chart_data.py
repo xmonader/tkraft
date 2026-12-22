@@ -156,13 +156,15 @@ def thin_runs(xs: Any, values: Values, first: int, last: int, whole: bool, start
 
 
 def largest(values: Values, spans: Iterable[tuple[int, int]]) -> list[int]:
-    """The index of the value farthest from zero in each stretch; stretches without a value are left out."""
+    """The index of the highest value in each stretch and, when there are values below zero, that of the lowest: together
+    their bars cover all the others. Stretches without a value are left out."""
     found = []
     for begin, end in spans:
-        part = [abs(value) if value is not None else -1.0 for value in values[begin:end]]
-        top = max(part)
-        if top >= 0:
-            found.append(begin + part.index(top))
+        present = [index for index in range(begin, end) if values[index] is not None]
+        if not present:
+            continue
+        top, bottom = max(present, key=values.__getitem__), min(present, key=values.__getitem__)
+        found += [bottom] if values[top] <= 0 else [top] if values[bottom] >= 0 else sorted((top, bottom))
     return found
 
 
@@ -229,7 +231,8 @@ def bin_edges(values: Sequence[float], bins: int | Sequence[float] | None) -> li
     middle = ordered[int(count * 0.75)] - ordered[int(count * 0.25)]
     width = 2 * middle / count ** (1 / 3)
     wanted = math.ceil((high - low) / width) if width > 0 else math.ceil(math.log2(count) + 1)
-    return nice_ticks(low, high, max(1, min(MOST_BINS, wanted)))
+    edges = nice_ticks(low, high, max(1, min(MOST_BINS, wanted)))
+    return [min(edges[0], low), *edges[1:-1], max(edges[-1], high)]  # a tick can be a rounding error short of the last value
 
 
 def count_in_bins(values: Sequence[float], edges: Sequence[float]) -> list[float]:

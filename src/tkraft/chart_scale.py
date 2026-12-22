@@ -9,6 +9,7 @@ Standard library only, and nothing here needs a display.
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
@@ -20,6 +21,13 @@ STEPS = (0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 
          15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 14 * DAY)
 MONTHS = (1, 2, 3, 6)
 MONDAY = 4 * DAY  # 5 January 1970, so that ticks a week apart fall on Mondays
+
+
+class _Local(tzinfo):
+    """Stands for the clock of this computer: timestamps are placed by it and shown without a zone."""
+
+
+LOCAL = _Local()
 
 
 @dataclass
@@ -80,7 +88,7 @@ def log_ticks(low: float, high: float, target: int = 5) -> list[float]:
 
 def shown(value: float) -> str:
     """A number for people: thousands separated, at most two decimals, no trailing zeros."""
-    if value and (abs(value) < 0.1 or abs(value) >= 1e6):
+    if value and (abs(value) < 0.1 or abs(value) >= 1e15):
         return f"{value:.3g}"
     return f"{value:,.2f}".rstrip("0").rstrip(".")
 
@@ -103,13 +111,15 @@ def tick_labels(ticks: Sequence[float]) -> list[str]:
 
 
 def to_seconds(value: Any) -> tuple[float, tzinfo | None]:
-    """A date, a datetime, ISO 8601 text or a POSIX timestamp as seconds, with the time zone it names."""
+    """A date, a datetime, ISO 8601 text or a POSIX timestamp as seconds, with the time zone it names. That of a
+    timestamp is ``LOCAL``."""
     if isinstance(value, bool):
         raise ValueError(f"not a date or time: {value!r}")
     if isinstance(value, str):
         value = datetime.fromisoformat(value.strip())
     elif isinstance(value, (int, float)):
-        value = datetime.fromtimestamp(value)
+        datetime.fromtimestamp(value)  # raises when it is no time
+        return float(value), LOCAL
     if isinstance(value, datetime):
         if value.tzinfo is not None:
             return value.timestamp(), value.tzinfo
@@ -121,9 +131,40 @@ def to_seconds(value: Any) -> tuple[float, tzinfo | None]:
 
 def from_seconds(seconds: float, zone: tzinfo | None) -> datetime:
     """The moment that ``to_seconds`` turned into a number."""
+    if zone is LOCAL:
+        return datetime.fromtimestamp(seconds)
     if zone is not None:
         return datetime.fromtimestamp(seconds, zone)
     return EPOCH + timedelta(seconds=seconds)
+
+
+def seconds_in(value: Any, zone: tzinfo | None) -> float:
+    """Where a date or time lies on an axis in ``zone``. One without a zone is taken as the time on the clocks there, and an
+    axis without a zone (None) shows one with a zone at the time on its own clocks."""
+    seconds, own = to_seconds(value)
+    if own is None and zone is not None:
+        return _from_wall(seconds, zone)
+    if own is not None and zone is None:
+        return (from_seconds(seconds, own).replace(tzinfo=None) - EPOCH).total_seconds()
+    return seconds
+
+
+def _from_wall(wall: float, zone: tzinfo | None) -> float:
+    """The seconds at which the clocks in ``zone`` show ``wall``."""
+    if zone is None:
+        return wall
+    moment = EPOCH + timedelta(seconds=wall)
+    return (moment if zone is LOCAL else moment.replace(tzinfo=zone)).timestamp()
+
+
+def _offset(seconds: float, zone: tzinfo | None) -> float:
+    """How far the clocks in ``zone`` are ahead at that moment."""
+    if zone is None:
+        return 0.0
+    if zone is LOCAL:
+        return float(time.localtime(seconds).tm_gmtoff)
+    shift = from_seconds(seconds, zone).utcoffset()
+    return shift.total_seconds() if shift else 0.0
 
 
 def time_text(seconds: float, zone: tzinfo | None) -> str:
@@ -139,13 +180,12 @@ def time_text(seconds: float, zone: tzinfo | None) -> str:
 
 def time_ticks(low: float, high: float, target: int, zone: tzinfo | None) -> list[tuple[float, str]]:
     """Moments between two times that people would choose, with short labels: full minutes, midnights, first days of a month."""
-    offset = 0.0
-    if zone is not None:
-        shift = from_seconds(low, zone).utcoffset()
-        offset = shift.total_seconds() if shift else 0.0
-    low, high = low + offset, high + offset  # wall time, where midnights are whole days
+    begin, end = low, high
     raw = (high - low) / max(1, target)
     step = next((step for step in STEPS if step >= raw), None)
+    offset = _offset(low, zone)
+    even = step is not None and step <= HOUR  # full hours stay full hours when the clocks change, midnights do not
+    low, high = low + offset, high + (offset if even else _offset(high, zone))  # wall time, where midnights are whole days
     if step is not None:
         start = MONDAY if step >= 7 * DAY else 0.0
         first = math.ceil((low - start) / step - 1e-9)
@@ -154,11 +194,9 @@ def time_ticks(low: float, high: float, target: int, zone: tzinfo | None) -> lis
     else:
         walls = _calendar(low, high, raw)
         step = 31 * DAY
-    found = []
-    for wall in walls:
-        moment = from_seconds(wall - offset, zone)
-        found.append((wall - offset, _tick_text(moment, step)))
-    return found
+    places = [wall - offset for wall in walls] if even else sorted({_from_wall(wall, zone) for wall in walls})
+    slack = (end - begin) * 1e-9
+    return [(place, _tick_text(from_seconds(place, zone), step)) for place in places if begin - slack <= place <= end + slack]
 
 
 def _calendar(low: float, high: float, raw: float) -> list[float]:
@@ -190,5 +228,5 @@ def _tick_text(moment: datetime, step: float) -> str:
     return f"{moment:%H:%M:%S}" if step < MINUTE else f"{moment:%H:%M}"
 
 
-__all__ = ["Axis", "from_seconds", "log_ceil", "log_floor", "log_ticks", "nice_ticks", "shown", "tick_labels", "ticks_inside", "time_text",
+__all__ = ["LOCAL", "Axis", "from_seconds", "log_ceil", "log_floor", "log_ticks", "nice_ticks", "seconds_in", "shown", "tick_labels", "ticks_inside", "time_text",
            "time_ticks", "to_seconds"]

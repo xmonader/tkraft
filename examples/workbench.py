@@ -5,11 +5,16 @@
 
 from __future__ import annotations
 
+import codecs
 import subprocess
 import sys
+import threading
+import time
 import tkinter as tk
 import warnings
+from collections import deque
 from pathlib import Path
+from typing import IO
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -35,6 +40,7 @@ from tkraft.print_layout import Document
 
 SKIPPED = {"__pycache__", "node_modules"}
 RUN_LIMIT = 30  # seconds a program started with F5 may take
+MOST_LINES, LONGEST = 5000, 10_000  # lines that are kept of what a program prints, and characters in one
 
 
 def problems_of(source: str, name: str) -> list[codeview.Marker]:
@@ -50,23 +56,59 @@ def problems_of(source: str, name: str) -> list[codeview.Marker]:
             found.append(codeview.Marker(line, column, end if end and end > column else None, "error", str(error.msg)))
         except ValueError as error:  # a null character
             found.append(codeview.Marker(1, 0, None, "error", str(error)))
+        except (MemoryError, RecursionError):
+            found.append(codeview.Marker(1, 0, None, "error", "This is nested too deeply for Python to read"))
     found += [codeview.Marker(warning.lineno, 0, None, "warning", str(warning.message)) for warning in heard]
     return found
 
 
+class Tail(threading.Thread):
+    """Reads what a program prints and keeps the last lines, so that one that never stops printing does not fill the memory."""
+
+    def __init__(self, stream: IO[str]) -> None:
+        super().__init__(daemon=True)
+        self.stream = stream
+        self.lines: deque[str] = deque(maxlen=MOST_LINES)
+        self.count = 0
+        self.start()
+
+    def run(self) -> None:
+        with self.stream:
+            while line := self.stream.readline(LONGEST):
+                self.lines.append(line.rstrip("\n"))
+                self.count += 1
+
+    def kept(self) -> list[str]:
+        """The lines, once the program has ended. Another one that it started may still hold on to the stream."""
+        self.join(1)
+        lines = list(self.lines)
+        left_out = self.count - len(lines)
+        return [f"({left_out} earlier lines are left out)", *lines] if left_out > 0 else lines
+
+
 class Page(tk.Frame):
-    """One open file."""
+    """One open file. It is saved with the line ends and the byte order mark it came with."""
 
     def __init__(self, tabs: tk.Misc, path: Path) -> None:
+        content = path.read_bytes()
+        source = content.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
         super().__init__(tabs, borderwidth=0)
         self.path = path
-        self.editor = codeview.CodeEditor(self, value=path.read_text(encoding="utf-8"), highlighter=codeview.JSON if path.suffix == ".json" else codeview.PYTHON)
+        self.encoding = "utf-8-sig" if content.startswith(codecs.BOM_UTF8) else "utf-8"
+        self.line_end = "\r\n" if content.count(b"\r\n") * 2 > content.count(b"\n") else "\n"
+        self.editor = codeview.CodeEditor(self, value=source, highlighter=codeview.JSON if path.suffix == ".json" else codeview.PYTHON)
         self.editor.pack(fill="both", expand=True)
         self.saved = self.editor.value
 
     @property
     def modified(self) -> bool:
         return self.editor.value != self.saved
+
+    def save(self) -> None:
+        source = self.editor.value
+        content = source.replace("\n", self.line_end).encode(self.encoding)  # before the file is opened, which empties it
+        self.path.write_bytes(content)
+        self.saved = source
 
 
 class Workbench:
@@ -86,7 +128,7 @@ class Workbench:
         self.area.add("output", "Output", self.build_output, side="bottom", icon="terminal", size=190)
         self.area.add("problems", "Problems", self.build_problems, side="tabs", beside="output", icon="warning")
         self.log = logging.Logger(root, name="workbench", console=False)
-        self.runner = tasks.BackgroundTask(root)
+        self.runner = tasks.BackgroundTask(root, wait_on_exit=True)  # long enough to stop the program
         self.runner.work = self.run_program
         self.runner.done = lambda _run, code: self.program_ended(code)
         self.runner.error = lambda _run, error: self.program_ended(str(error))
@@ -172,18 +214,19 @@ class Workbench:
         self.tabs.add(page, path.name)
         self.tabs.select(page)
 
-    def save(self) -> None:
+    def save(self) -> bool:
+        """Write the file in front; False when that failed."""
         page = self.page
         if page is None:
-            return
+            return False
         try:
-            page.path.write_text(page.editor.value, encoding="utf-8")
-        except OSError as error:
+            page.save()
+        except (OSError, UnicodeEncodeError) as error:
             self.toast.show(f"{page.path.name} was not saved: {error}", kind="error")
-            return
-        page.saved = page.editor.value
+            return False
         self.edited(page)
         self.app.status_bar.show_message(f"{page.path.name} was saved")
+        return True
 
     def may_close_page(self, page: tk.Widget) -> bool:
         return not (isinstance(page, Page) and page.modified) or dialogs.confirm(self.root, f"Close {page.path.name} without saving?", "Your changes are lost.", ok="Close", danger=True)
@@ -242,19 +285,32 @@ class Workbench:
     def run(self) -> None:
         if self.page is None or self.page.path.suffix != ".py" or self.runner.running:
             return
-        self.save()
+        if (self.page.modified or not self.page.path.exists()) and not self.save():
+            return  # what is on the disk is not what is on the screen
         self.area.activate("output")
         self.log.info("Running %s", self.page.path.name)
         self.runner.start(self.page.path)
 
-    def run_program(self, _run: tasks.Run, path: Path) -> int:
-        """In a worker thread: start the file and pass its lines on."""
-        done = subprocess.run([sys.executable, str(path)], cwd=path.parent, capture_output=True, text=True, errors="replace", timeout=RUN_LIMIT, stdin=subprocess.DEVNULL)
-        for line in done.stdout.splitlines():
+    def run_program(self, run: tasks.Run, path: Path) -> int:
+        """In a worker thread: start the file and pass its lines on. It ends with its time or with the window, whichever is first."""
+        program = subprocess.Popen([sys.executable, str(path)], cwd=path.parent, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        assert program.stdout is not None and program.stderr is not None
+        printed, complained = Tail(program.stdout), Tail(program.stderr)
+        begun, late = time.monotonic(), False
+        try:
+            while program.poll() is None and not late:
+                run.sleep(0.05)  # raises Cancelled when the window closes
+                late = time.monotonic() - begun > RUN_LIMIT
+        finally:
+            program.kill()
+            code = program.wait()
+        for line in printed.kept():
             self.log.info("%s", line)
-        for line in done.stderr.splitlines():
+        for line in complained.kept():
             self.log.error("%s", line)
-        return done.returncode
+        if late:
+            raise TimeoutError(f"it ran for longer than {RUN_LIMIT} seconds")
+        return code
 
     def program_ended(self, code: int | str) -> None:
         self.toast.show("The program ended" if code == 0 else f"The program stopped: {code}", kind="success" if code == 0 else "error")

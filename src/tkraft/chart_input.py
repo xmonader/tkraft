@@ -370,8 +370,10 @@ class ChartInput(Control):
         if not self.enabled or int(event.state) & CONTROL and event.keysym not in ("Up", "Down"):
             return None
         key, shift = event.keysym, bool(int(event.state) & SHIFT)
-        if self._entry is not None:
+        if self._entry is not None and self._entries:
+            self._entry = min(self._entry, len(self._entries) - 1)
             return self._legend_key(key)
+        self._entry = None  # the legend is gone, with the series or for want of room
         if key in ("l", "L") and self._entries:
             self._entry = 0
             self._hide_tip()

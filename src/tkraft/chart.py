@@ -52,7 +52,7 @@ from .chart_input import ChartInput
 from .chart_paint import Painter, area_png, wheel_png
 from .chart_plot import Heat, Plane
 from .chart_round import Pie, Radar
-from .chart_scale import Axis, from_seconds, nice_ticks, shown, tick_labels, time_text, to_seconds
+from .chart_scale import Axis, from_seconds, nice_ticks, seconds_in, shown, tick_labels, time_text, to_seconds
 from .chart_scene import Disc, Sheet, Text
 
 KINDS = ("line", "bar", "stacked", "stacked100", "hbar", "area", "scatter", "combo", "candlestick", "histogram", "radar", "heatmap", "pie", "donut")
@@ -137,6 +137,8 @@ class Chart(ChartInput):
         self.edges: list[float] | None = None  # the limits of the bins of a histogram
         self.spacing = 1.0  # the smallest distance between two positions
         self._labels: list[Any] | None = []
+        self._given: list[Any] | None = []  # the same labels, also while a histogram has no use for them
+        self._limits: dict[str, Any] = {}  # the ends of the label axis the way they were given
         self._specs: dict[str, Series] = {}
         self._all: list[Track] = []
         self._full: tuple[float, float] | None = None
@@ -170,7 +172,7 @@ class Chart(ChartInput):
 
     @property
     def kind(self) -> str:
-        """What the chart draws. After a change the data is read again as the new kind."""
+        """What the chart draws. After a change the data is read again as the new kind, from what was handed over at first."""
         return self._kind
 
     @kind.setter
@@ -179,8 +181,10 @@ class Chart(ChartInput):
         if kind == before:
             return
         try:
+            if self._adds_up() and (self.axes["y"].log or self.axes["y2"].log):
+                raise ValueError(f"log cannot be used with the kind {kind!r}: its parts add up from zero")
             if self._specs:
-                self._set(self._labels, self._specs)
+                self._set(self._given, self._specs)
         except ValueError:
             self._kind = before
             raise
@@ -199,9 +203,12 @@ class Chart(ChartInput):
     def _set(self, labels: Sequence[Any] | None, series: Mapping[str, Sequence[Any] | Series]) -> None:
         """Read everything first, so that an error leaves the chart as it was."""
         reader = _Reader(self, None if labels is None else list(labels), series)
-        self._labels, self._specs, self._all = reader.labels, reader.specs, reader.tracks
+        self._labels, self._given, self._specs, self._all = reader.labels, reader.given, reader.specs, reader.tracks
         self.scale, self.zone, self.count, self.skipped = reader.scale, reader.zone, reader.count, reader.skipped
-        self.series = {name: spec.values for name, spec in reader.specs.items()}  # type: ignore[misc]
+        self.series = reader.series
+        if self.scale == "time":  # a limit without a time zone is in that of the data
+            for name, value in self._limits.items():
+                setattr(self.axes["x"], name, seconds_in(value, self.zone))
         names = set(map(str, self._labels or ())) if self.kind in ROUND else set(self.series)
         self.hidden &= names
         self._data_changed()
@@ -236,11 +243,16 @@ class Chart(ChartInput):
             missing = [name for name in [*([x] if x is not None else []), *columns] if name not in keys]
             if missing:
                 raise ValueError(f"the model has no column {missing[0]!r}; it has {', '.join(keys)}")
+        before = self._model, self._columns, self.view
+        self._model, self._columns, self.view = model, (x or "", columns, chosen), None
+        try:
+            self._pull()
+        except ValueError:
+            self._model, self._columns, self.view = before
+            raise
         self._release_model()
-        self.view = self.view_y = None
-        self._model, self._columns = model, (x or "", columns, chosen)
-        self._unsubscribe = model.subscribe(lambda _change: self._pull())
-        self._pull()
+        self.view_y = None
+        self._model, self._unsubscribe = model, model.subscribe(lambda _change: self._pull())
 
     def _pull(self) -> None:
         if self._model is None:
@@ -265,8 +277,7 @@ class Chart(ChartInput):
         given = self._appended(values)
         self._release_model()
         if not self._specs:
-            histogram = self.kind == "histogram"
-            self._set(None if histogram else [label], {name: [value] for name, value in given.items()})
+            self._set([label], {name: [value] for name, value in given.items()})
             return
         if self._full is None:
             self.full_range()
@@ -281,8 +292,8 @@ class Chart(ChartInput):
             if late:
                 raise ValueError(f"label must not lie before the last one, as {label!r} does")
         self._join(label, added, given)
-        dropped = self._trim(keep) if keep is not None else 0
         self.skipped += added.skipped
+        dropped = self._trim(keep) if keep is not None else 0
         self._data_changed()
         if tail is not None:
             after = self.full_range()
@@ -314,8 +325,8 @@ class Chart(ChartInput):
     def _join(self, label: Any, added: _Reader, given: dict[str, Any]) -> None:
         """Put the values that were read at the ends of the series. Series that share their positions share one list."""
         shared: set[int] = set()
-        if self._labels is not None:
-            self._labels.append(label)
+        if self._given is not None:  # the same list as the labels, but for a histogram
+            self._given.append(label)
         for track, new in zip(self._all, added.tracks):
             if track.own and track.name not in given:
                 continue
@@ -324,6 +335,7 @@ class Chart(ChartInput):
             if track.order is not None:
                 track.order.append(len(values))
             values.append(value)
+            spec.values.append(given.get(track.name))  # type: ignore[attr-defined]
             if track.values is not values:
                 track.values.append(value)
             if track.own:
@@ -349,24 +361,45 @@ class Chart(ChartInput):
 
     def _trim(self, keep: int) -> int:
         """Drop the oldest values beyond ``keep`` in each series; how many the labels lost."""
-        lists: dict[int, list[Any]] = {}
+        dropped = max(0, len(self._given) - keep) if self._given is not None else 0
+        if self.skipped:
+            self.skipped -= self._skipped_before(keep, dropped)
+        done: set[int] = set()  # series can share their positions
+
+        def cut(each: Any, stay: slice | list[int]) -> None:
+            if isinstance(each, list) and each and id(each) not in done:
+                done.add(id(each))
+                each[:] = each[stay] if isinstance(stay, slice) else [each[place] for place in stay]
+
         for track in self._all:
-            spec = self._specs[track.name]
-            for each in (self.series[track.name], track.values, spec.x, spec.sizes, track.sizes, track.xs, track.opens, track.highs, track.lows, track.closes):
-                if isinstance(each, list):
-                    lists[id(each)] = each
-            if track.order is not None and len(track.values) > keep:
-                track.order = None  # places are counted from the oldest value that is left
-        for each in lists.values():
-            if len(each) > keep:
-                del each[:len(each) - keep]
-        dropped = 0
-        if self._labels is not None and len(self._labels) > keep:
-            dropped = len(self._labels) - keep
-            del self._labels[:dropped]
+            spec, values = self._specs[track.name], self.series[track.name]
+            lost = len(values) - keep
+            if lost <= 0:
+                continue
+            for each in (values, spec.values, spec.x, spec.sizes):
+                cut(each, slice(lost, None))
+            stay: slice | list[int] = slice(lost, None)
+            if track.order is not None:  # sorted by position: the oldest can be anywhere
+                stay = [place for place, index in enumerate(track.order) if index >= lost]
+                track.order = [index - lost for index in track.order if index >= lost]
+            for each in (track.values, track.sizes, track.xs, track.opens, track.highs, track.lows, track.closes):
+                cut(each, stay)
+        if self._given is not None:
+            del self._given[:dropped]
         self.count = min(self.count, keep)
         self._ranges()
         return dropped
+
+    def _skipped_before(self, keep: int, dropped: int) -> int:
+        """How many of the values that ``keep`` drops were counted as skipped."""
+        def first(values: Any, lost: int) -> list[Any] | None:
+            return None if values is None else list(values[:lost])
+
+        old = {}
+        for name, spec in self._specs.items():
+            lost = max(0, len(spec.values) - keep)
+            old[name] = replace(spec, values=list(spec.values[:lost]), x=first(spec.x, lost), sizes=first(spec.sizes, lost))
+        return _Reader(self, first(self._labels, dropped), old, self.scale).skipped
 
     def _release_model(self) -> None:
         if self._unsubscribe is not None:
@@ -382,10 +415,13 @@ class Chart(ChartInput):
 
     @property
     def labels(self) -> list[str]:
-        """The labels as text."""
-        if self.scale == "category" or self._labels is None:
+        """The labels as text, in the order of the values. One without a position is empty."""
+        if self.scale == "category" or self._labels is None or not self._all or self._all[0].own:
             return [str(label) for label in self._labels or ()]
-        return [self.position_text(self._all[0], index) for index in range(self.count)] if self._all and not self._all[0].own else list(map(str, self._labels))
+        texts, track = [""] * len(self._labels), self._all[0]
+        for place in range(len(track.xs)):
+            texts[track.given(place)] = self.position_text(track, place)
+        return texts
 
     def label_at(self, index: int) -> str:
         """One label as text."""
@@ -486,6 +522,8 @@ class Chart(ChartInput):
             return
         (self.hidden.discard if visible else self.hidden.add)(name)
         self._stale = True
+        if self.view is not None and any(track.name not in self.hidden for track in self._all):
+            self._keep_view(self.view)  # what is left may lie elsewhere
         self._hide_tip()
         self._soon()
 
@@ -505,7 +543,7 @@ class Chart(ChartInput):
         old = self.axes[axis]
         new = replace(old)
         if log is not KEEP:
-            if log and (axis == "x" or self.kind in NO_LOG or (self.stacked and self.kind in STACKABLE) or (self.kind == "area" and self.stacked is None)):
+            if log and (axis == "x" or self._adds_up()):
                 raise ValueError("log cannot be used on the x axis" if axis == "x" else f"log cannot be used with the kind {self.kind!r}: its parts add up from zero")
             new.log = bool(log)
         for name, value in (("minimum", minimum), ("maximum", maximum)):
@@ -524,11 +562,21 @@ class Chart(ChartInput):
         if zero is not KEEP:
             new.zero = zero
         self.axes[axis] = new
+        if axis == "x":
+            for name, value in (("minimum", minimum), ("maximum", maximum)):
+                if value is None:
+                    self._limits.pop(name, None)
+                elif value is not KEEP:
+                    self._limits[name] = value
         if label is not KEEP:
             setattr(self, {"x": "x_label", "y": "y_label", "y2": "y2_label"}[axis], label)
         self._full = None
         self.skipped += self._under_zero(new, axis) - self._under_zero(old, axis)
         self._soon()
+
+    def _adds_up(self) -> bool:
+        """Whether the values are drawn as parts of a whole, which a logarithmic axis cannot show."""
+        return self.kind in NO_LOG or bool(self.stacked and self.kind in STACKABLE) or (self.kind == "area" and self.stacked is None)
 
     def _scale_now(self) -> str:
         """The scale of the label axis; before there is data, the one that was asked for."""
@@ -538,10 +586,16 @@ class Chart(ChartInput):
 
     def _end(self, name: str, value: Any, axis: str) -> float:
         if axis == "x" and (self._scale_now() == "time" or isinstance(value, date)):
-            return to_seconds(value)[0]
+            return self._time_end(name, value)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             raise ValueError(f"{name} must be a finite number, not {value!r}")
         return float(value)
+
+    def _time_end(self, name: str, value: Any) -> float:
+        try:
+            return seconds_in(value, self.zone)
+        except (ValueError, OverflowError, OSError):
+            raise ValueError(f"{name} must be a date or time, not {value!r}") from None
 
     def _under_zero(self, settings: Axis, axis: str) -> int:
         """How many values a logarithmic axis cannot show."""
@@ -576,7 +630,7 @@ class Chart(ChartInput):
         if mark.axis == "x" and isinstance(value, str) and self._scale_now() == "category":
             return next((float(index) for index, label in enumerate(self._labels or ()) if str(label) == value), None)
         if mark.axis == "x" and isinstance(value, str):
-            return to_seconds(value)[0]
+            return self._time_end(name, value)
         return self._end(name, value, mark.axis)
 
     def remove_reference(self, mark: Reference) -> None:
@@ -596,7 +650,10 @@ class Chart(ChartInput):
         """The lines and bands that can be shown, in the units of their axes and with the lower end first."""
         found = []
         for mark in self._references:
-            low, high = self._reference_place(mark, "value", mark.low), None if mark.high is None else self._reference_place(mark, "high", mark.high)
+            try:
+                low, high = self._reference_place(mark, "value", mark.low), None if mark.high is None else self._reference_place(mark, "high", mark.high)
+            except ValueError:  # a label, and the data has dates or numbers since
+                continue
             if low is None or (mark.high is not None and high is None):
                 continue
             if high is not None and high < low:
@@ -642,7 +699,8 @@ class Chart(ChartInput):
         if self.scale == "category" and self.kind != "histogram":
             low, high = round(low) - 0.5, round(high) + 0.5
         if y is not None:
-            bottom, top = self._end("y", y[0], "y"), self._end("y", y[1], "y")
+            pair = tuple(y) if isinstance(y, (list, tuple)) else ()
+            bottom, top = (self._end("y", end, "y") for end in pair) if len(pair) == 2 else (0.0, 0.0)
             if bottom >= top or (self.axes["y"].log and bottom <= 0):
                 raise ValueError(f"y must be a lower and a higher value, not {y!r}")
             y = bottom, top
@@ -693,8 +751,8 @@ class Chart(ChartInput):
 
     def zoom_by(self, factor: float, at: float | None = None) -> bool:
         """Show ``factor`` times as much as now (below one zooms in) and keep the position ``at`` where it is, or the middle."""
-        if not factor > 0:
-            raise ValueError(f"factor must be above zero, not {factor!r}")
+        if not 0 < factor < math.inf:
+            raise ValueError(f"factor must be {'finite' if factor == math.inf else 'above zero'}, not {factor!r}")
         full = self.full_range()
         start, end = self.view or full
         at = (start + end) / 2 if at is None else at
@@ -946,7 +1004,10 @@ class _Reader:
     def __init__(self, chart: Chart, labels: list[Any] | None, series: Mapping[str, Sequence[Any] | Series], scale: str = "") -> None:
         self.chart, self.kind = chart, chart.kind
         self.skipped = 0
-        self.zone: tzinfo | None = chart.zone
+        self.zone: tzinfo | None = chart.zone if scale else None  # with a scale the values join those of the chart
+        self._zone_known = bool(scale)
+        self.series: dict[str, list[Any]] = {}
+        self.given = labels
         self.specs: dict[str, Series] = {}
         self.tracks: list[Track] = []
         given = {str(name): value if isinstance(value, Series) else Series(value) for name, value in series.items()}
@@ -965,7 +1026,8 @@ class _Reader:
             sizes = None if spec.sizes is None else [self._size(size) for size in spec.sizes]
             own = spec.x is not None
             xs, places = self._places(list(spec.x)) if spec.x is not None else (range(len(values)) if labels is None else shared, order)
-            self.specs[name] = replace(spec, values=values, sizes=sizes, x=None if spec.x is None else list(spec.x))
+            self.series[name] = values
+            self.specs[name] = replace(spec, values=list(spec.values), sizes=None if spec.sizes is None else list(spec.sizes), x=None if spec.x is None else list(spec.x))
             track = Track(name, number, marks[name], spec.axis, spec.colour, values, xs, own, sizes=sizes, order=None if places is None else list(places))
             if places is not None:
                 track.values = [values[index] for index in places]
@@ -1012,12 +1074,12 @@ class _Reader:
         if value is None or value == "":
             return None
         try:
-            seconds, zone = to_seconds(value)
+            if not self._zone_known:  # the first one decides
+                self.zone, self._zone_known = to_seconds(value)[1], True
+            return seconds_in(value, self.zone)
         except (ValueError, OverflowError, OSError):
             self.skipped += 1
             return None
-        self.zone = self.zone or zone
-        return seconds
 
     def _marks(self, given: dict[str, Series]) -> dict[str, str]:
         default = DEFAULT_MARK.get(self.kind, "bar")
