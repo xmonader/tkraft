@@ -19,19 +19,30 @@ grid keeps its own ``ModelView``, so clicking a heading sorts without touching t
 ``zebra`` shades every other row. ``empty_text`` is what an empty grid says; a filter that leaves nothing
 says "No matching rows".
 
+* ``frozen=2`` keeps the first columns in sight while the others scroll sideways. A right click on a heading opens a
+  menu to sort, group, freeze, move, fit and hide columns; headings can be dragged (``grid_columns``).
+* ``group_by(["team"])`` puts the rows under headings with a count and the footer's totals (``grid_groups``).
+* ``to_csv``, ``to_text`` and Ctrl+C hand the rows to other programs (``grid_export``).
+
 Events are attributes: ``on_select(rows)``, ``on_activate(row)``, ``on_sort(key, descending)``,
-``on_edit(row, key, value)``, ``on_validate(row, key, value)``. A ``row`` is the index in the grid.
+``on_edit(row, key, value)``, ``on_validate(row, key, value)``, ``on_columns_changed(layout)``. A ``row`` is the
+position in ``grid.view``, also in a grid with groups: their headings have no number.
 """
 
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from collections.abc import Callable, Iterable
+from functools import partial
 from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Any
 
 from . import cells as cells
+from . import grid_columns as grid_columns
+from . import grid_export as grid_export
+from . import grid_groups as grid_groups
 from . import icons as icons
 from . import look as look
 from . import model as models
@@ -41,6 +52,7 @@ WHEEL_ROWS = 3
 SELECT_ALL_LIMIT = 200_000
 FILTER_HEIGHT = 28
 NO_MATCH = "No matching rows"
+ALT = {"win32": 0x20000, "darwin": 0x10}.get(sys.platform, 0x8)  # the bit of the Alt key in the state of an event
 
 
 def _check_footer(spec: Iterable[Any]) -> list[dict[str, str]]:
@@ -100,7 +112,7 @@ class _FilterBox(tk.Frame):
         self.hint.restyle(field, palette["text_disabled"], self.entry.cget("font"))
 
 
-class DataGrid(look.Watchable, cells.Panel):
+class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools, grid_export.ExportTools, cells.Panel):
     """A table of a model's rows, drawn from a window of tree items."""
 
     def __init__(
@@ -118,6 +130,9 @@ class DataGrid(look.Watchable, cells.Panel):
         footer: Iterable[Any] = (),
         zebra: bool = False,
         empty_text: str = "No rows",
+        frozen: int | str | Iterable[str] = 0,
+        column_menu: bool = True,
+        movable_columns: bool = True,
         **options: Any,
     ) -> None:
         super().__init__(master, borderwidth=0, highlightthickness=0)
@@ -139,7 +154,7 @@ class DataGrid(look.Watchable, cells.Panel):
         self.view: models.ModelView = models.ModelView(models.TableModel())
         self._unsubscribe: Callable[[], None] | None = None
         self._keys: list[str] = []
-        self._first = 0
+        self._first = 0  # the line at the top: a row, or the heading of a group
         self._fit = 1  # rows that fit
         self._partial = 0  # 1 when a part of one more row shows at the bottom
         self._row_h = 0
@@ -176,7 +191,11 @@ class DataGrid(look.Watchable, cells.Panel):
         self._totals_job: str | None = None
         self._total_labels: dict[str, tk.Label] = {}
         self._total_texts: dict[str, tuple[str, str]] = {}  # per column: the label with its value, and the value alone
+        self._init_groups()
         self._build()
+        self._init_columns(column_menu, movable_columns)
+        self._frozen_wish = frozen
+        self._colours = self.palette()
         self.model = model if model is not None else models.TableModel(columns, rows, coerce=True)
         self.bind("<Destroy>", self._destroyed, add="+")
         look.follow(self, self._restyle)
@@ -212,28 +231,55 @@ class DataGrid(look.Watchable, cells.Panel):
         self._side.configure(width=self.vbar.winfo_reqwidth())
         self.hbar.grid(row=2, column=0, sticky="ew", padx=(cap + 2 * edge, 0))
         self.hbar.grid_remove()
-        self._hover = cells.Hover(self.tree, lambda: self.enabled, lambda: self._checks.tint())
-        self._checks = cells.CheckCells(self.tree, self._check_state, self._row_colour, {
-            "<Button-1>": self._press, "<Double-1>": self._double, "<Motion>": lambda event: self._hover.at(event.y),
-            **dict.fromkeys(cells.WHEEL, self._wheel), "<Shift-MouseWheel>": self._hwheel})
+        self._hover = cells.Hover(self.tree, lambda: self.enabled, self._tint)
+        self._checks = self._make_checks(self.tree)
         self._watch_focus(self.tree)
         self.totals = tk.Frame(self, borderwidth=0, highlightthickness=0)
         self._totals_rule = tk.Frame(self.totals, borderwidth=0, highlightthickness=0)
         if self._footer:
             self.totals.grid(row=3, column=0, columnspan=2, sticky="ew", padx=(edge, 0))
-        for sequence, handler in (
-            ("<Button-1>", self._press), ("<Double-1>", self._double), ("<Key>", self._key),
-            ("<MouseWheel>", self._wheel), ("<Button-4>", self._wheel), ("<Button-5>", self._wheel),
-            ("<Shift-MouseWheel>", self._hwheel), ("<Configure>", self._resized), ("<Map>", lambda _e: self._measure_again()),
-        ):
+        self._bind_rows(self.tree)
+        for sequence, handler in (("<Key>", self._key), ("<Configure>", self._resized), ("<Map>", lambda _e: self._measure_again())):
             self.tree.bind(sequence, handler, add="+")
-        for sequence in ("<B1-Motion>", "<ButtonRelease-1>"):  # a column is being made wider
-            self.tree.bind(sequence, lambda _e: look.later(self, self._columns_moved), add="+")
-        for sequence in ("<<TreeviewSelect>>",):
-            self.tree.bind(sequence, self._native_select)
+        for sequence in ("<FocusIn>", "<FocusOut>"):
+            self.tree.bind(sequence, lambda _e: self._draw_group_headings(), add="+")
+        self.tree.bind("<FocusOut>", lambda _e: look.later(self, self._leave_column), add="+")
+        self.tree.bind("<<TreeviewSelect>>", self._native_select)
+
+    def _bind_rows(self, tree: ttk.Treeview) -> None:
+        """What the mouse does on a tree with rows of the grid."""
+        menu = "<Button-2>" if self.tk.call("tk", "windowingsystem") == "aqua" else "<Button-3>"
+        for sequence, handler in (
+            ("<Button-1>", self._press), ("<Double-1>", self._double), (menu, self._menu_click),
+            ("<B1-Motion>", self._heading_motion), ("<ButtonRelease-1>", self._heading_release),
+        ):
+            tree.bind(sequence, partial(handler, tree=tree), add="+")
+        for sequence in cells.WHEEL:
+            tree.bind(sequence, self._wheel, add="+")
+        tree.bind("<Shift-MouseWheel>", self._hwheel, add="+")
+
+    def _make_checks(self, tree: ttk.Treeview) -> cells.CheckCells:
+        return cells.CheckCells(tree, self._check_state, self._row_colour, {
+            "<Button-1>": partial(self._press, tree=tree), "<Double-1>": partial(self._double, tree=tree),
+            "<Motion>": lambda event: self._hover.at(event.y),
+            **dict.fromkeys(cells.WHEEL, self._wheel), "<Shift-MouseWheel>": self._hwheel})
+
+    def _checks_soon(self) -> None:
+        self._checks.soon()
+        if self._frozen_checks is not None:
+            self._frozen_checks.soon()
+
+    def _tint(self) -> None:
+        """Another row is under the pointer: what is drawn over the rows takes its colour."""
+        self._checks.tint()
+        if self._frozen_checks is not None:
+            self._frozen_checks.tint()
+        if self._outline is not None:
+            self._draw_group_headings()
 
     def _destroyed(self, event: tk.Event) -> None:
         if event.widget is self:
+            self._end_drag()
             if self._unsubscribe is not None:
                 self._unsubscribe()
                 self._unsubscribe = None
@@ -256,19 +302,35 @@ class DataGrid(look.Watchable, cells.Panel):
         self._selected.clear()
         self._cursor = self._anchor = -1
         self._first = 0
+        self._outline = self._group_at = None
         self._set_columns()
         self._render(force=True)
 
     def _set_columns(self) -> None:
         columns = self.view.columns
         self._keys = [column.key for column in columns]
-        self.tree.configure(columns=self._keys, displaycolumns=self._keys)
+        self._end_drag()
+        self._take_columns(self._keys)
+        self._shown, self._frozen_keys = self._visible(), []
+        self.tree.configure(columns=self._keys, displaycolumns=self._shown)
+        if self.frozen_tree is not None:
+            self.frozen_tree.configure(columns=self._keys, displaycolumns=[])
         for column in columns:
-            self.tree.column(column.key, anchor=self._side_of(column), stretch=True)
-        self._checks.keys = [column.key for column in columns if column.type == "bool"]
+            side = self._side_of(column)
+            self.tree.column(column.key, anchor=side, stretch=True)
+            if self.frozen_tree is not None:
+                self.frozen_tree.column(column.key, anchor=side)
+        self._checks.keys = [column.key for column in columns if column.type == "bool" and column.key in self._shown]
         self._build_filters()
         self._build_totals()
         self._restyle()
+        if self._frozen_part or self.frozen_tree is not None:
+            self._arrange()
+        if self._order and self._layout_wish is not None:
+            wish, self._layout_wish = self._layout_wish, None
+            self.apply_column_layout(wish)
+        if not self._layout_told:
+            self._layout_told = self.column_layout()
 
     def _side_of(self, column: models.Column) -> str:
         return cells.anchor_for(column, (self.view.value(row, column.key) for row in range(min(self.view.count(), 20))))
@@ -277,9 +339,10 @@ class DataGrid(look.Watchable, cells.Panel):
         """Line the columns up again when the first rows are other ones: those without a type go by their values."""
         for column in self.view.columns:
             anchor = self._side_of(column)
-            if anchor != str(self.tree.column(column.key, "anchor")):
-                self.tree.column(column.key, anchor=anchor)
-                self.tree.heading(column.key, anchor=anchor)
+            if anchor != self._anchor_of(column.key):
+                for tree in self._trees:
+                    tree.column(column.key, anchor=anchor)
+                    tree.heading(column.key, anchor=anchor)
                 if column.key in self._total_labels:
                     self._total_labels[column.key].configure(anchor=anchor)
 
@@ -304,13 +367,16 @@ class DataGrid(look.Watchable, cells.Panel):
             box.restyle(palette)
         self.totals.configure(background=palette["surface"])
         self._totals_rule.configure(background=palette["border"])
-        for label in self._total_labels.values():
-            label.configure(background=palette["surface"], foreground=palette["text"], font=look.font(self, weight="bold"))
+        self._style_totals()
+        self._style_frozen()
         self._checks.restyle(palette, self.enabled)
+        if self._frozen_checks is not None:
+            self._frozen_checks.restyle(palette, self.enabled)
         self._paint_panel(self.focus_displayof() is self.tree if self.winfo_ismapped() else False)
         self._headings()
         self._cuts.reset()
         self._measure_widths()
+        self._follow_column_mark()
         self._row_h = 0
         look.later(self, self._resized)
 
@@ -325,14 +391,19 @@ class DataGrid(look.Watchable, cells.Panel):
         pad = look.px(self, 24 + 20)  # the space at both sides and the sort arrow
         view = self.view
         sample = min(view.count(), 50)
+        self._least, self._natural = {}, {}
         for column in view.columns:
             wanted = font.measure(column.heading) + pad
             if column.width:
                 width = look.px(self, column.width)
+            elif column.key in self._widths:
+                width = wanted  # somebody chose the width: the content does not count
             else:
                 cell = max((body.measure(view.text(row, column.key)) for row in range(sample)), default=0) + look.px(self, 28)
                 width = min(max(wanted, cell, look.px(self, 60)), look.px(self, 320))
-            self.tree.column(column.key, minwidth=wanted, width=max(width, wanted))
+            self._least[column.key], self._natural[column.key] = wanted, max(width, wanted)
+        self._apply_widths()
+        self._place_frozen()
 
     def _headings(self) -> None:
         state = self.view.sort_state
@@ -341,43 +412,63 @@ class DataGrid(look.Watchable, cells.Panel):
             if state is not None and state[0] == column.key:
                 arrow = icons.image(self, "arrow_down" if state[1] else "arrow_up", look.px(self, 14), self._colours["accent"])
             click = (lambda key=column.key: self.sort_by(key)) if self.sortable and column.sortable else ""
-            self.tree.heading(column.key, text=column.heading, image=arrow, anchor=str(self.tree.column(column.key, "anchor")), command=click)
+            tree = self._tree_of(column.key)
+            tree.heading(column.key, text=column.heading, image=arrow, anchor=self._anchor_of(column.key), command=click)
 
     # -- the filter row
-    def _build_filters(self) -> None:
-        for box in self._filter_boxes.values():
+    def _build_filters(self, keep: bool = False) -> None:
+        """A box for every visible column, in the tree that shows it. ``keep`` leaves those that are in the right place."""
+        wanted = {key: self._frozen_filters if key in self._frozen_keys else self.filters for key in self._shown} if self._filter_row else {}
+        typed: dict[str, tuple[str, int | None]] = {}  # the text of a box that moves, and the place of the keyboard in it
+        focus = self.focus_displayof() if self._filter_boxes else None
+        for key, box in list(self._filter_boxes.items()):
+            if keep and wanted.get(key) is box.master:
+                continue
+            if keep:
+                typed[key] = (box.entry.get(), box.entry.index("insert") if focus is box.entry else None)
             box.destroy()
-        self._filter_entries, self._filter_boxes = {}, {}
-        if not self._filter_row:
-            return
+            del self._filter_boxes[key], self._filter_entries[key]
         for column in self.view.columns:
-            variable = tk.StringVar(self, self.view.text_filters.get(column.key, ""))
-            box = _FilterBox(self.filters, variable)
+            if column.key not in wanted or column.key in self._filter_boxes:
+                continue
+            text, place = typed.get(column.key, (self.view.text_filters.get(column.key, ""), None))
+            variable = tk.StringVar(self, text)
+            box = _FilterBox(wanted[column.key], variable)
             entry = box.entry
             entry.bind("<KeyRelease>", lambda _e: self._filter_soon())
             entry.bind("<Escape>", lambda _e, key=column.key: self.set_filter_text(key, ""))
             entry.bind("<Down>", lambda _e: self.tree.focus_set())
             entry.configure(state="normal" if self.enabled else "disabled")
             self._filter_entries[column.key], self._filter_boxes[column.key] = entry, box
-        look.later(self, self._layout_filters)
+            if keep:
+                box.restyle(self._colours)
+            if place is not None:
+                entry.focus_set()
+                entry.icursor(place)
+        if wanted:
+            look.later(self, self._layout_filters)
 
     def _columns_moved(self) -> None:
         pad = look.px(self, 24)
-        rooms = {key: width - pad for key, _left, width in self._spans() if key not in self._checks.keys}
+        rooms = {key: width - pad for key, _left, width in [*self._frozen_spans(), *self._spans()] if key not in self._checks.keys}
         if rooms != self._rooms:
             self._rooms = rooms
             if self._iids and self._head_h:
                 self._render(force=True)
         self._layout_filters()
         self._layout_totals()
-        self._checks.soon()
+        self._checks_soon()
+        self._follow_column_mark()
+        if self._outline is not None:
+            self._draw_group_headings()
 
     def _spans(self) -> list[tuple[str, int, int]]:
-        """Where each column is in the window of the tree: ``(key, left, width)``."""
-        widths = [int(self.tree.column(key, "width")) for key in self._keys]
+        """Where each column that scrolls is in the window of the tree: ``(key, left, width)``."""
+        keys = self._shown[len(self._frozen_keys):]
+        widths = [int(self.tree.column(key, "width")) for key in keys]
         left = round(-self.tree.xview()[0] * sum(widths)) if widths else 0
         spans = []
-        for key, width in zip(self._keys, widths):
+        for key, width in zip(keys, widths):
             spans.append((key, left, width))
             left += width
         return spans
@@ -386,23 +477,25 @@ class DataGrid(look.Watchable, cells.Panel):
         if not self._filter_boxes or not self.winfo_exists() or not self._head_h:
             return
         height, gap = look.px(self, FILTER_HEIGHT), look.px(self, 4)
-        self.filters.place(x=0, y=self._head_h - height - look.px(self, 8), relwidth=1, height=height)
-        for key, left, width in self._spans():
+        for frame, used in ((self.filters, True), (self._frozen_filters, bool(self._frozen_keys))):
+            if frame is not None and used:
+                frame.place(x=0, y=self._head_h - height - look.px(self, 8), relwidth=1, height=height)
+        for key, left, width in [*self._frozen_spans(), *self._spans()]:
             wide = max(1, width - 2 * gap)
-            box = self._filter_boxes[key]
+            box = self._filter_boxes[key]  # built together with the columns that show
             box.place(x=left + gap, y=0, width=wide, height=height)
             box.fit(wide, height)
 
     def _filter_soon(self) -> None:
         if self._filter_job is not None:
-            self.after_cancel(self._filter_job)
-        self._filter_job = self.after(150, self._apply_filters)
+            look.cancel_later(self, self._filter_job)
+        self._filter_job = look.later(self, self._apply_filters, 150)
 
     def _apply_filters(self) -> None:
         self._filter_job = None
         if not self.winfo_exists():
             return
-        texts = {key: entry.get() for key, entry in self._filter_entries.items()}
+        texts = {**self.view.text_filters, **{key: entry.get() for key, entry in self._filter_entries.items()}}
         self._preserving(lambda: self.view.set_text_filters(texts))
 
     def set_filter_text(self, key: str, text: str) -> None:
@@ -432,6 +525,9 @@ class DataGrid(look.Watchable, cells.Panel):
     def footer(self, spec: Iterable[Any]) -> None:
         self._footer = _check_footer(spec)
         self._build_totals()
+        if self._outline is not None:
+            self._outline.forget_totals()
+            self._render()
 
     def _build_totals(self) -> None:
         for label in self._total_labels.values():
@@ -447,16 +543,28 @@ class DataGrid(look.Watchable, cells.Panel):
         for item in self._footer:
             if item["key"] not in known:
                 raise ValueError(f"The footer total {item['function']} of {item['key']!r}: the columns are {', '.join(sorted(known))}")
-        self.totals.grid()
+        self.totals.grid(row=3, column=0, columnspan=2, sticky="ew", padx=(look.px(self, cells.EDGE), 0))
         self.totals.configure(height=look.px(self, 34))
-        for item in self._footer:
-            column = self.view.source.column(item["key"])
-            self._total_labels[item["key"]] = tk.Label(
-                self.totals, anchor=self._side_of(column), borderwidth=0, padx=look.px(self, 12), pady=0
-            )
+        self._make_total_labels()
         self._restyle()
         look.later(self, self._layout_totals)
         self._totals_soon()
+
+    def _make_total_labels(self) -> None:
+        """A label for every total whose column shows; those of frozen columns lie on a part that does not scroll."""
+        for label in self._total_labels.values():
+            label.destroy()
+        self._total_labels = {}
+        for key in [item["key"] for item in self._footer if item["key"] in self._shown]:
+            place = self._frozen_totals if key in self._frozen_keys else self.totals
+            self._total_labels[key] = tk.Label(place, anchor=self._side_of(self.view.column(key)), borderwidth=0, padx=look.px(self, 12), pady=0)
+        if self._frozen_totals is not None:
+            self._frozen_totals.lift()
+        self._style_totals()
+
+    def _style_totals(self) -> None:
+        for label in self._total_labels.values():
+            label.configure(background=self._colours["surface"], foreground=self._colours["text"], font=look.font(self, weight="bold"))
 
     def _layout_totals(self) -> None:
         if not self._total_labels or not self.winfo_exists():
@@ -465,18 +573,18 @@ class DataGrid(look.Watchable, cells.Panel):
         height = max(self.totals.winfo_height(), look.px(self, 34)) - rule
         self._totals_rule.place(x=0, y=0, relwidth=1, height=rule)
         font = look.font(self, weight="bold")
-        for key, left, width in self._spans():
+        for key, left, width in [*self._frozen_spans(), *self._spans()]:
             label = self._total_labels.get(key)
             if label is not None:
                 full, short = self._total_texts.get(key, ("", ""))
                 # "Items 50" when the column is wide enough, else only the number (a label that is cut off reads wrong)
                 label.configure(text=full if not short or font.measure(full) <= width - look.px(self, 24) else short)
-                label.place(x=left, y=rule, width=max(1, width), height=height)
+                label.place(x=left + (0 if key in self._frozen_keys else self._frozen_width()), y=0 if key in self._frozen_keys else rule, width=max(1, width), height=height)
 
     def _totals_soon(self) -> None:
         if not self._footer or self._totals_job is not None or not self.winfo_exists():
             return
-        self._totals_job = self.after_idle(self._show_totals)
+        self._totals_job = look.later(self, self._show_totals)
 
     def totals_now(self) -> dict[str, Any]:
         """The footer values, by column: what the rows that show add up to (a filter changes them)."""
@@ -491,17 +599,13 @@ class DataGrid(look.Watchable, cells.Panel):
             return
         values = self.totals_now()
         for item in self._footer:
-            label = self._total_labels.get(item["key"])
-            if label is None:
-                continue
-            value = values[item["key"]]
-            if item["function"] == "count":
-                text = f"{value:,}"
-            else:
-                text = self.view.source.column(item["key"]).display(value)
+            text = self._total_text(item, values[item["key"]])
             prefix = item.get("label", "")
             self._total_texts[item["key"]] = (f"{prefix} {text}".strip() if text or prefix else "", text)
         self._layout_totals()
+
+    def _total_text(self, item: dict[str, str], value: Any) -> str:
+        return f"{value:,}" if item["function"] == "count" else self.view.column(item["key"]).display(value)
 
     # -- sorting
     def sort_by(self, key: str) -> None:
@@ -538,9 +642,12 @@ class DataGrid(look.Watchable, cells.Panel):
         if self._cursor is None:
             self._cursor = -1
         self._anchor = self._cursor
-        self._first = 0 if to_top else max(0, min(self._first, self.view.count() - self._fit))
-        if self._cursor >= 0:
-            self._reveal(self._cursor)
+        self._first = 0 if to_top else max(0, min(self._first, self._line_count() - self._fit))
+        line = self._cursor_line()
+        if line is None and self._cursor >= 0:
+            line = self._line_near(self._cursor)  # its group is closed, and stays closed
+        if line is not None:
+            self._reveal_line(line)
         self._render(force=True)
         self._totals_soon()
         if len(self._selected) != before:
@@ -570,9 +677,10 @@ class DataGrid(look.Watchable, cells.Panel):
 
     def _follow_cell(self) -> None:
         """Keep the open editor on its cell when the grid gets another size (also by its own scroll bar)."""
-        position = -1 if self._edit_row is None else self._edit_row - self._first
-        shown = 0 <= position < min(self._fit, len(self._iids))
-        box = cells.cell_box(self.tree, self._iids[position], self._edit_key) if shown else None
+        line = None if self._edit_row is None else self._line_of(self._edit_row)
+        position = -1 if line is None else line - self._first
+        shown = 0 <= position < min(self._fit, len(self._iids)) and self._edit_key in self._shown
+        box = cells.cell_box(self._tree_of(self._edit_key), self._iids[position], self._edit_key) if shown else None
         if box is None or self.editor is None:
             self._close_editor(True)
         else:
@@ -583,8 +691,7 @@ class DataGrid(look.Watchable, cells.Panel):
         if self._row_h and self._head_h:
             return
         if not self._iids:
-            self._iids.append(self.tree.insert("", "end", iid="g0", values=[""] * len(self._keys)))
-            self._attached.add("g0")
+            self._add_item()
         first = self._iids[0]
         if first not in self._attached:  # an empty grid: Tk only tells the place of an item that shows
             self.tree.move(first, "", 0)
@@ -610,26 +717,35 @@ class DataGrid(look.Watchable, cells.Panel):
 
     @property
     def visible_rows(self) -> int:
-        """How many rows fit in the grid."""
+        """How many rows fit in the grid (with groups: rows and headings)."""
         return self._fit
 
     @property
     def first_visible(self) -> int:
-        return self._first
+        """The row at the top; with the heading of a group at the top, the first row of that group."""
+        if self._outline is None or not self._outline.count:
+            return self._first
+        return self._outline.start_at(self._first)
 
     @property
     def row_count(self) -> int:
         return self.view.count()
 
+    def _add_item(self) -> str:
+        iid = f"g{len(self._iids)}"
+        for tree in self._trees if self.frozen_tree is None else (self.tree, self.frozen_tree):
+            tree.insert("", "end", iid=iid, values=[""] * len(self._keys))
+        self._iids.append(iid)
+        self._attached.add(iid)
+        return iid
+
     def _render(self, force: bool = False) -> None:
-        """Make the tree items show the rows from ``first`` on: those that fit, and one that shows in part."""
-        count = self.view.count()
+        """Make the tree items show the lines from ``first`` on: those that fit, and one that shows in part."""
+        count = self._line_count()
         self._first = max(0, min(self._first, max(0, count - self._fit)))
         shown = min(self._fit + self._partial, count - self._first)
         while len(self._iids) < max(shown, 1):
-            iid = f"g{len(self._iids)}"
-            self._iids.append(self.tree.insert("", "end", iid=iid, values=[""] * len(self._keys)))
-            self._attached.add(iid)
+            self._add_item()
         if force:
             self._cache.clear()
         for position, iid in enumerate(self._iids):
@@ -637,32 +753,46 @@ class DataGrid(look.Watchable, cells.Panel):
                 self._draw_row(position, iid)
             elif iid in self._attached:
                 self.tree.detach(iid)
+                if self.frozen_tree is not None:
+                    self.frozen_tree.detach(iid)
                 self._attached.discard(iid)
                 self._cache.pop(iid, None)
         self._sync_selection()
         self._scrollbar()
         self._hover.refresh()
-        self._checks.soon()
+        self._checks_soon()
+        if self._outline is not None or self._headings_drawn:
+            self._draw_group_headings()
         filtered = count == 0 and self._source is not None and self._source.count() > 0
         self._show_empty("" if count else NO_MATCH if filtered else self.empty_text, 0.6)
 
     def _draw_row(self, position: int, iid: str) -> None:
         row = self._first + position
         view = self.view
-        texts = tuple(self._cuts.cut(view.text(row, key), self._rooms.get(key, 0)) for key in self._keys)
+        if self._outline is not None:
+            found = self._outline.at(row)
+            row = found if isinstance(found, int) else -1  # the heading of a group is drawn over an empty line
+        if row < 0:
+            texts = ("",) * len(self._keys)
+        elif self._hidden:
+            texts = tuple("" if key in self._hidden else self._cuts.cut(view.text(row, key), self._rooms.get(key, 0)) for key in self._keys)
+        else:
+            texts = tuple(self._cuts.cut(view.text(row, key), self._rooms.get(key, 0)) for key in self._keys)
         if self._cache.get(iid) != (row, texts):
-            self.tree.tk.call(self.tree._w, "item", iid, "-values", texts)  # type: ignore[attr-defined]
-            if self.zebra:
-                self.tree.tk.call(self.tree._w, "tag", "add" if row % 2 else "remove", "odd", iid)  # type: ignore[attr-defined]
-            if self._checks.keys:
-                self._checks.soon()
+            for tree in self._trees:
+                tree.tk.call(tree._w, "item", iid, "-values", texts)  # type: ignore[attr-defined]
+                if self.zebra:
+                    tree.tk.call(tree._w, "tag", "add" if row > 0 and row % 2 else "remove", "odd", iid)  # type: ignore[attr-defined]
+            if self._checks.keys or self._frozen_checks is not None:
+                self._checks_soon()
             self._cache[iid] = (row, texts)
         if iid not in self._attached:
-            self.tree.move(iid, "", position)
+            for tree in self._trees if self.frozen_tree is None else (self.tree, self.frozen_tree):
+                tree.move(iid, "", position)
             self._attached.add(iid)
 
     def _scrollbar(self) -> None:
-        count = self.view.count()
+        count = self._line_count()
         if count <= self._fit:
             self.vbar.set(0.0, 1.0)
             self._side.grid_remove()
@@ -674,18 +804,28 @@ class DataGrid(look.Watchable, cells.Panel):
         self.vbar.set(self._first / count, min(1.0, (self._first + self._fit) / count))
 
     def _yview(self, what: str, amount: str, unit: str | None = None) -> None:
-        count = self.view.count()
+        count = self._line_count()
         if what == "moveto":
             first = round(float(amount) * count)
         else:
             step = int(float(amount)) * (self._fit - 1 if unit == "pages" else 1)
             first = self._first + step
-        self.scroll_to(first)
+        self._scroll_lines(first)
 
     def scroll_to(self, first: int) -> None:
-        """Show the rows from ``first`` on (the last rows fill the window)."""
+        """Show the rows from ``first`` on (the last rows fill the window). For a row in a closed group this is the
+        heading of the group."""
+        first = int(first)
+        if self._outline is not None and self.view.count():
+            row = max(0, min(first, self.view.count() - 1))
+            first = self._line_near(row)
+            while first and self._row_on(first - 1) is None and self._outline.start_at(first - 1) == row:
+                first -= 1  # the row begins its group: show the heading too
+        self._scroll_lines(first)
+
+    def _scroll_lines(self, first: int) -> None:
         self._close_editor(True)
-        first = max(0, min(int(first), max(0, self.view.count() - self._fit)))
+        first = max(0, min(first, max(0, self._line_count() - self._fit)))
         if first != self._first:
             self._first = first
             self._render()
@@ -696,11 +836,19 @@ class DataGrid(look.Watchable, cells.Panel):
         self._render()
 
     def _reveal(self, row: int) -> None:
-        if row < self._first:
-            self._first = row
-        elif row >= self._first + self._fit:
-            self._first = row - self._fit + 1
-        self._first = max(0, min(self._first, max(0, self.view.count() - self._fit)))
+        """Bring a row into the window, and open the groups around it."""
+        if self._outline is None or not 0 <= row < self.view.count():
+            self._reveal_line(row)
+            return
+        self._open_to(row)
+        self._reveal_line(self._line_near(row))
+
+    def _reveal_line(self, line: int) -> None:
+        if line < self._first:
+            self._first = line
+        elif line >= self._first + self._fit:
+            self._first = line - self._fit + 1
+        self._first = max(0, min(self._first, max(0, self._line_count() - self._fit)))
 
     def _wheel(self, event: tk.Event) -> str:
         if not self.enabled:
@@ -711,15 +859,17 @@ class DataGrid(look.Watchable, cells.Panel):
             step = WHEEL_ROWS
         if getattr(event, "delta", 0) and abs(event.delta) < 120:  # a smooth wheel sends small deltas
             step = -1 if event.delta > 0 else 1
-        self.scroll_to(self._first + step)
+        self._scroll_lines(self._first + step)
         return "break"
 
     def _hwheel(self, event: tk.Event) -> str:
-        self.tree.xview_scroll(-1 if event.delta > 0 else 1, "units")
+        self._scroll_sideways(look.px(self, grid_columns.SIDE_STEP) * (-1 if event.delta > 0 else 1))
         return "break"
 
     # -- following the model
     def _view_changed(self, change: models.Change) -> None:
+        if self._outline is not None:
+            self._outline.changed(change)
         if self._holding:
             return
         self._totals_soon()
@@ -729,7 +879,10 @@ class DataGrid(look.Watchable, cells.Panel):
         if change.kind == "reset":
             self._selected.clear()
             self._cursor = self._anchor = -1
-            self._first = 0 if count <= self._fit else min(self._first, count - self._fit)
+            if self._outline is not None and not self.view.group_keys:  # the columns of the groups are gone
+                self._outline = self._group_at = None
+            lines = self._line_count()
+            self._first = 0 if lines <= self._fit else min(self._first, lines - self._fit)
             if [column.key for column in self.view.columns] != self._keys:
                 self._set_columns()
             else:
@@ -740,6 +893,13 @@ class DataGrid(look.Watchable, cells.Panel):
         if change.kind == "update":
             if change.index == self._edit_row and (change.keys is None or self._edit_key in change.keys):
                 self._close_editor(False)  # the cell being edited got another value
+            if self._outline is not None:
+                if self.editor is None:
+                    self._render_soon()  # the totals of its groups changed too, and maybe the group it is in
+                    return
+                self._render()
+                self._follow_cell()
+                return
             position = change.index - self._first
             if 0 <= position < self._fit + self._partial and position < len(self._iids) and change.index < count:
                 self._draw_row(position, self._iids[position])
@@ -750,9 +910,11 @@ class DataGrid(look.Watchable, cells.Panel):
         if self.editor is not None and self._edit_row is not None:
             self._reveal(self._edit_row)
             self._render()
-            box = cells.cell_box(self.tree, self._iids[self._edit_row - self._first], self._edit_key)
+            box = cells.cell_box(self._tree_of(self._edit_key), self._iids[self._line_near(self._edit_row) - self._first], self._edit_key)
             if box is not None:
                 self.editor.move_to(box)
+        elif self._outline is not None:
+            self._render_soon()
         elif change.index < self._first + self._fit + self._partial:
             self._render()
         else:
@@ -828,11 +990,13 @@ class DataGrid(look.Watchable, cells.Panel):
             self._selected = {row}
             self._anchor = row
         self._cursor = row
+        self._group_at = None
         self._reveal(row)
         self._render()
         self._selection_changed()
 
     def select_all(self) -> None:
+        """Select every row that the filters keep, those in closed groups too."""
         if self.selectmode == "extended" and self.view.count() <= SELECT_ALL_LIMIT:
             self._selected = set(range(self.view.count()))
             self._sync_selection()
@@ -860,26 +1024,34 @@ class DataGrid(look.Watchable, cells.Panel):
             raise ValueError("A selected row is not in the grid")
         self._selected = wanted if self.selectmode == "extended" else set(sorted(wanted)[:1])
         self._cursor = self._anchor = min(self._selected, default=-1)
+        self._group_at = None
         self._sync_selection()
         self._selection_changed()
 
     def _sync_selection(self) -> None:
-        wanted = [
-            iid for position, iid in enumerate(self._iids)
-            if iid in self._attached and self._first + position in self._selected
-        ]
+        if self._outline is None:
+            wanted = [
+                iid for position, iid in enumerate(self._iids)
+                if iid in self._attached and self._first + position in self._selected
+            ]
+        else:
+            lines = self._outline.count
+            wanted = [
+                iid for position, iid in enumerate(self._iids)
+                if iid in self._attached and self._first + position < lines and self._row_on(self._first + position) in self._selected
+            ]
+        line, focus = self._cursor_line(), ""
+        if line is not None and self._first <= line < self._first + min(self._fit + self._partial, len(self._iids)):
+            focus = self._iids[line - self._first]
         self._syncing = True
         try:
-            current = set(self.tree.selection())
-            if current != set(wanted):
-                self.tree.selection_set(wanted)
-            focus = ""
-            if self._first <= self._cursor < self._first + min(self._fit + self._partial, len(self._iids)):
-                focus = self._iids[self._cursor - self._first]
-            self.tree.focus(focus)
+            for tree in self._trees:
+                if set(tree.selection()) != set(wanted):
+                    tree.selection_set(wanted)
+                tree.focus(focus)
         finally:
             self._syncing = False
-        self._checks.soon()
+        self._checks_soon()
 
     def _check_state(self, iid: str, key: str) -> str:
         """The picture for a cell of a yes-or-no column; "" for one without a value."""
@@ -889,6 +1061,11 @@ class DataGrid(look.Watchable, cells.Panel):
     def _row_colour(self, iid: str) -> str:
         """The background that the tree gives a row now."""
         row = self._first + self._iids.index(iid)
+        if self._outline is not None:
+            found = self._row_on(row) if row < self._outline.count else None
+            if found is None:
+                return self._colours["surface"]
+            row = found
         if row in self._selected:
             return self._colours["accent_soft"]
         if row == self._cursor and self.focus_displayof() is self.tree or iid == self._hover.row:
@@ -899,29 +1076,46 @@ class DataGrid(look.Watchable, cells.Panel):
         if not self._syncing:  # a native selection the grid did not make: put its own back
             self._sync_selection()
 
-    def _row_at(self, y: int) -> int | None:
+    def _line_at(self, y: int) -> int | None:
+        if self._late_render is not None:  # changes wait to be drawn: the pointer is on what the user sees next
+            self._render()
         iid = self.tree.identify_row(y)
         if iid not in self._attached or iid not in self._iids:
             return None
-        row = self._first + self._iids.index(iid)
-        return row if row < self.view.count() else None
+        line = self._first + self._iids.index(iid)
+        return line if line < self._line_count() else None
 
-    def _column_at(self, x: int) -> str | None:
-        name = self.tree.identify_column(x)
+    def _row_at(self, y: int) -> int | None:
+        line = self._line_at(y)
+        return None if line is None else self._row_on(line)
+
+    def _column_at(self, x: int, tree: ttk.Treeview | None = None) -> str | None:
+        name = (tree or self.tree).identify_column(x)
         if not name.startswith("#") or int(name[1:]) < 1:
             return None
-        return self._keys[int(name[1:]) - 1]
+        shown = self._frozen_keys if tree is not None and tree is self.frozen_tree else self._shown[len(self._frozen_keys):]
+        place = int(name[1:]) - 1
+        return shown[place] if place < len(shown) else None
 
-    def _press(self, event: tk.Event) -> str | None:
+    def _press(self, event: tk.Event, tree: ttk.Treeview | None = None) -> str | None:
+        tree = tree or self.tree
         self._close_editor(True)
-        region = self.tree.identify_region(event.x, event.y)
+        self._resizing = None
+        self._end_drag()
+        region = tree.identify_region(event.x, event.y)
         self.tree.focus_set()
         if region in {"heading", "separator"}:
-            return None  # the heading's own command sorts and the separator resizes
+            return self._press_heading(event, tree, region)  # the heading's own command sorts and the separator resizes
+        self._show_column_mark(False)
         row = self._row_at(event.y)
         if row is None or not self.enabled:
+            line = self._line_at(event.y)
+            if self.enabled and line is not None and self._outline is not None:
+                group = self._outline.at(line)
+                assert isinstance(group, grid_groups.Group)
+                self._press_group(group)
             return "break"
-        key = self._column_at(event.x)
+        key = self._column_at(event.x, tree)
         self._column_hint = key or self._column_hint
         control, shift = bool(event.state & 0x4), bool(event.state & 0x1)
         self.select(row, extend=shift, toggle=control)
@@ -929,12 +1123,18 @@ class DataGrid(look.Watchable, cells.Panel):
             self.toggle_cell(row, key)
         return "break"
 
-    def _double(self, event: tk.Event) -> str | None:
-        region = self.tree.identify_region(event.x, event.y)
+    def _double(self, event: tk.Event, tree: ttk.Treeview | None = None) -> str | None:
+        tree = tree or self.tree
+        region = tree.identify_region(event.x, event.y)
+        if region == "separator" and self.enabled:
+            self._fit_at(event, tree)
+            return "break"
+        if region == "heading" and tree is not self.tree:
+            return self._press(event, tree)
         if region != "cell" or not self.enabled:
-            return None
+            return None if tree is self.tree else "break"
         row = self._row_at(event.y)
-        key = self._column_at(event.x)
+        key = self._column_at(event.x, tree)
         if row is None:
             return "break"
         self.select(row)
@@ -955,26 +1155,49 @@ class DataGrid(look.Watchable, cells.Panel):
         if not self.enabled:
             return None
         key = event.keysym
-        shift, control = bool(event.state & 0x1), bool(event.state & 0x4)
-        count = self.view.count()
+        shift, control, alt = bool(event.state & 0x1), bool(event.state & 0x4), bool(event.state & ALT)
+        if key == "Escape" and self._drag is not None and self._drag.active:
+            self._end_drag()
+            return "break"
+        if self.column_menu and self._shown and (key in {"Menu", "App"} or key == "F10" and shift or key == "Down" and alt):
+            self.open_column_menu(self._column_hint if self._column_hint in self._shown else self._shown[0])
+            return "break"
+        if control and key in {"Left", "Right"}:
+            self._step_column(-1 if key == "Left" else 1)
+            return "break"
+        if control and key in {"c", "C"}:
+            self.copy()
+            return "break"
+        if self._group_at is not None and not control and self._group_key(key):
+            return "break"
+        count = self._line_count()
         if key in {"Up", "Down", "Prior", "Next", "Home", "End"}:
             if not count:
                 return "break"
-            cursor = self._cursor if self._cursor >= 0 else (0 if key in {"Down", "Next"} else count - 1)
+            at = self._cursor_line()
+            if at is None and self._cursor >= 0:
+                at = self._line_near(self._cursor)
+            cursor = at if at is not None else (0 if key in {"Down", "Next"} else count - 1)
             if key == "Home":
                 target = 0
             elif key == "End":
                 target = count - 1
             else:
                 step = {"Up": -1, "Down": 1, "Prior": -max(1, self._fit - 1), "Next": max(1, self._fit - 1)}[key]
-                target = cursor + step if self._cursor >= 0 else cursor
-            target = max(0, min(count - 1, target))
-            if control and key not in {"Home", "End"}:
-                self._cursor = target
-                self._reveal(target)
+                target = cursor + step if at is not None else cursor
+            line = max(0, min(count - 1, target))
+            row = self._row_on(line)
+            if row is None:
+                assert self._outline is not None
+                group = self._outline.at(line)
+                assert isinstance(group, grid_groups.Group)
+                self._go_to_group(group)
+            elif control and key not in {"Home", "End"}:
+                self._cursor, self._group_at = row, None
+                self._reveal(row)
                 self._render()
             else:
-                self.select(target, extend=shift)
+                self.select(row, extend=shift)
             return "break"
         if key in {"a", "A"} and control:
             self.select_all()
@@ -999,17 +1222,18 @@ class DataGrid(look.Watchable, cells.Panel):
             self.clear_selection()
             return "break"
         if key in {"Left", "Right"}:
-            self.tree.xview_scroll(-1 if key == "Left" else 1, "units")
+            self._scroll_sideways(look.px(self, grid_columns.SIDE_STEP) * (-1 if key == "Left" else 1))
             return "break"
         return None
 
     # -- editing
     def _editable_keys(self) -> list[str]:
-        return [column.key for column in self.view.columns if self._can_edit(column.key) and column.editor_kind != "check"]
+        """The visible columns with an editor, from left to right."""
+        return [key for key in self._shown if self._can_edit(key) and self.view.column(key).editor_kind != "check"]
 
     def _check_key(self) -> str | None:
         """The check box column Space toggles: the one last clicked, else the first."""
-        keys = [key for key in self._keys if self._is_check(key)]
+        keys = [key for key in self._shown if self._is_check(key)]
         return self._column_hint if self._column_hint in keys else keys[0] if keys else None
 
     def _first_editable_key(self) -> str | None:
@@ -1030,8 +1254,8 @@ class DataGrid(look.Watchable, cells.Panel):
         self._store(row, key, not bool(current))
 
     def edit(self, row: int, key: str) -> bool:
-        """Open the editor on a cell. Returns False when the cell cannot be edited."""
-        if not 0 <= row < self.view.count() or key not in self._keys or not self._can_edit(key):
+        """Open the editor on a cell. Returns False when the cell cannot be edited or its column is hidden."""
+        if not 0 <= row < self.view.count() or key not in self._shown or not self._can_edit(key):
             return False
         column = self.view.column(key)
         if column.editor_kind == "check":
@@ -1042,16 +1266,17 @@ class DataGrid(look.Watchable, cells.Panel):
         self._reveal(row)
         self._render()
         self.tree.update_idletasks()
-        iid = self._iids[row - self._first]
-        box = cells.cell_box(self.tree, iid, key)
+        iid, tree = self._iids[self._line_near(row) - self._first], self._tree_of(key)
+        box = cells.cell_box(tree, iid, key)
         if box is None:
             return False
         self._column_hint = key
         self._edit_row, self._edit_key = row, key
         stored: list[int | None] = []  # where the record went when the value was stored
         self._editor = cells.CellEditor(
-            self.tree, box, column, self.view.value(row, key), lambda value: self._accept_edit(value, stored), lambda: None,
+            tree, box, column, self.view.value(row, key), lambda value: self._accept_edit(value, stored), lambda: None,
             lambda step: self._move_edit(step, stored[-1] if stored else self._edit_row, key), self._colours, self.first_weekday,
+            host=self if self._outline is not None or self._frozen_keys else None,  # above the headings of groups and the other tree
         )
         return True
 
@@ -1099,10 +1324,11 @@ class DataGrid(look.Watchable, cells.Panel):
         count = self.view.count()
         if not keys or not count or row is None:  # None: a filter hid the record because of the edit
             return
-        spot = row * len(keys) + (keys.index(key) if key in keys else 0) + step
-        if not 0 <= spot < count * len(keys):
+        spot = (keys.index(key) if key in keys else 0) + step
+        beside = row if 0 <= spot < len(keys) else self._row_beside(row, step)
+        if beside is None:
             return
-        target = (spot // len(keys), keys[spot % len(keys)])
+        target = (beside, keys[spot % len(keys)])
         look.later(self, lambda: self.edit(*target))
 
     def _close_editor(self, accept: bool) -> None:
@@ -1117,12 +1343,19 @@ class DataGrid(look.Watchable, cells.Panel):
     # -- enabled
     def _apply_enabled(self) -> None:
         self._state = "normal" if self.enabled else "disabled"
-        self.tree.state(["!disabled"] if self.enabled else ["disabled"])
+        for tree in self._trees if self.frozen_tree is None else (self.tree, self.frozen_tree):
+            tree.state(["!disabled"] if self.enabled else ["disabled"])
+        if not self.enabled:
+            self._end_drag()
+            self._show_column_mark(False)
         for box in self._filter_boxes.values():
             box.entry.configure(state="normal" if self.enabled else "disabled")
             box.restyle(self._colours)
         self._hover.refresh()
         self._checks.restyle(self._colours, self.enabled)
+        if self._frozen_checks is not None:
+            self._frozen_checks.restyle(self._colours, self.enabled)
+        self._draw_group_headings()
 
 
 __all__ = ["DataGrid"]

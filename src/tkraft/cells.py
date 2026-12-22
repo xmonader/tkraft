@@ -182,12 +182,18 @@ class Panel(tk.Frame):
 
 
 class Hover:
-    """Keeps the tag ``hover`` on the row under the pointer of a Treeview."""
+    """Keeps the tag ``hover`` on the row under the pointer of a Treeview. More ``trees`` that show other columns of the
+    same items side by side are marked along with it."""
 
     def __init__(self, tree: ttk.Treeview, enabled: Callable[[], bool], moved: Callable[[], None] | None = None) -> None:
         self.tree, self.enabled, self.moved = tree, enabled, moved
+        self.trees = [tree]
         self.row = ""
         self._y: int | None = None
+        self.listen(tree)
+
+    def listen(self, tree: ttk.Treeview) -> None:
+        """Follow the pointer over a tree."""
         tree.bind("<Motion>", lambda event: self.at(event.y), add="+")
         tree.bind("<Leave>", lambda _event: self.at(None), add="+")
 
@@ -196,11 +202,13 @@ class Hover:
         row = str(self.tree.identify_row(y)) if y is not None and self.enabled() else ""
         if row == self.row:
             return
-        call, path = self.tree.tk.call, self.tree._w  # type: ignore[attr-defined]
-        if self.row and self.tree.exists(self.row):
-            call(path, "tag", "remove", "hover", self.row)
-        if row:
-            call(path, "tag", "add", "hover", row)
+        there = self.row and self.tree.exists(self.row)
+        for tree in self.trees:
+            call, path = tree.tk.call, tree._w  # type: ignore[attr-defined]
+            if there:
+                call(path, "tag", "remove", "hover", self.row)
+            if row:
+                call(path, "tag", "add", "hover", row)
         self.row = row
         if self.moved is not None:
             self.moved()
@@ -220,12 +228,12 @@ class CheckCells:
         self.keys: list[str] = []
         self._images: dict[str, tk.PhotoImage] = {}
         self._labels: list[tk.Label] = []
-        self._shown: dict[tk.Label, tuple[Any, ...]] = {}
+        self._shown: dict[tk.Label, tuple[Any, ...] | None] = {}
         self._job = False
 
     def restyle(self, palette: dict[str, str], enabled: bool) -> None:
         self._images = look.check_images(self.tree, palette, enabled=enabled) if self.keys else {}
-        self._shown.clear()
+        self._shown = dict.fromkeys(self._shown)  # draw each again; a box without a cell is still known, and hidden
         self.soon()
 
     def soon(self) -> None:
@@ -236,9 +244,9 @@ class CheckCells:
 
     def tint(self) -> None:
         """Only the colour of a row changed."""
-        for label, (iid, box, state, _back) in list(self._shown.items()):
-            if self.tree.exists(iid):
-                self._put(label, iid, box, state, self.background(iid))
+        for label, shown in list(self._shown.items()):
+            if shown is not None and self.tree.exists(shown[0]):
+                self._put(label, *shown[:3], self.background(shown[0]))
 
     def refresh(self) -> None:
         self._job = False
@@ -258,7 +266,7 @@ class CheckCells:
                     used += 1
                     self._put(label, iid, tuple(int(part) for part in box), state, back)
         for label in self._labels[used:]:
-            if self._shown.pop(label, None) is not None:
+            if self._shown.pop(label, False) is not False:
                 label.place_forget()
 
     def _put(self, label: tk.Label, iid: str, box: tuple[int, ...], state: str, back: str) -> None:
@@ -316,7 +324,8 @@ def cell_box(tree: ttk.Treeview, iid: str, key: str) -> tuple[int, int, int, int
 
 
 class CellEditor:
-    """One open editor. ``accept(value)`` returns "" to take the value or a message to show."""
+    """One open editor. ``accept(value)`` returns "" to take the value or a message to show. ``host`` is what the editor
+    is put on when the tree is too small for it, a parent of the tree."""
 
     def __init__(
         self,
@@ -329,8 +338,10 @@ class CellEditor:
         move: Callable[[int], None],
         palette: dict[str, str] | None = None,
         first_weekday: int = 0,
+        host: tk.Misc | None = None,
     ) -> None:
         self.tree = tree
+        self.host: tk.Misc = tree if host is None else host
         self.column = column
         self._accept = accept
         self._cancelled = cancelled
@@ -345,7 +356,7 @@ class CellEditor:
         if column.type == "text" and value is not None:
             shown = str(value)
         if kind == "choice":
-            self.widget: tk.Widget = ttk.Combobox(tree, values=list(column.choices), state="readonly",
+            self.widget: tk.Widget = ttk.Combobox(self.host, values=list(column.choices), state="readonly",
                                                     style=look.entry_style(tree, self.palette, "TCombobox", row))
             self.widget.set(shown)
             self.widget.bind("<<ComboboxSelected>>", lambda _e: self.finish(True))
@@ -360,12 +371,12 @@ class CellEditor:
                 pickers._moment(column.type, value)
             except ValueError:  # the model holds something that is no date (a "n/a", a number): the editor starts empty
                 value = None
-            field = pickers.DateField(tree, mode=column.type, value=value, format=fmt, first_weekday=first_weekday)
+            field = pickers.DateField(self.host, mode=column.type, value=value, format=fmt, first_weekday=first_weekday)
             field.apply_palette(palette or look.colours(tree))
             self.widget = field
         else:
             justify = {"e": "right", "center": "center"}.get(self._anchor(), "left")
-            self.widget = ttk.Entry(tree, style=look.entry_style(tree, self.palette, "TEntry", row), justify=justify, font="TkDefaultFont")
+            self.widget = ttk.Entry(self.host, style=look.entry_style(tree, self.palette, "TEntry", row), justify=justify, font="TkDefaultFont")
             self.widget.insert(0, shown)
             self.widget.select_range(0, tk.END)
         # A date needs room for its button: over a narrow column the editor is wider than the cell.
@@ -401,8 +412,11 @@ class CellEditor:
     def _place(self, box: tuple[int, int, int, int]) -> None:
         """Lay the editor over the cell; the thin line under the row stays in sight."""
         x, y, width, height = box
-        wide = min(max(width, self._least), max(width, self.tree.winfo_width()))
-        x = max(0, min(x, self.tree.winfo_width() - wide)) if wide > width else x
+        if self.host is not self.tree:
+            x, y = x + self.tree.winfo_rootx() - self.host.winfo_rootx(), y + self.tree.winfo_rooty() - self.host.winfo_rooty()
+        room = self.host.winfo_width()
+        wide = min(max(width, self._least), max(width, room))
+        x = max(0, min(x, room - wide)) if wide > width else x
         self.widget.place(x=x, y=y, width=wide, height=max(1, height - look.px(self.tree, 1)))
 
     # -- reading
@@ -440,7 +454,7 @@ class CellEditor:
     def _show_error(self, message: str) -> bool:
         self.error = message
         if self._message is None:
-            self._message = tk.Label(self.tree, compound="center", foreground="#ffffff", borderwidth=0, padx=0, pady=0, font=look.font(self.tree))
+            self._message = tk.Label(self.host, compound="center", foreground="#ffffff", borderwidth=0, padx=0, pady=0, font=look.font(self.tree))
         font = look.font(self.tree)
         self._bubble = paint.box(self.tree, font.measure(message) + look.px(self.tree, 20), font.metrics("linespace") + look.px(self.tree, 10),
                                  look.px(self.tree, 6), self.palette["danger"])
@@ -455,9 +469,9 @@ class CellEditor:
         x, y, height = int(info["x"]), int(info["y"]), int(info["height"])
         wide, high = self._bubble.width(), self._bubble.height()
         below = y + height + gap
-        if below + high > self.tree.winfo_height() and y - gap - high >= 0:
+        if below + high > self.host.winfo_height() and y - gap - high >= 0:
             below = y - gap - high
-        self._message.place(x=max(0, min(x, self.tree.winfo_width() - wide)), y=below)
+        self._message.place(x=max(0, min(x, self.host.winfo_width() - wide)), y=below)
         self._message.lift()
 
     def _escape(self, _event: tk.Event) -> str:

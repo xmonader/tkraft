@@ -845,6 +845,44 @@ class _Token:
         return self.index < other.index
 
 
+class _GroupToken:
+    """Orders source rows for ``bisect`` in a grouped view: by each group in turn, then by the sort."""
+
+    __slots__ = ("parts",)
+
+    def __init__(self, parts: list[_Token]) -> None:
+        self.parts = parts  # the last one holds the source index, which settles a tie
+
+    def __lt__(self, other: _GroupToken) -> bool:
+        for mine, its in zip(self.parts, other.parts):
+            if mine < its:
+                return True
+            if its < mine:
+                return False
+        return False
+
+
+def group_key(column: Column, value: Any) -> Any:
+    """What the values of one group have in common: they sort as equal, so text is compared without regard to case.
+    None and an empty text are both blank, which is None here."""
+    return None if value is None or value == "" else column.sort_key(value)
+
+
+def group_keys_of(column: Column, values: Iterable[Any]) -> list[Any]:
+    """``group_key`` of every value. A column that is grouped has few different values: each is worked out once."""
+    known: dict[Any, Any] = {}
+    found = []
+    for value in values:
+        try:
+            shared = known[value]
+        except KeyError:
+            shared = known[value] = group_key(column, value)
+        except TypeError:  # a list or another value that cannot be looked up
+            shared = group_key(column, value)
+        found.append(shared)
+    return found
+
+
 class ModelView(Model):
     """A model seen through a sort and filters. It reads from ``source`` and tells its own subscribers
     what changed in terms of its own rows, so a grid on a sorted view moves only the rows that moved."""
@@ -853,6 +891,7 @@ class ModelView(Model):
         super().__init__()
         self.source = TableModel.of(source)
         self.sort_state: tuple[str, bool] | None = None
+        self.group_keys: tuple[str, ...] = ()  # the columns whose equal values are kept together, before the sort
         self._texts: dict[str, str] = {}
         self._predicate: Callable[[Record], bool] | None = None
         self._predicate_failed = False
@@ -873,7 +912,12 @@ class ModelView(Model):
 
     @property
     def identity(self) -> bool:
-        return self.sort_state is None and not self._texts and self._predicate is None
+        return self.sort_state is None and not self.group_keys and not self._texts and self._predicate is None
+
+    @property
+    def _sorted(self) -> bool:
+        """Whether the rows are in another order than in the source."""
+        return self.sort_state is not None or bool(self.group_keys)
 
     # -- the read interface
     def count(self) -> int:
@@ -886,7 +930,7 @@ class ModelView(Model):
         """Where a source row is shown, or None when a filter hides it."""
         if isinstance(self._order, range):
             return source_index if 0 <= source_index < len(self._order) else None
-        if self.sort_state is None:
+        if not self._sorted:
             position = bisect.bisect_left(self._order, source_index)
             return position if position < len(self._order) and self._order[position] == source_index else None
         try:
@@ -946,6 +990,18 @@ class ModelView(Model):
             self.sort(None)
         return self.sort_state
 
+    def group(self, keys: Iterable[str]) -> None:
+        """Keep the rows with equal values in these columns together, the first column first. The groups are in
+        ascending order, or in the order of the sort when it is on that column; blank values come last. Inside a
+        group the sort applies. No keys: no groups."""
+        wanted = tuple(keys)
+        for key in wanted:
+            self.source.column(key)
+        if len(set(wanted)) != len(wanted):
+            raise ValueError(f"keys names a column twice: {', '.join(wanted)}")
+        self.group_keys = wanted
+        self._rebuild()
+
     def set_text_filter(self, key: str, text: str) -> None:
         """Keep the rows whose column shows ``text`` (case blind); an empty text removes the filter."""
         self.source.column(key)
@@ -989,12 +1045,26 @@ class ModelView(Model):
         return dict(self._texts)
 
     def _compute(self) -> list[int] | range:
-        return self.source.order(self.sort_state, dict(self._texts), self._predicate)
+        order = self.source.order(self.sort_state, dict(self._texts), self._predicate)
+        if not self.group_keys:
+            return order
+        order = list(order)
+        for key in reversed(self.group_keys):  # each pass keeps the order of the one before it within equal values
+            column, values = self.source.column(key), self.source.values(key)
+            keys = group_keys_of(column, values)
+            present = [i for i in order if keys[i] is not None]
+            present.sort(key=keys.__getitem__, reverse=self._group_descends(key))
+            order = present + [i for i in order if keys[i] is None]
+        return order
+
+    def _group_descends(self, key: str) -> bool:
+        return self.sort_state is not None and self.sort_state == (key, True)
 
     def _rebuild(self) -> None:
         known = set(self.source.keys)  # a reset may bring other columns: a sort or filter on one that went is over
         if self.sort_state is not None and self.sort_state[0] not in known:
             self.sort_state = None
+        self.group_keys = tuple(key for key in self.group_keys if key in known)
         self._texts = {key: text for key, text in self._texts.items() if key in known}
         try:
             order = self._compute()
@@ -1022,10 +1092,18 @@ class ModelView(Model):
             report_error(error)
             return True
 
-    def _token(self, source_index: int) -> _Token:
-        key, descending = self.sort_state  # type: ignore[misc]
-        value = self.source.value(source_index, key)
-        return _Token(value is None, None if value is None else self.source.column(key).sort_key(value), source_index, descending)
+    def _token(self, source_index: int) -> _Token | _GroupToken:
+        parts = []
+        for name in self.group_keys:
+            shared = group_key(self.source.column(name), self.source.value(source_index, name))
+            parts.append(_Token(shared is None, shared, 0, self._group_descends(name)))
+        if self.sort_state is None:
+            last = _Token(True, None, source_index, False)
+        else:
+            key, descending = self.sort_state
+            value = self.source.value(source_index, key)
+            last = _Token(value is None, None if value is None else self.source.column(key).sort_key(value), source_index, descending)
+        return _GroupToken([*parts, last]) if parts else last
 
     def _source_changed(self, change: Change) -> None:
         if change.kind == "reset":
@@ -1059,7 +1137,7 @@ class ModelView(Model):
         for source_index in range(change.index, change.index + change.count):
             if not self._passes(source_index):
                 continue
-            if self.sort_state is None:
+            if not self._sorted:
                 position = bisect.bisect_left(order, source_index)
             else:
                 position = bisect.bisect_left(order, self._token(source_index), key=self._token)
@@ -1071,9 +1149,8 @@ class ModelView(Model):
         shown = self.view_index(source_index)
         passes = self._passes(source_index)
         moves = False
-        if shown is not None and passes and self.sort_state is not None and (
-            change.keys is None or self.sort_state[0] in change.keys
-        ):
+        ordering = {*self.group_keys, *([self.sort_state[0]] if self.sort_state is not None else [])}
+        if shown is not None and passes and ordering and (change.keys is None or not ordering.isdisjoint(change.keys)):
             rest = order[:shown] + order[shown + 1:]
             wanted = bisect.bisect_left(rest, self._token(source_index), key=self._token)
             moves = wanted != shown
@@ -1087,7 +1164,7 @@ class ModelView(Model):
             self.notify(Change("remove", shown, 1))
         if passes:
             position = (
-                bisect.bisect_left(order, source_index) if self.sort_state is None
+                bisect.bisect_left(order, source_index) if not self._sorted
                 else bisect.bisect_left(order, self._token(source_index), key=self._token)
             )
             order.insert(position, source_index)
