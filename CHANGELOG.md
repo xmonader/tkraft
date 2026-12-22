@@ -36,3 +36,7 @@ Behaviour to know when moving from a pre-release copy:
 - `MemoryTable.save()` stores the pending edit first. Autosave waits until the edit is posted or cancelled.
 - Leaving a cell editor without changing the value no longer calls `on_edit`.
 - Posted work runs in order, one item after the other. Later items run inside an earlier one only while that one has a modal window open.
+- A `DataGrid` prints its visible columns only; `Document.from_model(grid, columns=...)` prints others.
+- `column_layout()` holds only the widths that somebody chose.
+- `header_height` of `Collapsible` is in design pixels.
+- Components made before `theme.attach` take its colours, but keep the sizes they were made with.

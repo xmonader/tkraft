@@ -5,33 +5,12 @@
 - Done: modern look and about 25 new components on the branch `modern-look` (2026-12-22)
 - Done: two independent reviews, of the new components and of the restyled ones against commit 7972cb4; 25 defects fixed (`tests/test_modern_fixes.py`, `tests/test_restyle_fixes.py`)
 - Done on `desktop-widgets` (from `modern-look`, neither is merged or pushed): window parts, docking, agenda, popover and tour, image viewer, carousel, colour and font dialogs, grid freezing, grouping and export, code editor, rich text, PDF and printing, 14 chart kinds, gallery pages, `examples/workbench.py` (2026-12-22)
-- Next, 1: fix the 19 open defects below, each with a failing test first
-- Next, 2: finish the reviews of grid and code editor, of rich text, printing and agenda, and of charts and the workbench; they were stopped before they reported
-- Next, 3: website in `site/`. The pictures are taken (`scripts/site_shots.py`); the page and the GitHub Pages workflow are not written. Idea: open in Tk's own grey (#d9d9d9) with a divider that wipes `orders-plain` to `orders-light`, then a browser of the gallery pictures with short code samples that a test runs. The repository has no remote: publishing needs its address
-- Next, 4: README, CHANGELOG, docs/design.md, docs/gallery.png and scripts/verify.py for the new parts; then `make lint`, `make verify` and a package build; then remove the worktrees in `.claude/worktrees` and their `worktree-agent-*` branches
-- Not checked: Windows, macOS, a real high-density display, screen readers, a real printer
+- Done: four independent reviews of the new parts; about 75 defects fixed, each with a failing test first (`tests/test_*_review.py`, `tests/test_workbench.py`, `tests/test_shared_fixes.py`) (2026-12-23)
+- Done: the website in `site/` with real pictures (`scripts/site_shots.py`), samples that a test runs (`tests/test_site.py`) and `.github/workflows/pages.yml`
+- Next: publish. The repository has no remote: it needs a GitHub address, a push, and Pages set to "GitHub Actions"
+- Later: Windows and macOS, both untested. Not checked either: a real high-density display (only a scale of 2 on a virtual one), screen readers, a real printer
+- Known limits: Markdown cannot hold list levels that skip a step; a JPEG cut off inside its pixels is accepted for a PDF; an index set by a program in the middle of an emoji breaks it; Enter takes 0.9 s in a document of 100,000 lines with 33,000 closed folds; dashed lines print solid
 - Blocked: none
-
-## Open defects (reproduced by a review on 2026-12-22, none fixed)
-1. imageview: a focused ImageView swallows Ctrl+F, Ctrl+R and Alt+F; its letter keys must ignore Control, Alt and Command
-2. popover: in a floating dock panel it closes after a list or dialog inside it is used (`look_again`)
-3. popover: floating its panel while it is open leaves an entry in the old window's list, and a drawer there cannot be dismissed (`_stop_listening`)
-4. window: menu shortcuts do nothing in a floating panel that never had the keyboard while docked (`_claim`)
-5. docking: Alt+F4 closes a floating panel made with `closable=False`
-6. popover: it does not follow or notice its owner scrolling away or hiding
-7. carousel: `controls=False` leaves the keyboard in a hidden slide (`_keep_keyboard`)
-8. docking: `hide()` during a drag leaves the drag and its label stuck (`_change_mode`)
-9. window: Ctrl+Shift+Tab never fires on X11, which calls the key `ISO_Left_Tab`
-10. window: `AppWindow.full_screen` goes stale when the window manager changes the state
-11. window: a shortcut whose command raises also reaches the text widget
-12. imageview: `on_zoom` stays silent when the zoom is set while a file loads
-13. imageview: destroying the view from `on_load` raises for a PhotoImage
-14. carousel: a slide function that calls `next()` or sets `items` breaks it
-15. carousel: a 9000x6000 JPEG blocks the window for 492 ms each time its slide comes round
-16. popover: it stays on screen when another program takes the keyboard
-17. choosers: FontDialog replaces the requested font name, and accepts OK on an empty list
-18. choosers: a colour number padded with zeros passes the range check and raises TclError
-19. window: an empty MenuBar narrower than 12 pixels raises IndexError (`_layout`)
 
 ## Key Decisions
 - Keep private `_tkrad_*` attribute names; rebrand user-visible strings and `TKRAFT_SCALE` with the old env as an alias (2026-12-19)
