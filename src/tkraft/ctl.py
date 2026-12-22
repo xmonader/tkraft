@@ -10,7 +10,7 @@ A ``Control`` is a ``tk.Canvas`` with what every drawn control needs and nobody 
 * ``value``, ``watch``/``unwatch`` and ``on_change`` (see ``look.Watchable``) so validation and
   data binding can use it like the other TKRad fields.
 
-A subclass sets ``default_size`` and implements ``draw(width, height, palette)``. Everything is
+A subclass sets ``default_size``, in design pixels, and implements ``draw(width, height, palette)``. Everything is
 drawn on the Tk thread; ``invalidate()`` asks for a redraw once the Tk event loop is idle.
 """
 
@@ -102,8 +102,8 @@ class Control(look.Watchable, tk.Canvas):
         self._state = check_state(state)
         options.setdefault("highlightthickness", 0)
         options.setdefault("borderwidth", 0)
-        options.setdefault("width", self.default_size[0])
-        options.setdefault("height", self.default_size[1])
+        options.setdefault("width", look.px(master, self.default_size[0]))
+        options.setdefault("height", look.px(master, self.default_size[1]))
         options["takefocus"] = 1 if self.focusable and self._state == "normal" else 0
         super().__init__(master, **options)
         self._tag = f"TkRadControl{id(self)}"

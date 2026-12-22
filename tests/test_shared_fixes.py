@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from tkraft import grid, look, navigation, search, theme, tree
+from tkraft import buttons, grid, indicators, look, navigation, search, sliders, theme, tree
 
 
 @pytest.fixture
@@ -68,3 +68,16 @@ def test_rows_inside_a_panel_can_go_without_an_outline_of_their_own(window: tk.T
         drawn = {str(view._backing.itemcget(item, "fill")) for item in view._backing.find_all() if view._backing.type(item) == "rectangle"}
         assert (border in drawn) is outlined
         view.destroy()
+
+
+@pytest.mark.parametrize("make", [buttons.Switch, buttons.LinkLabel, indicators.Led, indicators.BusySpinner, sliders.RangeSlider, sliders.Rating, sliders.Dial])
+def test_a_drawn_control_is_twice_as_high_at_double_density(window: tk.Tk, make: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = int(make(window).cget("height"))
+    monkeypatch.setattr(theme.get(window), "scale", 2 * theme.get(window).scale)
+    assert abs(int(make(window).cget("height")) - 2 * before) <= 1
+
+
+def test_a_vertical_slider_is_twice_as_wide_at_double_density(window: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = int(sliders.RangeSlider(window, orient="vertical").cget("width"))
+    monkeypatch.setattr(theme.get(window), "scale", 2 * theme.get(window).scale)
+    assert abs(int(sliders.RangeSlider(window, orient="vertical").cget("width")) - 2 * before) <= 1

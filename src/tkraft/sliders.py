@@ -76,8 +76,8 @@ class RangeSlider(ctl.Control):
         self._active = "low"
         self._drag = ""
         if orient == "vertical":
-            options.setdefault("width", self.default_size[1])
-            options.setdefault("height", self.default_size[0])
+            options.setdefault("width", look.px(master, self.default_size[1]))
+            options.setdefault("height", look.px(master, self.default_size[0]))
         super().__init__(master, state=state, **options)
         self.listen("<ButtonPress-1>", self._press)
         self.listen("<B1-Motion>", self._motion)
