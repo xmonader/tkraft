@@ -6,9 +6,13 @@
 
 from __future__ import annotations
 
+import datetime
 import math
+import random
+import struct
 import sys
 import tkinter as tk
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from tkinter import ttk
@@ -17,16 +21,21 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from tkraft import (  # noqa: E402
+    agenda,
     buttons,
     cards,
+    carousel,
     chart,
+    choosers,
     codeview,
     dialogs,
+    docking,
     duallist,
     feedback,
     fields,
     filedrop,
     grid,
+    imageview,
     indicators,
     look,
     markdown,
@@ -34,8 +43,12 @@ from tkraft import (  # noqa: E402
     pages,
     panes,
     pickers,
+    popover,
     press,
+    printing,
     propgrid,
+    rich_format,
+    richtext,
     scroll,
     search,
     slider,
@@ -45,8 +58,10 @@ from tkraft import (  # noqa: E402
     toast,
     toggles,
     tree,
+    window,
 )
 from tkraft.model import TableModel  # noqa: E402
+from tkraft.print_layout import Document  # noqa: E402
 
 CITIES = ("Paris", "Berlin", "Lisbon", "Cairo", "Oslo", "Madrid", "Vienna")
 NAMES = ("Alice Moreau", "Bob Keller", "Carol Duarte", "Dina Hassan", "Erik Lund", "Fatima Rahal", "George Ellis", "Hana Sato", "Ivan Petrov", "Julia Weiss")
@@ -54,12 +69,58 @@ STATES = ("Active", "Invited", "Paused")
 
 
 CUSTOMER_COLUMNS = ({"key": "name", "heading": "Name"}, {"key": "city", "heading": "City"}, {"key": "orders", "heading": "Orders", "type": "int"},
-                    {"key": "revenue", "heading": "Revenue", "type": "float"}, {"key": "status", "heading": "Status"})
+                    {"key": "revenue", "heading": "Revenue", "type": "float", "format": ",.2f"}, {"key": "status", "heading": "Status"})
 
 
 def people(count: int) -> list[dict[str, Any]]:
     return [{"name": NAMES[i % len(NAMES)], "city": CITIES[i * 3 % len(CITIES)], "orders": (i * 37) % 210 + 3,
              "revenue": round(((i * 7919) % 90000) / 10 + 120, 2), "status": STATES[(i * 5) % 7 % 3]} for i in range(count)]
+
+
+def landscape(root: tk.Misc, sky: tuple[int, int, int], hills: tuple[int, int, int], phase: float, width: int = 640, height: int = 400) -> tk.PhotoImage:
+    """A picture to show: three ranges of hills under a sky."""
+    ridges = [[height * (0.45 + 0.17 * layer) + math.sin(x / (70 - 14 * layer) + phase * (layer + 1)) * 26 + math.sin(x / 23 + phase) * 7 for x in range(width)] for layer in range(3)]
+    tones = [bytes(round(part * (1.25 - 0.3 * layer)) for part in hills) for layer in range(3)]
+    rows = bytearray()
+    for y in range(height):
+        light = bytes(min(255, round(part + (255 - part) * 0.8 * y / height)) for part in sky)
+        rows.append(0)
+        for x in range(width):
+            rows += next((tones[layer] for layer in (2, 1, 0) if y > ridges[layer][x]), light)
+    head = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    parts = [struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body)) for kind, body in ((b"IHDR", head), (b"IDAT", zlib.compress(bytes(rows))), (b"IEND", b""))]
+    return tk.PhotoImage(master=root, data=b"\x89PNG\r\n\x1a\n" + b"".join(parts), format="png")
+
+
+SCENES = (((92, 160, 235), (70, 128, 96), 0.4), ((250, 170, 120), (120, 74, 104), 2.1), ((120, 130, 220), (52, 74, 120), 4.0))
+LETTER = """# Release plan
+
+The **modern look** ships in _March_. Read the [design rules](https://docs.python.org/3/library/tkinter.html) first.
+
+## Steps
+
+1. Freeze the branch
+2. Test on every system
+   - Windows 11
+   - macOS
+
+- [x] Icons drawn
+- [ ] Screenshots taken again
+
+> A release is a promise.
+"""
+
+
+def week_of_events() -> list[agenda.Event]:
+    monday = datetime.date.today() - datetime.timedelta(days=datetime.date.today().weekday())
+
+    def at(day: int, hour: float) -> datetime.datetime:
+        return datetime.datetime.combine(monday, datetime.time()) + datetime.timedelta(days=day, hours=hour)
+
+    timed = ((0, 9, 9.5, "Stand-up", "success", ""), (0, 11, 12.5, "Design review", "#7c3aed", "Room 4"), (1, 9, 9.5, "Stand-up", "success", ""), (1, 10, 12, "Workshop", "accent", "Second floor"),
+             (1, 11, 13, "Interview", "#db2777", ""), (2, 9, 9.5, "Stand-up", "success", ""), (2, 14, 15.5, "Planning", "accent", "Room 1"), (3, 10, 11, "Call with Lisbon", "warning", ""), (3, 13, 16, "Focus time", "#0f766e", ""), (4, 12, 13, "Team lunch", "warning", "Canteen"))
+    events = [agenda.Event(number, title, at(day, start), at(day, end), colour=colour, location=place) for number, (day, start, end, title, colour, place) in enumerate(timed)]
+    return [*events, agenda.Event("fair", "Trade fair Berlin", monday, monday + datetime.timedelta(days=2), all_day=True, colour="#0f766e"), agenda.Event("free", "Holiday", monday + datetime.timedelta(days=4), monday + datetime.timedelta(days=4), all_day=True, colour="danger")]
 
 
 class Gallery:
@@ -81,11 +142,16 @@ class Gallery:
             "pickers": ("Pickers", "calendar", "Inputs", "Dates, times, colours and long lists", self.pickers),
             "grid": ("Data grid", "database", "Data", "Sort by a heading, filter below it, double-click to edit", self.grid),
             "lists": ("Trees and lists", "folder", "Data", "Hierarchies, tiles and moving items between lists", self.lists),
-            "charts": ("Charts", "chart", "Data", "Lines, bars and shares, redrawn at any size", self.charts),
+            "charts": ("Charts", "chart", "Data", "Fourteen kinds, with zoom, a second axis and pictures as SVG", self.charts),
+            "calendar": ("Calendar", "calendar", "Data", "Drag to make, move or stretch an event", self.calendar),
+            "pictures": ("Pictures", "image", "Data", "Zoom, turn and slide through pictures", self.pictures),
             "feedback": ("Feedback", "bell", "Status", "Messages, progress and placeholders", self.feedback),
             "indicators": ("Indicators", "clock", "Status", "Gauges, lights, badges and people", self.indicators),
             "navigation": ("Navigation", "menu", "Structure", "Steps, tabs, pages of results, drawers and panels", self.navigation),
-            "editors": ("Editors", "terminal", "Structure", "Code, Markdown and object properties", self.editors),
+            "docking": ("Docking", "pin", "Structure", "Drag a panel by its title to another side, or out of the window", self.docking),
+            "windows": ("Windows", "home", "Structure", "Menus, status bars, pop-ups, dialogs and printing", self.windows),
+            "editors": ("Code", "terminal", "Editors", "Suggestions, folding and marked problems", self.editors),
+            "writing": ("Rich text", "edit", "Editors", "Formatted text with Markdown and HTML behind it", self.writing),
         }
         root.columnconfigure(1, weight=1)
         root.rowconfigure(0, weight=1)
@@ -265,11 +331,17 @@ class Gallery:
 
     def grid(self, page: ttk.Frame) -> None:
         body = self.card(page, "Customers", "240 rows")
-        table = grid.DataGrid(body, columns=CUSTOMER_COLUMNS, rows=people(240), sortable=True, filter_row=True, editable=True)
+        table = grid.DataGrid(body, columns=CUSTOMER_COLUMNS, rows=people(240), sortable=True, filter_row=True, editable=True, frozen=1)
         table.pack_propagate(False)
-        table.configure(height=self.px(520))
+        table.configure(height=self.px(430))
         table.pack(fill="both", expand=True)
         navigation.Pagination(body, total=240, page_size=20).pack(fill="x", pady=(self.px(12), 0))
+        body = self.card(page, "Groups with subtotals", "Right-click a heading to group by it, hide it or freeze it")
+        groups = grid.DataGrid(body, columns=CUSTOMER_COLUMNS, rows=people(60), footer=[{"key": "orders", "function": "sum"}, {"key": "revenue", "function": "sum"}])
+        groups.pack_propagate(False)
+        groups.configure(height=self.px(420))
+        groups.pack(fill="both", expand=True)
+        groups.group_by(["status"])
 
     def lists(self, page: ttk.Frame) -> None:
         entries = (("src", "", "src", "Folder", ""), ("a", "src", "paint.py", "Python", "18 kB"), ("b", "src", "skin.py", "Python", "17 kB"),
@@ -291,6 +363,29 @@ class Gallery:
             plot = chart.Chart(self.card(page, title, "", row, column), kind=kind, height=self.px(250))
             plot.pack(fill="both", expand=True)
             plot.bind_model(sales, x="city", y=["online"] if kind == "pie" else ["online", "shop"])
+        def more(title: str, row: int, column: int, kind: str, span: int = 1, **options: Any) -> chart.Chart:
+            plot = chart.Chart(self.card(page, title, "", row, column, span), kind=kind, height=self.px(250), **options)
+            plot.pack(fill="both", expand=True)
+            return plot
+
+        cities, months = CITIES[:5], ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug")
+        more("Stacked bars", 1, 1, "stacked").set_data(months, {name: [(i * step) % 40 + 12 for i in range(8)] for name, step in (("Online", 31), ("Shop", 47), ("Phone", 13))})
+        days = [datetime.date(2026, 1, 1) + datetime.timedelta(days=n) for n in range(300)]
+        level = [120 + 40 * math.sin(n / 38) + 9 * math.sin(n / 5) + n / 6 for n in range(300)]
+        long = more("Zoom with the wheel, drag to select a range", 2, 0, "area", 2, zoom=True, overview=True, x_scale="time")
+        long.configure(height=self.px(330))
+        long.set_data(days, {"Visitors": level})
+        long.add_reference(190, "Goal")
+        both = more("Bars and a line, two axes", 3, 0, "combo", y2_label="Percent")
+        both.set_data(months, {"Orders": [310, 420, 380, 510, 470, 610, 590, 640], "Returned": chart.Series([4.1, 3.8, 4.4, 3.2, 3.0, 2.7, 2.9, 2.4], kind="line", axis="right")})
+        more("Horizontal bars", 3, 1, "hbar").set_data(cities, {"Revenue": [84, 71, 66, 52, 38]})
+        spots, dice = more("Scatter", 4, 0, "scatter"), random.Random(4)
+        places = [dice.uniform(4, 78) for _ in range(60)]
+        spots.set_data([], {name: chart.Series([slope * x + dice.gauss(shift, 7) for x in places], x=places) for name, shift, slope in (("North", 12, 0.5), ("South", 48, 0.4))})
+        prices = [(100 + 12 * math.sin(n / 4), 106 + 12 * math.sin(n / 4) + n % 3, 95 + 12 * math.sin(n / 4) - n % 4, 101 + 12 * math.sin((n + 1) / 4)) for n in range(28)]
+        more("Candlesticks", 4, 1, "candlestick").set_data(days[:28], {"Price": prices})
+        more("Radar", 5, 0, "radar").set_data(("Speed", "Range", "Comfort", "Price", "Safety"), {"Model A": [8, 6, 7, 5, 9], "Model B": [6, 9, 5, 8, 7]})
+        more("Heat map", 5, 1, "heatmap").set_data([f"{hour}:00" for hour in range(8, 20)], {day: [round(50 + 40 * math.sin(hour / 2 + index)) for hour in range(12)] for index, day in enumerate(("Mon", "Tue", "Wed", "Thu", "Fri"))})
 
     def feedback(self, page: ttk.Frame) -> None:
         body = self.card(page, "Alerts")
@@ -353,15 +448,112 @@ class Gallery:
             if index:
                 part.collapse()
 
+    def calendar(self, page: ttk.Frame) -> None:
+        plan = agenda.Agenda(page, week_of_events(), height=self.px(660))
+        plan.pack(fill="both", expand=True, padx=self.px(8))
+        plan.on_create = lambda start, end: plan.add(agenda.Event(f"new {start} {end}", "New event", start, end, all_day=not isinstance(start, datetime.datetime)))
+        plan.on_open = lambda event: self.notify(f"{event.title}, {event.location or 'no place'}", "info")
+        plan.on_delete = lambda event: plan.remove(event.id)
+
+    def pictures(self, page: ttk.Frame) -> None:
+        self.scenes = [landscape(self.root, *scene) for scene in SCENES]
+        view = imageview.ImageView(self.card(page, "Image viewer", "The wheel zooms at the pointer, a drag moves the picture", 0, 0, 2), self.scenes[0], height=self.px(360))
+        view.pack(fill="both", expand=True)
+        slides = carousel.Carousel(self.card(page, "Carousel", "", 1, 0), self.scenes, wrap=True, fit="cover", height=self.px(260))
+        slides.pack(fill="both", expand=True)
+        cards.EmptyState(self.card(page, "Slides of anything", "", 1, 1), "camera", "Pictures or widgets", "A slide is a picture or a function that fills a frame.").pack(fill="both", expand=True)
+
+    def docking(self, page: ttk.Frame) -> None:
+        area = docking.DockArea(page, height=self.px(640))
+        area.pack_propagate(False)
+        area.pack(fill="both", expand=True, padx=self.px(8))
+        editor = codeview.CodeEditor(area.central, value="def area(width, height):\n    return width * height\n\n\nprint(area(3, 4))\n")
+        editor.pack(fill="both", expand=True)
+        files = [{"id": name, "text": name, "parent": ""} for name in ("area.py", "notes.md", "tests")]
+        area.add("files", "Files", lambda body: tree.DataTree(body, nodes=files, outlined=False).pack(fill="both", expand=True), side="left", icon="folder", size=self.px(200))
+        area.add("object", "Properties", lambda body: propgrid.PropertyGrid(body, target={"name": "area.py", "lines": 5, "saved": True}).pack(fill="both", expand=True), side="right", icon="settings", size=self.px(260))
+        for key, title, icon, text in (("output", "Output", "terminal", "12"), ("problems", "Problems", "warning", "No problems found")):
+            area.add(key, title, lambda body, words=text: ttk.Label(body, text=words, style="Muted.TLabel", padding=self.px(12)).pack(anchor="nw"), side="bottom" if key == "output" else "tabs",
+                     beside=None if key == "output" else "output", icon=icon, size=self.px(130))
+
+    def windows(self, page: ttk.Frame) -> None:
+        body = self.card(page, "Menu bar and status bar", "They belong at the edges of a window; window.AppWindow puts them there")
+        bar = window.MenuBar(body)
+        bar.pack(fill="x")
+        self.wrap = tk.BooleanVar(self.root, True)
+        item = navigation.MenuItem
+        bar.add_menu("&File", [item("New", lambda: self.notify("New"), icon="plus"), item("Open recent", items=[item("letter.txt", lambda: self.notify("letter.txt")), item("budget.csv", lambda: self.notify("budget.csv"))]), "-", item("Print", self.print_report, icon="print")])
+        bar.add_menu("&View", [item("Word wrap", checked=self.wrap)])
+        bar.add_menu("&Help", [item("Take the tour", self.tour, icon="help")])
+        status = window.StatusBar(body)
+        status.pack(fill="x", pady=(self.px(70), 0))
+        status.add_panel("Ready", width="stretch")
+        status.add_panel("UTF-8", icon="globe", command=lambda: status.show_message("The encoding of this file", 2500))
+        status.add_widget(feedback.ProgressBar(status, 60), width=self.px(120))
+        body = self.card(page, "Pop-ups")
+        self.row(body, self.share_button, lambda p: self.keep("tour_button", press.Button(p, "Take the tour", self.tour, icon="help")), lambda p: press.Button(p, "Splash screen", self.splash), label="Over the page")
+        self.row(body, lambda p: press.Button(p, "Choose a colour", self.choose_colour, icon="pipette"), lambda p: press.Button(p, "Choose a font", self.choose_font, icon="text_color"), label="Dialogs")
+        self.row(self.card(page, "Printing", "PDF files, a preview and the printers of this computer"), lambda p: self.keep("print_button", press.Button(p, "Preview a report", self.print_report, kind="accent", icon="print")))
+
+    def keep(self, name: str, widget: tk.Misc) -> tk.Misc:
+        """Remember a widget that the tour points at."""
+        self.__dict__[name] = widget
+        return widget
+
+    def share_button(self, parent: tk.Misc) -> tk.Misc:
+        button = press.Button(parent, "Share", icon="user", kind="soft")
+        panel = self.share = popover.Popover(button)
+        ttk.Label(panel.body, text="Share this file", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(panel.body, text="People with the link can read it.", style="Muted.TLabel").pack(anchor="w", pady=(self.px(2), self.px(10)))
+        pickers.AutoCombobox(panel.body, items=list(NAMES)).pack(fill="x")
+        press.Button(panel.body, "Send", lambda: (panel.close(), self.notify("Sent")), kind="accent").pack(anchor="e", pady=(self.px(10), 0))
+        button.command = panel.toggle
+        return button
+
+    def tour(self) -> None:
+        popover.Tour(self.root, [popover.Coachmark(self.sidebar, "Pages", "Every page shows one kind of component.", "right"), popover.Coachmark(self.dark, "Appearance", "All of them follow the theme at once."),
+                                 popover.Coachmark(self.print_button, "Printing", "The preview and the PDF file come from one layout.", "top")]).start()
+
+    def splash(self) -> None:
+        screen = window.SplashScreen(self.root, "TKraft", "Reading the settings", min_ms=1500)
+        screen.update("Opening the window", 0.7)
+        screen.close()
+
+    def choose_colour(self) -> None:
+        chosen = choosers.ColorDialog(self.root, "Choose a colour", "#2563eb").execute()
+        if chosen:
+            self.notify(f"You chose {chosen}")
+
+    def choose_font(self) -> None:
+        chosen = choosers.FontDialog(self.root, "Choose a font").execute()
+        if chosen:
+            self.notify(f"You chose {chosen[0]}, {chosen[1]} points")
+
+    def report(self) -> Document:
+        paper = Document(title="Customers", header="{title}", footer="{page} of {pages}")
+        paper.heading("Customers").paragraph("Orders and revenue of this year, by customer.")
+        return paper.table(["Name", "City", {"title": "Orders", "align": "right"}, {"title": "Revenue", "align": "right"}, "Status"], [[p["name"], p["city"], p["orders"], f"{p['revenue']:,.2f}", p["status"]] for p in people(70)])
+
+    def print_report(self) -> None:
+        self.preview = printing.PrintPreview(self.root, self.report())
+
+    def writing(self, page: ttk.Frame) -> None:
+        editor = richtext.RichTextEditor(page, rich_format.from_markdown(LETTER), height=26)
+        editor.pack(fill="both", expand=True, padx=self.px(8))
+
     def editors(self, page: ttk.Frame) -> None:
-        editor = codeview.CodeEditor(self.card(page, "Code", "", 0, 0))
+        editor = codeview.CodeEditor(self.card(page, "Python", "", 0, 0))
         editor.pack(fill="both", expand=True)
         editor.text.configure(height=14, width=40)
         editor.text.insert("1.0", 'from tkraft import press, theme\n\n\ndef main(root):\n    """Open the window."""\n    theme.attach(root, {"mode": "dark"})\n    save = press.Button(root, "Save", kind="accent")\n    save.pack(padx=20, pady=20)  # 34 pixels high\n')
+        editor.set_markers([codeview.Marker(5, 4, 9, "warning", "main is never called")])
+        query = codeview.CodeEditor(self.card(page, "SQL", "", 1, 1), value="-- Orders of this year\nselect c.name, count(*) as orders\nfrom customers c\n  left join orders o on o.customer = c.id\nwhere o.placed >= '2026-01-01'\ngroup by c.name\norder by 2 desc;\n", highlighter=codeview.SQL)
+        query.pack(fill="both", expand=True)
+        query.text.configure(height=9, width=40)
         view = markdown.MarkdownView(self.card(page, "Markdown", "", 0, 1))
         view.pack(fill="both", expand=True)
         view.set_markdown("## Release notes\n\nThe whole library has a **new look**, drawn with smooth edges.\n\n- Rounded fields and buttons\n- Cards with a soft shadow\n\n> Every widget follows the theme.\n\n```\nmake test\n```\n\nRead the [guide](https://docs.python.org/3/library/tkinter.html).")
-        propgrid.PropertyGrid(self.card(page, "Properties", "", 1, 0, 2), target={"name": "Ada", "active": True, "score": 10, "city": "London"}).pack(fill="x")
+        propgrid.PropertyGrid(self.card(page, "Properties", "", 1, 0), target={"name": "Ada", "active": True, "score": 10, "city": "London"}).pack(fill="x")
 
 
 def main() -> None:
