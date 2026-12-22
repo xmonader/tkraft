@@ -212,7 +212,7 @@ class _MenuWindow(look.Popup):
 
     def close(self) -> None:
         if not self._closed:
-            self.had_keyboard = str(self.tk.call("focus")).startswith(str(self))
+            self.had_keyboard = _inside(str(self.tk.call("focus")), self)
         super().close()
 
     def _pressed(self, event: tk.Event) -> None:
@@ -362,7 +362,7 @@ class PopupMenu:
         """Another window took the keyboard: a menu does not stay behind."""
         def look_again() -> None:
             focus = str(self.owner.tk.call("focus"))
-            if self._levels and not any(focus.startswith(str(window)) for window, _panel in self._levels):
+            if self._levels and not any(_inside(focus, window) for window, _panel in self._levels):
                 self.close()
 
         if self._levels:
@@ -1455,6 +1455,11 @@ def _floats(window: tk.Misc) -> list[tk.Misc]:
     return window.__dict__.setdefault("_tkrad_floats", [])
 
 
+def _inside(path: str, widget: tk.Misc) -> bool:
+    """Whether the widget with this path is ``widget`` or in it; ".menu2" is not in ".menu"."""
+    return f"{path}.".startswith(f"{widget}.")
+
+
 def _give_back(before: tk.Misc | None, window: tk.Misc) -> None:
     """The keyboard returns to where it was, or to the window when that widget is gone or hidden."""
     (before if before is not None and look.alive(before) and before.winfo_viewable() else window).focus_set()
@@ -1542,7 +1547,7 @@ class Drawer:
         before, self._before = self._before, None
         try:
             focus = str(self.window.tk.call("focus"))
-            if focus.startswith(str(self.panel)):
+            if _inside(focus, self.panel):
                 _give_back(before, self.window)
         except tk.TclError:
             pass

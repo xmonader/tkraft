@@ -746,3 +746,16 @@ def test_a_tooltip_stands_beside_or_below_and_checks_its_side(window: tk.Tk) -> 
     with pytest.raises(ValueError, match="side"):
         tooltip.Tooltip(window, "x", side="over")
     assert look.colours(window)["text"]
+
+
+def test_a_menu_closes_when_a_window_with_a_similar_name_takes_the_keyboard(window: tk.Tk) -> None:
+    menu = PopupMenu(window, [("One", None)])
+    menu.open_at(100, 100)
+    top = menu._levels[0][0]
+    other = tk.Toplevel(window, name=f"{top.winfo_name()}2")
+    other.wait_visibility()
+    other.focus_force()
+    window.update()
+    menu._focus_left()
+    window.update()
+    assert not menu.is_open
