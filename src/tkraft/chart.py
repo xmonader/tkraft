@@ -1,180 +1,87 @@
-"""Chart: line, bar, pie and donut charts drawn on a Canvas. Standard library only.
+"""Chart: lines, bars, areas, points, candles, wheels and more, drawn on a Canvas. Standard library only.
 
     chart = Chart(parent, kind="bar", title="Sales", x_label="Month", y_label="Units")
     chart.set_data(["Jan", "Feb", "Mar"], {"North": [4, 6, 5], "South": [3, 2, 7]})
     chart.bind_model(self.orders.model, x="month", y=["north", "south"])    # a batch 7 model or a list of dicts
 
-The chart redraws when it is resized, when its model changes and when the theme goes light or dark. Lines, bar
-tops and wedges have smooth edges. While the chart is being resized, or gets new data many times a second,
-it is drawn the quick way, and smoothly once that stops. The area under the line of a single
-series is shaded; ``area=True`` does it for several, ``area=False`` for none.
-Hover a line or bar chart for every value at that label, a pie for the wedge. A value that is empty or not a number leaves a gap (line) or is
-left out (bar, pie). Those that are not numbers are counted in ``chart.skipped``, empty ones are not; a pie
-leaves out and counts negative values too.
+    chart = Chart(parent, kind="combo", y2_label="Percent", zoom=True, overview=True)
+    chart.set_data(days, {"Orders": orders, "Returned": Series(share, kind="line", axis="right", colour="danger")})
+    chart.set_axis("y", minimum=0, format=lambda value: f"${value:,.0f}")
+    chart.add_reference(500, "Goal")
+    chart.append(today, {"Orders": 412, "Returned": 3.1}, keep=90)
+    chart.to_svg("orders.svg")
+
+The kinds, and what they take:
+
+``line``, ``bar``, ``area``, ``combo``  one value per label for each series; areas pile up, a combo mixes bars and lines
+``stacked``, ``stacked100``             bars on top of each other, as they are or as shares of 100 percent
+``hbar``                                horizontal bars; ``stacked=True`` or ``stacked="share"`` piles them up
+``scatter``                             numbers or times as labels, or ``Series(values, x=..., sizes=...)`` for each series
+``candlestick``                         ``(open, high, low, close)`` as each value
+``histogram``                           raw numbers in each series, no labels (None); ``bins`` is a count or a list of limits
+``heatmap``                             a row of cells for each series, coloured by value
+``radar``                               three labels or more, a closed line for each series
+``pie``, ``donut``                      the values of the first series, a wedge for each label
+
+A series is a list of values, or a ``Series`` with options of its own. The chart redraws when it is resized, when its data
+or model changes and when the theme goes light or dark. While that happens many times a second it is drawn the quick
+way, and smoothly once it stops. The area under the line of a single series is shaded; ``area=True`` does it for several,
+``area=False`` for none. A value that is empty or not a number leaves a gap (line) or is left out. Those that are not numbers are
+counted in ``chart.skipped``, empty ones are not; what a pie or a logarithmic axis cannot show is counted too.
+
+Hover the chart for its values. ``zoom=True`` lets the reader zoom and pan with the mouse and the keyboard, and
+``overview=True`` adds a strip below with all of the data; ``chart_input`` lists the gestures and keys.
 """
 
 from __future__ import annotations
 
 import math
+import os
 import time
 import tkinter as tk
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import date, tzinfo
+from pathlib import Path as FilePath
 from typing import Any
 
+from . import chart_svg as chart_svg
 from . import look as look
-from . import paint as paint
+from .chart_data import Series, Track, bin_edges, check_bins, count_in_bins, stack
+from .chart_input import ChartInput
+from .chart_paint import Painter, area_png, wheel_png
+from .chart_plot import Heat, Plane
+from .chart_round import Pie, Radar
+from .chart_scale import Axis, from_seconds, nice_ticks, shown, tick_labels, time_text, to_seconds
+from .chart_scene import Disc, Sheet, Text
 
-Point = tuple[float, float]
-KINDS = ("line", "bar", "pie", "donut")
+KINDS = ("line", "bar", "stacked", "stacked100", "hbar", "area", "scatter", "combo", "candlestick", "histogram", "radar", "heatmap", "pie", "donut")
 ROUND = ("pie", "donut")
+SCALES = ("category", "number", "time")
+STACKABLE = ("bar", "hbar", "area", "combo", "stacked", "stacked100")
+TWO_SIDED = ("line", "bar", "stacked", "stacked100", "area", "combo", "candlestick")  # kinds that can have a second value axis
+MIXED = {"line": ("line", "bar", "area", "point"), "bar": ("line", "bar", "area", "point"), "combo": ("line", "bar", "area", "point"),
+         "stacked": ("line", "bar", "point"), "stacked100": ("line", "bar", "point"), "area": ("line", "area", "point"), "scatter": ("line", "point"),
+         "candlestick": ("line",)}
+DEFAULT_MARK = {"line": "line", "area": "area", "scatter": "point", "candlestick": "candle", "radar": "line", "heatmap": "cell"}
+NO_LOG = ("stacked", "stacked100", "radar", "heatmap", "pie", "donut")
 SETTLE = 160  # milliseconds without a new size or new data before the smooth drawing
-# Categorical colours, the same hues for a light and for a dark background. The order matters: colours that follow
-# each other stay apart for colour-blind readers too.
-SERIES_LIGHT = ("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647")
+KEEP: Any = object()  # the default of ``set_axis``: leave the setting as it is
+# Categorical colours, the same hues for a light and for a dark background, each with a contrast of 3 to 1 or more against
+# it. The order matters: colours that follow each other stay apart for colour-blind readers too.
+SERIES_LIGHT = ("#257de0", "#d95f1e", "#00968a", "#ba7c00", "#e04f97", "#008a17", "#6a4ce2", "#ec4647")
 SERIES_DARK = ("#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263")
 
 
-def nice_ticks(low: float, high: float, target: int = 5) -> list[float]:
-    """Round tick values from at or below ``low`` to at or above ``high`` (about ``target`` of them)."""
-    if not (math.isfinite(low) and math.isfinite(high)):
-        raise ValueError("axis limits must be finite numbers")
-    if high < low:
-        low, high = high, low
-    if high == low:
-        high = low + (abs(low) * 0.1 or 1.0)
-    raw = (high - low) / max(1, target)
-    magnitude = 10 ** math.floor(math.log10(raw))
-    step = next(m * magnitude for m in (1, 2, 2.5, 5, 10) if m * magnitude >= raw)
-    first = math.floor(low / step) * step
-    count = max(1, math.ceil((high - first) / step - 1e-9))
-    digits = max(0, 2 - math.floor(math.log10(step)))
-    return [round(first + number * step, digits) + 0.0 for number in range(count + 1)]  # + 0.0: no minus zero
+@dataclass(eq=False)
+class Reference:
+    """A line at ``low``, or a band from ``low`` to ``high``. ``Chart.add_reference`` and ``add_band`` return one."""
 
-
-def shown(value: float) -> str:
-    if value and (abs(value) < 0.1 or abs(value) >= 1e6):
-        return f"{value:.3g}"
-    return f"{value:,.2f}".rstrip("0").rstrip(".")
-
-
-def tick_labels(ticks: Sequence[float]) -> list[str]:
-    """Labels for evenly spaced ``ticks``, with as many digits as it takes to tell them apart."""
-    step = min((abs(b - a) for a, b in zip(ticks, ticks[1:])), default=0.0) or 1.0
-    if step < 1e-4 or max(map(abs, ticks), default=0.0) >= 1e6:
-        for digits in range(3, 18):
-            labels = [f"{tick:.{digits}g}" for tick in ticks]
-            if len(set(labels)) == len(ticks):
-                break
-        return labels
-    decimals = next(d for d in range(8) if d == 7 or all(abs(round(t, d) - t) < step * 1e-3 for t in ticks))
-    labels = [f"{tick:,.{decimals}f}" for tick in ticks]
-    return [label.rstrip("0").rstrip(".") if "." in label else label for label in labels]
-
-
-# -- pictures ------------------------------------------------------------------------------
-
-
-def area_png(width: int, height: int, runs: Sequence[Sequence[tuple[float, float]]], base: float, colour: tuple[int, int, int],
-             opacity: float = 0.22) -> bytes:
-    """The space between lines and the height ``base``, fading out towards it. The edge along the line is not
-    smooth: the line is drawn over it."""
-    top = min((y for run in runs for _x, y in run), default=base)
-    bottom = max((y for run in runs for _x, y in run), default=base)
-    rows = []
-    for row in range(height):
-        y = row + 0.5
-        reach = base - top if y < base else bottom - base
-        if not min(top, base) <= y <= max(bottom, base) or reach <= 0:
-            rows.append(paint.CLEAR * width)
-            continue
-        alpha = opacity * (0.1 + 0.9 * min(1.0, abs(base - y) / reach) ** 0.8)
-        spans: list[tuple[float, float]] = []
-        for run in runs:
-            for (x1, y1), (x2, y2) in zip(run, run[1:]):
-                low, high = x1, x2
-                first, last = (y1 <= y, y2 <= y) if y < base else (y1 >= y, y2 >= y)
-                if not first and not last:
-                    continue
-                if first != last:
-                    cross = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
-                    low, high = (x1, cross) if first else (cross, x2)
-                if spans and low <= spans[-1][1] + 0.01:
-                    spans[-1] = (spans[-1][0], high)
-                else:
-                    spans.append((low, high))
-        pixel, line, at = bytes((*colour, round(255 * alpha))), [], 0
-        for low, high in spans:
-            start, end = max(at, round(low)), min(width, round(high))
-            if end > start:
-                line += [paint.CLEAR * (start - at), pixel * (end - start)]
-                at = end
-        rows.append(b"".join([*line, paint.CLEAR * (width - at)]))
-    return paint.png(width, height, rows)
-
-
-def wheel_png(size: int, hole: float, wedges: Sequence[tuple[float, float, tuple[int, int, int]]], gap: float) -> bytes:
-    """A pie, or a ring when ``hole`` (the inner radius) is above zero. A wedge is its first and last angle in radians,
-    clockwise from the top, and its colour; ``gap`` pixels stay clear between two wedges."""
-    middle, radius, turn = size / 2, size / 2 - 0.5, 2 * math.pi
-    rays: list[Point] = [] if len(wedges) < 2 else [(math.sin(first), -math.cos(first)) for first, _last, _colour in wedges]
-
-    def shade(x: float, y: float) -> tuple[int, int, int]:
-        angle = math.atan2(x, -y) % turn
-        return next((colour for first, last, colour in wedges if first <= angle <= last), wedges[-1][2])
-
-    def at(x: float, y: float, close: Sequence[Point] = (), colour: tuple[int, int, int] | None = None) -> bytes:
-        away = math.hypot(x, y)
-        cover = min(1.0, radius + 0.5 - away, away - hole + 0.5 if hole else 1.0)
-        if cover <= 0:
-            return paint.CLEAR
-        if close:
-            cover = min(cover, away - gap / 2 + 0.5)  # all the gaps meet in the middle
-        for right, down in close:
-            if x * right + y * down > 0:
-                cover = min(cover, abs(x * down - y * right) - gap / 2 + 0.5)
-        if cover <= 0:
-            return paint.CLEAR
-        return bytes((*(colour or shade(x, y)), round(255 * cover)))
-
-    rows = []
-    for row in range(size):
-        y = row + 0.5 - middle
-        # Pixels differ near the circles and the gaps only; between those places the row is one colour.
-        busy: list[tuple[int, int, Point | None]] = []
-
-        def near(x: float, reach: float, ray: Point | None = None, busy: list[tuple[int, int, Point | None]] = busy) -> None:
-            # A flat ray meets the row far outside the picture: a place there may not make the row longer.
-            busy.append((min(size, max(0, math.floor(middle + x - reach))), max(0, min(size, math.ceil(middle + x + reach))), ray))
-
-        for circle in (radius, hole):
-            if circle and abs(y) <= circle + 1:
-                outer, inner = math.sqrt(max(0.0, (circle + 1) ** 2 - y * y)), math.sqrt(max(0.0, (circle - 1) ** 2 - y * y))
-                for side in (-1, 1):
-                    near(side * (outer + inner) / 2, (outer - inner) / 2 + 1)
-        for right, down in rays:
-            if y * down >= -(gap + 1):
-                if abs(down) > 0.02:
-                    near(y * right / down, (gap / 2 + 1) / abs(down) + 1, (right, down))
-                elif abs(y) < gap + size * 0.02:
-                    near(0, middle, (right, down))
-        line, spot = [], 0
-        places: list[tuple[int, int, list[Point]]] = []  # what touches is one place, with the rays that cross it
-        for first, last, ray in sorted(busy, key=lambda place: place[:2]):
-            crossed = [ray] if ray else []
-            if places and first <= places[-1][1]:
-                before = places.pop()
-                first, last, crossed = before[0], max(last, before[1]), before[2] + crossed
-            places.append((first, last, crossed))
-        for first, last, close in places:
-            if first > spot:
-                line.append(at((spot + first) / 2 - middle, y) * (first - spot))
-            one = None if close or first >= last else shade((first + last) / 2 - middle, y)
-            line += [at(column + 0.5 - middle, y, close, one) for column in range(first, last)]
-            spot = last
-        if spot < size:
-            line.append(at((spot + size) / 2 - middle, y) * (size - spot))
-        rows.append(b"".join(line))
-    return paint.png(size, size, rows)
+    axis: str
+    low: Any
+    high: Any
+    label: str
+    colour: str
 
 
 class _Rows:
@@ -193,65 +100,947 @@ class _Rows:
         return lambda: None
 
 
-class Chart(tk.Canvas):
-    SMOOTH_LENGTH = 8000  # all lines together, in design pixels: longer ones take too long to smooth and are too dense to show it
+class Chart(ChartInput):
+    """A chart of one of the ``KINDS``. See the module text."""
+
+    default_size = (380, 265)
+    SMOOTH_LENGTH = Painter.SMOOTH_LENGTH
 
     def __init__(self, master: tk.Misc, kind: str = "line", title: str = "", x_label: str = "", y_label: str = "",
-                 legend: bool = True, grid: bool = True, area: bool | None = None, **options: Any) -> None:
-        if kind not in KINDS:
-            raise ValueError(f"unknown chart kind {kind!r}: choose line, bar, pie or donut")
-        options.setdefault("highlightthickness", 0)
-        options.setdefault("borderwidth", 0)
-        super().__init__(master, **options)
-        self.kind, self.title, self.x_label, self.y_label = kind, title, x_label, y_label
+                 legend: bool = True, grid: bool = True, area: bool | None = None, *, stacked: bool | str | None = None, x_scale: str | None = None,
+                 y2_label: str = "", bins: int | Sequence[float] | None = None, zoom: bool = False, overview: bool = False,
+                 on_click: Callable[[str, int, Any], Any] | None = None, on_zoom: Callable[[Any, Any], Any] | None = None, **options: Any) -> None:
+        self._kind = self._check_kind(kind)
+        if stacked not in (None, True, False, "share"):
+            raise ValueError(f"stacked must be True, False or 'share', not {stacked!r}")
+        if stacked and kind not in STACKABLE:
+            raise ValueError(f"stacked is for bars and areas, not for the kind {kind!r}")
+        if x_scale is not None and x_scale not in SCALES:
+            raise ValueError(f"x_scale must be one of {', '.join(SCALES)}, not {x_scale!r}")
+        if overview and kind in (*ROUND, "radar", "hbar", "heatmap"):
+            raise ValueError(f"overview needs values along the bottom, which the kind {kind!r} does not have")
+        check_bins(bins)
+        self.title, self.x_label, self.y_label, self.y2_label = title, x_label, y_label, y2_label
         self.legend, self.grid_lines, self.area = legend, grid, area
-        self.labels: list[str] = []
-        self.series: dict[str, list[float | None]] = {}
+        self.stacked, self.x_scale, self.bins = stacked, x_scale, bins
+        self.zoom, self.overview, self.on_click, self.on_zoom = zoom, overview, on_click, on_zoom
+        self.axes = {"x": Axis(), "y": Axis(), "y2": Axis()}
+        self.view: tuple[float, float] | None = None  # the part of the label axis on screen, None for all of it
+        self.view_y: tuple[float, float] | None = None
+        self.hidden: set[str] = set()
+        self.series: dict[str, list[Any]] = {}
         self.skipped = 0
-        self.hits: list[tuple[str, tuple[float, ...], str]] = []  # (shape, geometry, tooltip text)
+        self.scale = "category"
+        self.zone: tzinfo | None = None
+        self.count = 0
+        self.tracks: list[Track] = []  # the series that are shown, as they are drawn
+        self.edges: list[float] | None = None  # the limits of the bins of a histogram
+        self.spacing = 1.0  # the smallest distance between two positions
+        self._labels: list[Any] | None = []
+        self._specs: dict[str, Series] = {}
+        self._all: list[Track] = []
+        self._full: tuple[float, float] | None = None
+        self._stale = True
+        self._references: list[Reference] = []
         self._model: Any = None
-        self._columns: tuple[str, list[str]] = ("", [])
+        self._columns: tuple[str, list[str], dict[str, dict[str, Any]]] = ("", [], {})
         self._unsubscribe: Callable[[], None] | None = None
-        self._tip: Any = None  # what the tooltip on screen is about
-        self._pictures: dict[Any, tk.PhotoImage] = {}  # on the canvas now: Tk blanks an image nobody holds
-        self._plot: tuple[float, float, float, float] = (0, 0, 0, 0)  # left, top, right and bottom of the axes
+        self._plot: Any = None
+        self._sheet: Sheet | None = None
+        self._entries: list[tuple[str, tuple[float, float, float, float]]] = []
         self._drawn = (0, 0)
-        self._changed_at = 0.0
-        self._quick = False
-        self._back = ""
-        self._before: dict[Any, tk.PhotoImage] = {}
-        self._tip_box: tuple[float, float, float, float] = (0, 0, 0, 0)
-        self._job: str | None = None
+        self._changed_at = -1.0
+        self._hurried = False  # whether the last change came soon after the one before
         self._settle: str | None = None
         self._moving = False
-        self.bind("<Configure>", lambda _event: self._resized(), add="+")
-        self.bind("<Motion>", self._hover, add="+")
-        self.bind("<Leave>", lambda _event: self._hide_tip(), add="+")
-        self.bind("<Destroy>", self._destroyed, add="+")
-        self._override: dict[str, str] | None = None
-        look.follow(self, self.redraw)
+        focus = options.get("takefocus")
+        super().__init__(master, **options)
+        self._painter = Painter(self)
+        if focus is not None:
+            tk.Canvas.configure(self, takefocus=focus)
+        self._init_input()
+        self.listen("<Configure>", lambda _event: self._resized())
+        self.listen("<Destroy>", self._destroyed)
+
+    @staticmethod
+    def _check_kind(kind: Any) -> str:
+        if kind not in KINDS:
+            raise ValueError(f"unknown chart kind {kind!r}: choose {', '.join(KINDS[:-1])} or {KINDS[-1]}")
+        return str(kind)
+
+    @property
+    def kind(self) -> str:
+        """What the chart draws. After a change the data is read again as the new kind."""
+        return self._kind
+
+    @kind.setter
+    def kind(self, kind: str) -> None:
+        before, self._kind = self._kind, self._check_kind(kind)
+        if kind == before:
+            return
+        try:
+            if self._specs:
+                self._set(self._labels, self._specs)
+        except ValueError:
+            self._kind = before
+            raise
+        self.view = self.view_y = None
+        self._soon()
 
     # -- data ------------------------------------------------------------------------------
 
-    def set_data(self, labels: Sequence[Any], series: dict[str, Sequence[Any]]) -> None:
-        """Show ``series`` (name -> one value per label)."""
-        self._release_model()
+    def set_data(self, labels: Sequence[Any] | None, series: Mapping[str, Sequence[Any] | Series]) -> None:
+        """Show ``series`` (name -> one value per label, or a ``Series``). ``labels`` is None for a histogram and when each
+        series has positions of its own."""
         self._set(labels, series)
+        self._release_model()
+        self.view = self.view_y = None
 
-    def _set(self, labels: Sequence[Any], series: dict[str, Sequence[Any]]) -> None:
-        self.skipped = 0
-        self.labels = [str(label) for label in labels]
-        self.series = {}
-        for name, values in series.items():
-            if len(values) != len(self.labels):
-                raise ValueError(f"series {name!r} has {len(values)} values for {len(self.labels)} labels")
-            self.series[str(name)] = [self._number(value) for value in values]
-        if self.kind in ROUND and self.series:
-            self.skipped += sum(1 for value in next(iter(self.series.values())) if value is not None and value < 0)
-        if time.monotonic() - self._changed_at < SETTLE / 1000 and self._drawn != (0, 0):
+    def _set(self, labels: Sequence[Any] | None, series: Mapping[str, Sequence[Any] | Series]) -> None:
+        """Read everything first, so that an error leaves the chart as it was."""
+        reader = _Reader(self, None if labels is None else list(labels), series)
+        self._labels, self._specs, self._all = reader.labels, reader.specs, reader.tracks
+        self.scale, self.zone, self.count, self.skipped = reader.scale, reader.zone, reader.count, reader.skipped
+        self.series = {name: spec.values for name, spec in reader.specs.items()}  # type: ignore[misc]
+        names = set(map(str, self._labels or ())) if self.kind in ROUND else set(self.series)
+        self.hidden &= names
+        self._data_changed()
+
+    def _data_changed(self) -> None:
+        self._stale = True
+        now = time.monotonic()
+        soon = self._changed_at >= 0 and now - self._changed_at < SETTLE / 1000
+        if soon and self._hurried and self._drawn != (0, 0):  # the second change is no stream yet, the third is
             self._in_motion()
-        self._changed_at = time.monotonic()
+        self._hurried, self._changed_at = soon, now
         self._soon()
+
+    def bind_model(self, source: Any, x: str | None, y: str | Sequence[str], options: Mapping[str, Mapping[str, Any]] | None = None) -> None:
+        """Chart column(s) ``y`` of a model (or a list of dicts) against the labels in column ``x``. ``options`` holds the
+        ``Series`` options of columns, such as ``{"rate": {"kind": "line", "axis": "right"}}``. A candlestick takes the four
+        columns open, high, low and close and makes one series of them, and a histogram has no ``x`` (None)."""
+        columns = [y] if isinstance(y, str) else list(y)
+        if not columns:
+            raise ValueError("y needs at least one column")
+        if self.kind == "candlestick" and len(columns) != 4:
+            raise ValueError(f"y of a candlestick must be the columns open, high, low and close, not {columns!r}")
+        if x is None and self.kind != "histogram":
+            raise ValueError(f"x must name a column for the kind {self.kind!r}")
+        chosen = {name: dict(each) for name, each in (options or {}).items()}
+        unknown = [name for name in chosen if name not in columns]
+        if unknown:
+            raise ValueError(f"options name {unknown[0]!r}, which is not one of the columns {', '.join(columns)}")
+        model = _Rows(source) if isinstance(source, (list, tuple)) else source
+        keys = getattr(model, "keys", None)
+        if keys is not None and isinstance(keys, list) and keys:
+            missing = [name for name in [*([x] if x is not None else []), *columns] if name not in keys]
+            if missing:
+                raise ValueError(f"the model has no column {missing[0]!r}; it has {', '.join(keys)}")
+        self._release_model()
+        self.view = self.view_y = None
+        self._model, self._columns = model, (x or "", columns, chosen)
+        self._unsubscribe = model.subscribe(lambda _change: self._pull())
+        self._pull()
+
+    def _pull(self) -> None:
+        if self._model is None:
+            return
+        label, columns, options = self._columns
+        rows = range(self._model.count())
+        labels = [self._model.value(index, label) for index in rows] if label else None
+        values = {name: [self._model.value(index, name) for index in rows] for name in columns}
+        if self.kind == "candlestick":
+            self._set(labels, {self.y_label or "Price": list(zip(*values.values()))})
+        else:
+            self._set(labels, {name: Series(column, **options.get(name, {})) for name, column in values.items()})
+        if self.view is not None:  # a changed row is no reason to lose the place
+            self._keep_view(self.view)
+
+    def append(self, label: Any, values: Any, keep: int | None = None) -> None:
+        """Add one value to each series, for a chart that follows something. ``values`` is a dict of names to values, a list in
+        the order of the series, or the value of the only one; a series without a value gets a gap. With ``keep`` the oldest
+        are dropped so that at most that many stay. Any number of calls before the next idle moment make one drawing."""
+        if keep is not None and (isinstance(keep, bool) or not isinstance(keep, int) or keep < 1):
+            raise ValueError(f"keep must be a whole number of 1 or more, not {keep!r}")
+        given = self._appended(values)
+        self._release_model()
+        if not self._specs:
+            histogram = self.kind == "histogram"
+            self._set(None if histogram else [label], {name: [value] for name, value in given.items()})
+            return
+        if self._full is None:
+            self.full_range()
+        before, tail = self._full or (0.0, 1.0), self.view
+        added = _Reader(self, None if self.kind == "histogram" else [label], {
+            name: replace(spec, values=[given.get(name)], x=None, sizes=None) for name, spec in self._specs.items()}, self.scale)
+        if self.scale != "category" and self.kind != "histogram":
+            if not added.count:
+                raise ValueError(f"label must be a {'date or time' if self.scale == 'time' else 'number'}, not {label!r}")
+            place = added.tracks[0].xs[0]
+            late = [track for track in self._all if track.mark != "point" and track.xs and track.xs[-1] > place]
+            if late:
+                raise ValueError(f"label must not lie before the last one, as {label!r} does")
+        self._join(label, added, given)
+        dropped = self._trim(keep) if keep is not None else 0
+        self.skipped += added.skipped
+        self._data_changed()
+        if tail is not None:
+            after = self.full_range()
+            if tail[1] >= before[1] - (before[1] - before[0]) * 1e-9:  # the end was in view: stay with it
+                self._keep_view((after[1] - (tail[1] - tail[0]), after[1]))
+            elif self.scale == "category" and self.kind != "histogram":
+                self._keep_view((tail[0] - dropped, tail[1] - dropped))
+            else:
+                self._keep_view(tail)
+
+    def _appended(self, values: Any) -> dict[str, Any]:
+        names = list(self._specs)
+        if isinstance(values, Mapping):
+            given = {str(name): value for name, value in values.items()}
+            unknown = [name for name in given if names and name not in names]
+            if unknown:
+                raise ValueError(f"values name the series {unknown[0]!r}, which the chart does not have")
+            if not given:
+                raise ValueError("values must name at least one series")
+            return given
+        if not names:
+            raise ValueError("values must be a dict of names to values while the chart has no series")
+        if len(names) == 1 and (not isinstance(values, (list, tuple)) or (self.kind == "candlestick" and len(values) == 4)):
+            return {names[0]: values}
+        if not isinstance(values, (list, tuple)) or len(values) != len(names):
+            raise ValueError(f"values must hold one value for each of the {len(names)} series, not {values!r}")
+        return dict(zip(names, values))
+
+    def _join(self, label: Any, added: _Reader, given: dict[str, Any]) -> None:
+        """Put the values that were read at the ends of the series. Series that share their positions share one list."""
+        shared: set[int] = set()
+        if self._labels is not None:
+            self._labels.append(label)
+        for track, new in zip(self._all, added.tracks):
+            if track.own and track.name not in given:
+                continue
+            spec, values = self._specs[track.name], self.series[track.name]
+            value = new.values[0] if new.values else None
+            if track.order is not None:
+                track.order.append(len(values))
+            values.append(value)
+            if track.values is not values:
+                track.values.append(value)
+            if track.own:
+                spec.x.append(label)  # type: ignore[union-attr]
+            if spec.sizes is not None:
+                spec.sizes.append(None)  # type: ignore[attr-defined]
+            if track.sizes is not None and track.sizes is not spec.sizes:
+                track.sizes.append(None)
+            if isinstance(track.xs, list) and id(track.xs) not in shared:
+                shared.add(id(track.xs))
+                track.xs.append(new.xs[0])
+            track.whole = track.whole and value is not None
+            if track.mark == "candle":
+                for name in ("opens", "highs", "lows", "closes"):
+                    getattr(track, name).extend(getattr(new, name))
+        self.count = len(self._labels) if self._labels is not None else max(len(values) for values in self.series.values())
+        self._ranges()
+
+    def _ranges(self) -> None:
+        for track in self._all:
+            if isinstance(track.xs, range):
+                track.xs = range(len(track.values))
+
+    def _trim(self, keep: int) -> int:
+        """Drop the oldest values beyond ``keep`` in each series; how many the labels lost."""
+        lists: dict[int, list[Any]] = {}
+        for track in self._all:
+            spec = self._specs[track.name]
+            for each in (self.series[track.name], track.values, spec.x, spec.sizes, track.sizes, track.xs, track.opens, track.highs, track.lows, track.closes):
+                if isinstance(each, list):
+                    lists[id(each)] = each
+            if track.order is not None and len(track.values) > keep:
+                track.order = None  # places are counted from the oldest value that is left
+        for each in lists.values():
+            if len(each) > keep:
+                del each[:len(each) - keep]
+        dropped = 0
+        if self._labels is not None and len(self._labels) > keep:
+            dropped = len(self._labels) - keep
+            del self._labels[:dropped]
+        self.count = min(self.count, keep)
+        self._ranges()
+        return dropped
+
+    def _release_model(self) -> None:
+        if self._unsubscribe is not None:
+            self._unsubscribe()
+        self._unsubscribe, self._model = None, None
+
+    def _destroyed(self, event: tk.Event) -> None:
+        if event.widget is self:
+            self._release_model()
+            if self._settle is not None:
+                look.cancel_later(self, self._settle)
+                self._settle = None
+
+    @property
+    def labels(self) -> list[str]:
+        """The labels as text."""
+        if self.scale == "category" or self._labels is None:
+            return [str(label) for label in self._labels or ()]
+        return [self.position_text(self._all[0], index) for index in range(self.count)] if self._all and not self._all[0].own else list(map(str, self._labels))
+
+    def label_at(self, index: int) -> str:
+        """One label as text."""
+        return str(self._labels[index]) if self._labels is not None and 0 <= index < len(self._labels) else ""
+
+    def moment(self, seconds: float) -> Any:
+        """A position on a time axis as a datetime."""
+        return from_seconds(seconds, self.zone)
+
+    def position_text(self, track: Track, index: int) -> str:
+        """The label that belongs to a value: a label, a number, a date, or the limits of a bin."""
+        custom = self.axes["x"].format
+        if self.edges is not None:
+            low, high = self.edges[index], self.edges[index + 1]
+            return f"{custom(low)} to {custom(high)}" if custom else f"{shown(low)} to {shown(high)}"
+        place = track.xs[index]
+        if self.scale == "category":
+            return str(custom(self.label_at(place))) if custom else self.label_at(place)
+        if self.scale == "time":
+            return str(custom(self.moment(place))) if custom else time_text(place, self.zone)
+        return str(custom(place)) if custom else shown(place)
+
+    # -- what is shown ---------------------------------------------------------------------
+
+    @property
+    def share(self) -> bool:
+        """Whether the values are drawn as parts of 100 percent."""
+        return self.kind == "stacked100" or (self.stacked == "share" and self.kind in STACKABLE)
+
+    def _derive(self) -> None:
+        """Compute what depends on the data and on which series are shown: piles, bins and distances."""
+        if not self._stale:
+            return
+        self._stale, self._full = False, None
+        self.tracks = list(self._all) if self.kind in ROUND else [track for track in self._all if track.name not in self.hidden]
+        self.edges, self.spacing = None, 1.0
+        if self.kind == "histogram":
+            self._derive_bins()
+            return
+        piled = self.stacked if self.stacked is not None else self.kind in ("stacked", "stacked100", "area")
+        for mark in ("bar", "area"):
+            if piled and (mark == "bar" or self.kind == "area"):
+                stack([track for track in self.tracks if track.mark == mark and track.axis == "left"], self.share)
+        for track in self.tracks:
+            if not piled and track.mark != "candle":
+                track.stacked = False
+        shared = next((track.xs for track in self.tracks if isinstance(track.xs, list) and track.mark in ("bar", "candle")), None)
+        if shared is not None:
+            gaps = [b - a for a, b in zip(shared, shared[1:]) if b > a]
+            self.spacing = min(gaps) if gaps else 1.0 if self.scale == "number" else 86400.0
+
+    def _derive_bins(self) -> None:
+        found = [value for track in self._all for value in track.values if value is not None]
+        if not found:
+            self.tracks = []
+            return
+        edges = bin_edges(found, self.bins)
+        self.edges, self.spacing = edges, min(b - a for a, b in zip(edges, edges[1:]))
+        centres = [(a + b) / 2 for a, b in zip(edges, edges[1:])]
+        self.tracks = [replace(track, xs=centres, values=count_in_bins([value for value in track.values if value is not None], edges), whole=True, order=None)
+                       for track in self.tracks]
+
+    def full_range(self) -> tuple[float, float]:
+        """The whole range of the label axis, in its own units: label numbers, numbers or seconds."""
+        self._derive()
+        if self._full is None:
+            self._full = self._find_range()
+        return self._full
+
+    def _find_range(self) -> tuple[float, float]:
+        if self.edges is not None:
+            low, high = self.edges[0], self.edges[-1]
+        elif self.scale == "category" or self.kind == "histogram":
+            return -0.5, max(1, self.count) - 0.5
+        else:
+            lists = {id(track.xs): track.xs for track in self.tracks if len(track.xs)}
+            low, high = min((min(xs) for xs in lists.values()), default=0.0), max((max(xs) for xs in lists.values()), default=1.0)
+            if any(track.mark in ("bar", "candle") for track in self.tracks):
+                low, high = low - self.spacing / 2, high + self.spacing / 2
+            elif self.kind == "scatter" and self.scale == "number":
+                ticks = nice_ticks(low, high, 6)
+                low, high = ticks[0], ticks[-1]
+            elif self.kind == "scatter":
+                low, high = low - (high - low) * 0.03, high + (high - low) * 0.03
+        settings = self.axes["x"]
+        low, high = low if settings.minimum is None else settings.minimum, high if settings.maximum is None else settings.maximum
+        if high <= low:
+            half = 1800.0 if self.scale == "time" else abs(low) * 0.05 or 0.5
+            low, high = low - half, low + half
+        return low, high
+
+    def set_visible(self, name: str, visible: bool = True) -> None:
+        """Hide or show a series, or a label of a pie, as a click on its legend entry does."""
+        names = [str(label) for label in self._labels or ()] if self.kind in ROUND else list(self.series)
+        if name not in names:
+            raise ValueError(f"name must be one of {', '.join(names) or 'the series, and there are none'}, not {name!r}")
+        if visible == (name not in self.hidden):
+            return
+        (self.hidden.discard if visible else self.hidden.add)(name)
+        self._stale = True
+        self._hide_tip()
+        self._soon()
+
+    def toggle(self, name: str) -> None:
+        """Hide a series that is shown, or show one that is hidden."""
+        self.set_visible(name, name in self.hidden)
+
+    # -- axes and references ---------------------------------------------------------------
+
+    def set_axis(self, axis: str, *, minimum: Any = KEEP, maximum: Any = KEEP, log: bool = KEEP, zero: bool | None = KEEP,
+                 format: Callable[[Any], str] | None = KEEP, label: str = KEEP) -> None:  # noqa: A002 - the word for it
+        """Change an axis: ``x`` is the one with the labels (also when it is upright), ``y`` that of the values and ``y2`` the
+        second one. ``minimum`` and ``maximum`` fix an end (None lets the data decide), ``log`` makes the axis logarithmic,
+        ``zero`` says whether zero has to be on it, ``format`` turns a value into text, ``label`` names it."""
+        if axis not in self.axes:
+            raise ValueError(f"axis must be x, y or y2, not {axis!r}")
+        old = self.axes[axis]
+        new = replace(old)
+        if log is not KEEP:
+            if log and (axis == "x" or self.kind in NO_LOG or (self.stacked and self.kind in STACKABLE) or (self.kind == "area" and self.stacked is None)):
+                raise ValueError("log cannot be used on the x axis" if axis == "x" else f"log cannot be used with the kind {self.kind!r}: its parts add up from zero")
+            new.log = bool(log)
+        for name, value in (("minimum", minimum), ("maximum", maximum)):
+            if value is not KEEP:
+                if value is not None and axis == "x" and self._scale_now() == "category":
+                    raise ValueError(f"{name} of the x axis needs x_scale='number' or 'time'; use zoom_to for labels")
+                setattr(new, name, None if value is None else self._end(name, value, axis))
+        if new.minimum is not None and new.maximum is not None and new.minimum >= new.maximum:
+            raise ValueError(f"minimum must be below maximum, not {new.minimum!r} and {new.maximum!r}")
+        if new.log and any(end is not None and end <= 0 for end in (new.minimum, new.maximum)):
+            raise ValueError("minimum and maximum of a logarithmic axis must be above zero")
+        if format is not KEEP:
+            if format is not None and not callable(format):
+                raise ValueError(f"format must be a function of one value, not {format!r}")
+            new.format = format
+        if zero is not KEEP:
+            new.zero = zero
+        self.axes[axis] = new
+        if label is not KEEP:
+            setattr(self, {"x": "x_label", "y": "y_label", "y2": "y2_label"}[axis], label)
+        self._full = None
+        self.skipped += self._under_zero(new, axis) - self._under_zero(old, axis)
+        self._soon()
+
+    def _scale_now(self) -> str:
+        """The scale of the label axis; before there is data, the one that was asked for."""
+        if self.kind == "histogram":
+            return "number"
+        return self.scale if self._specs else self.x_scale or ("number" if self.kind == "scatter" else "category")
+
+    def _end(self, name: str, value: Any, axis: str) -> float:
+        if axis == "x" and (self._scale_now() == "time" or isinstance(value, date)):
+            return to_seconds(value)[0]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError(f"{name} must be a finite number, not {value!r}")
+        return float(value)
+
+    def _under_zero(self, settings: Axis, axis: str) -> int:
+        """How many values a logarithmic axis cannot show."""
+        if not settings.log or axis == "x" or self.kind == "histogram":
+            return 0
+        side = "left" if axis == "y" else "right"
+        return sum(1 for track in self._all if track.axis == side for value in track.values if value is not None and (min(value) if isinstance(value, tuple) else value) <= 0)
+
+    def add_reference(self, value: Any, label: str = "", axis: str = "y", colour: str = "") -> Reference:
+        """A dashed line at ``value`` with a label. On the x axis ``value`` is a label, its number, a number or a date."""
+        return self._refer(Reference(axis, value, None, str(label), colour))
+
+    def add_band(self, low: Any, high: Any, label: str = "", axis: str = "y", colour: str = "") -> Reference:
+        """A tinted band between two values with a label."""
+        if high is None:
+            raise ValueError("high must be a value, not None")
+        return self._refer(Reference(axis, low, high, str(label), colour))
+
+    def _refer(self, mark: Reference) -> Reference:
+        if mark.axis not in self.axes:
+            raise ValueError(f"axis must be x, y or y2, not {mark.axis!r}")
+        self.check_colour(mark.colour)
+        for name, value in (("low" if mark.high is not None else "value", mark.low), ("high", mark.high)):
+            if value is not None or name != "high":
+                self._reference_place(mark, name, value)
+        self._references.append(mark)
+        self._soon()
+        return mark
+
+    def _reference_place(self, mark: Reference, name: str, value: Any) -> float | None:
+        """A value of a reference in the units of its axis; None for a label the chart does not have."""
+        if mark.axis == "x" and isinstance(value, str) and self._scale_now() == "category":
+            return next((float(index) for index, label in enumerate(self._labels or ()) if str(label) == value), None)
+        if mark.axis == "x" and isinstance(value, str):
+            return to_seconds(value)[0]
+        return self._end(name, value, mark.axis)
+
+    def remove_reference(self, mark: Reference) -> None:
+        """Take away a line or band that ``add_reference`` or ``add_band`` returned."""
+        if mark not in self._references:
+            raise ValueError(f"mark is not on this chart: {mark!r}")
+        self._references.remove(mark)
+        self._soon()
+
+    def clear_references(self) -> None:
+        """Take away all lines and bands."""
+        self._references.clear()
+        self._soon()
+
+    @property
+    def references(self) -> list[Reference]:
+        """The lines and bands that can be shown, in the units of their axes and with the lower end first."""
+        found = []
+        for mark in self._references:
+            low, high = self._reference_place(mark, "value", mark.low), None if mark.high is None else self._reference_place(mark, "high", mark.high)
+            if low is None or (mark.high is not None and high is None):
+                continue
+            if high is not None and high < low:
+                low, high = high, low
+            found.append(replace(mark, low=low, high=high))
+        return found
+
+    def reference_values(self, axis: str) -> list[tuple[float, float]]:
+        """The values that references need room for on a value axis."""
+        return [(mark.low, mark.low if mark.high is None else mark.high) for mark in self.references if mark.axis == axis]
+
+    def check_colour(self, colour: str, name: str = "colour") -> None:
+        """Raise ``ValueError`` unless ``colour`` is empty, a colour of the theme or one of Tk."""
+        if colour and colour not in look.TOKENS:
+            try:
+                self.winfo_rgb(colour)
+            except tk.TclError:
+                raise ValueError(f"{name} must be a colour of the theme or of Tk, not {colour!r}") from None
+
+    # -- zoom ------------------------------------------------------------------------------
+
+    @property
+    def view_range(self) -> tuple[Any, Any]:
+        """The first and last position on screen: label numbers, numbers, or datetimes on a time axis."""
+        start, end = self.view or self.full_range()
+        if self.scale == "category" and self.kind != "histogram":
+            return math.ceil(start), math.floor(end)
+        return (self.moment(start), self.moment(end)) if self.scale == "time" else (start, end)
+
+    @property
+    def zoomed(self) -> bool:
+        """Whether less than everything is shown."""
+        return self.view is not None or self.view_y is not None
+
+    def zoom_to(self, start: Any, end: Any, y: tuple[float, float] | None = None) -> None:
+        """Show the part from ``start`` to ``end``: the numbers of the first and last label, two numbers, or two dates. ``y``
+        fixes the range of the values too; without it they fill the height."""
+        if self.kind in ROUND or self.kind == "radar":
+            raise ValueError(f"the kind {self.kind!r} has no axis to zoom along")
+        low, high = self._end("start", start, "x"), self._end("end", end, "x")
+        if low > high:
+            raise ValueError(f"start must not lie after end, as {start!r} and {end!r} do")
+        if self.scale == "category" and self.kind != "histogram":
+            low, high = round(low) - 0.5, round(high) + 0.5
+        if y is not None:
+            bottom, top = self._end("y", y[0], "y"), self._end("y", y[1], "y")
+            if bottom >= top or (self.axes["y"].log and bottom <= 0):
+                raise ValueError(f"y must be a lower and a higher value, not {y!r}")
+            y = bottom, top
+        self.set_view(low, high, y)
+
+    def reset_zoom(self) -> None:
+        """Show everything again."""
+        self.set_view(*self.full_range())
+
+    def set_view(self, start: float, end: float, y: tuple[float, float] | None = None) -> bool:
+        """Show a part of the label axis, given in its units; whether that changed anything. It is cut to what there is."""
+        full = self.full_range()
+        view = self._fitting(start, end)
+        if view == (self.view or full) and y == self.view_y:
+            return False
+        self.view, self.view_y = None if view == full else view, y
+        if self._drawn != (0, 0):
+            self._in_motion()
+        self._soon()
+        if self.on_zoom is not None:
+            self.on_zoom(*self.view_range)
+        return True
+
+    def _fitting(self, start: float, end: float) -> tuple[float, float]:
+        """A range cut to the data and, for labels, widened to whole ones."""
+        low, high = self.full_range()
+        start, end = min(max(start, low), high), max(min(end, high), low)
+        if self.scale == "category" and self.kind != "histogram":
+            first, last = round(start + 0.5), round(end - 0.5)  # the first and last label
+            if last < first:
+                first = last = min(max(round((start + end) / 2), 0), self.count - 1)
+            return max(low, first - 0.5), min(high, last + 0.5)
+        least = max((high - low) * 1e-6, max(abs(low), abs(high)) * 1e-12)
+        if end - start < least:
+            middle = min(max((start + end) / 2, low + least / 2), high - least / 2)
+            start, end = middle - least / 2, middle + least / 2
+        slack = (high - low) * 1e-9
+        return low if start - low <= slack else start, high if high - end <= slack else end
+
+    def _keep_view(self, view: tuple[float, float]) -> None:
+        """Hold on to a view after the data changed."""
+        full = self.full_range()
+        if view[1] <= full[0] or view[0] >= full[1]:
+            self.view = None
+            return
+        kept = self._fitting(*view)
+        self.view = None if kept == full else kept
+
+    def zoom_by(self, factor: float, at: float | None = None) -> bool:
+        """Show ``factor`` times as much as now (below one zooms in) and keep the position ``at`` where it is, or the middle."""
+        if not factor > 0:
+            raise ValueError(f"factor must be above zero, not {factor!r}")
+        full = self.full_range()
+        start, end = self.view or full
+        at = (start + end) / 2 if at is None else at
+        wide = (end - start) * factor
+        if self.scale == "category" and self.kind != "histogram":  # at least one label more or less
+            count = round(end - start)
+            wide = max(1, min(count - 1, round(wide)) if factor < 1 else max(count + 1, round(wide)))
+        if wide >= full[1] - full[0]:
+            return self.set_view(*full) if self.zoomed else False
+        begin = at - (at - start) * wide / (end - start)
+        if self.scale == "category" and self.kind != "histogram":
+            begin = round(begin + 0.5) - 0.5
+        begin = min(max(begin, full[0]), full[1] - wide)
+        y = self.view_y
+        if y is not None:
+            middle, half = (y[0] + y[1]) / 2, (y[1] - y[0]) / 2 * factor
+            y = (middle - half, middle + half) if not self.axes["y"].log else y
+        return self.set_view(begin, begin + wide, y)
+
+    def pan(self, part: float, part_y: float = 0.0) -> bool:
+        """Move the view by ``part`` of its width, and by ``part_y`` of its height when that is zoomed as well."""
+        full = self.full_range()
+        start, end = self.view or full
+        by = part * (end - start)
+        if self.scale == "category" and self.kind != "histogram" and part:
+            by = math.copysign(max(1, round(abs(by))), part)
+        by = min(max(by, full[0] - start), full[1] - end)
+        y = self.view_y
+        if y is not None and not self.axes["y"].log:
+            lift = part_y * (y[1] - y[0])
+            y = y[0] + lift, y[1] + lift
+        return self.set_view(start + by, end + by, y)
+
+    # -- drawing ---------------------------------------------------------------------------
+
+    def apply_palette(self, colours: dict[str, str] | None) -> None:
+        """Colours the designer chose for the preview; a running program gets them from its theme."""
+        self._override = colours
+        self.redraw()
+
+    def use_design_size(self) -> None:
+        """Draw text at the size the stored box assumes (the IDE's designer calls this on a HiDPI display)."""
+        self.design_size = True
+        self.redraw()
+
+    def show_sample(self) -> None:
+        """Fill the chart with made-up numbers (the designer uses it so an empty chart still looks like one)."""
+        letters, one, two = ["A", "B", "C", "D", "E"], [3, 5, 4, 7, 6], [2, 3, 6, 4, 8]
+        if self.kind in ROUND:
+            self.set_data(letters, {"Share": [30, 25, 20, 15, 10]})
+        elif self.kind == "candlestick":
+            self.set_data(letters, {"Price": [(3, 6, 2, 5), (5, 7, 4, 6), (6, 6.5, 3, 4), (4, 8, 4, 7), (7, 7.5, 5, 6)]})
+        elif self.kind == "histogram":
+            self.set_data(None, {"One": [value + step / 4 for value in (1, 2, 2, 3, 3, 3, 4, 4, 5) for step in range(3)]})
+        else:
+            scale = self.x_scale or ("number" if self.kind == "scatter" else "category")
+            labels: list[Any] = letters if scale == "category" else [1, 2, 3, 4, 5] if scale == "number" else [date(2024, 1, day) for day in range(1, 6)]
+            self.set_data(labels, {"One": one, "Two": two})
+
+    def invalidate(self) -> None:
+        """Draw again once the event loop is idle."""
+        self._soon()
+
+    def _apply_enabled(self) -> None:
+        self._press = None
+
+    def _soon(self) -> None:
+        if self._job is None:
+            self._job = look.later(self, self._run)
+
+    def _run(self) -> None:
+        self._job = None
+        moving, self._moving = self._moving, False
+        self.redraw(quick=moving)
+        if moving:
+            if self._settle is not None:
+                look.cancel_later(self, self._settle)
+            self._settle = look.later(self, self._settled, SETTLE)
+
+    def _resized(self) -> None:
+        """A chart that was drawn before is being dragged to a new size: draw it the quick way until that stops."""
+        if self._drawn != (0, 0) and self._drawn != (self.winfo_width(), self.winfo_height()):
+            self._in_motion()
+        self._soon()
+
+    def _in_motion(self) -> None:
+        if self._settle is not None:
+            look.cancel_later(self, self._settle)
+            self._settle = None
+        self._moving = True
+
+    def _settled(self) -> None:
+        self._settle = None
+        self.redraw()
+
+    def _palette(self) -> tuple[dict[str, str], tuple[str, ...]]:
+        colours = look.colours(self, self._override)
+        red, green, blue = (part >> 8 for part in self.winfo_rgb(colours["window"]))
+        dark = (0.299 * red + 0.587 * green + 0.114 * blue) < 128
+        return colours, SERIES_DARK if dark else SERIES_LIGHT
+
+    def redraw(self, quick: bool = False) -> None:
+        """Draw what changed since the last time. ``quick`` leaves the smooth edges out."""
+        width, height = self.winfo_width(), self.winfo_height()
+        self._drawn = (width, height) if width > 1 else (0, 0)
+        self._sheet, self._plot = self._compose(width, height)
+        self.configure(background=self._sheet.back)
+        self._sheet.layers["button"] = self._reset_parts()
+        self._sheet.layers["focus"] = self._focus_parts()
+        self._painter.SMOOTH_LENGTH = self.SMOOTH_LENGTH
+        self._painter.show(self._sheet.layers, quick)
+        self._again()
+
+    def _compose(self, width: int, height: int) -> tuple[Sheet, Any]:
+        """Lay out the whole chart for a size. The plot is None when there is nothing to show or no room for it."""
+        colours, shades = self._palette()
+        sheet = Sheet(self, look.behind(self, self._override), colours, shades, shades is SERIES_DARK, width)
+        self._entries, self._strip = [], (0, 0, 0, 0)
+        if width < 40 or height < 40:
+            return sheet, None
+        pad = sheet.px(12)
+        top: float = pad
+        if self.title:
+            sheet.add("frame", Text(pad, pad, sheet.fit(self.title, width - 2 * pad, 1.1, "bold"), colours["text"], "nw", 1.1, "bold"))
+            top = pad + sheet.height(1.1, "bold") + pad
+        problem = self._problem()
+        if problem == "No data":
+            sheet.add("frame", Text(width / 2, height / 2, problem, sheet.muted))
+            return sheet, None
+        self._derive()
+        bottom: float = height - pad
+        names = self._legend_names()
+        if self.legend and len(names) > (0 if self.kind in ROUND else 1):
+            bottom = self._draw_legend(sheet, names, width, bottom, (height - top) * 0.4) - pad
+        if self.skipped:
+            text = sheet.fit(f"{self.skipped} value(s) skipped", width - 2 * pad, 0.8)
+            sheet.add("frame", Text(width - pad, height - 2, text, sheet.muted, "se", 0.8))
+            bottom = min(bottom, height - 4 - sheet.height(0.8))
+        if problem:
+            sheet.add("frame", Text(width / 2, (top + bottom) / 2, sheet.fit(problem, width - 2 * pad), sheet.muted))
+            return sheet, None
+        kind = Pie if self.kind in ROUND else Radar if self.kind == "radar" else Heat if self.kind == "heatmap" else Plane
+        tall = sheet.px(36) if self.overview and kind is Plane and self.kind != "hbar" else 0
+        plot = kind(self, sheet, (pad, top, width - pad, bottom - (tall + pad if tall else 0)))
+        if not plot.fits:
+            return sheet, None
+        if tall:
+            self._strip_parts(sheet, plot, bottom - tall, bottom)  # type: ignore[arg-type]
+        return sheet, plot
+
+    def _problem(self) -> str:
+        """Why there is nothing to draw, or an empty text."""
+        if not self._all or not any(value is not None for track in self._all for value in track.values):
+            return "No data"
+        if self.kind in ROUND:
+            values = self._all[0].values
+            if not any((value or 0) > 0 for value in values):
+                return "No data"
+            return "" if any((value or 0) > 0 and self.label_at(index) not in self.hidden for index, value in enumerate(values)) else "Everything is hidden"
+        return "" if any(track.name not in self.hidden for track in self._all) else "Everything is hidden"
+
+    def _legend_names(self) -> list[tuple[str, str, int, str]]:
+        """The name, text, place and own colour of each legend entry. Rows of a heat map have their names beside them."""
+        if self.kind in ROUND:
+            return [(self.label_at(index), self.label_at(index), index, "") for index in range(self.count)]
+        if self.kind == "heatmap":
+            return []
+        return [(track.name, f"{track.name} (right)" if track.axis == "right" else track.name, track.number, track.colour) for track in self._all]
+
+    def _draw_legend(self, sheet: Sheet, names: list[tuple[str, str, int, str]], width: int, bottom: float, most: float) -> float:
+        """Rows of swatch and name along the bottom; returns the top of the legend."""
+        pad, swatch, beside, apart, line = sheet.px(12), sheet.px(10), sheet.px(6), sheet.px(18), sheet.px(20)
+        room = width - 2 * pad
+        rows: list[list[tuple[str, str, int, str, int]]] = [[]]
+        used, left_out, limit = 0, 0, max(1, int(most / line))
+        for number, (name, text, place, own) in enumerate(names):
+            text = sheet.fit(text, min(room - swatch - beside, sheet.px(220)))
+            size = sheet.measure(text) + swatch + beside + apart
+            if rows[-1] and used + size - apart > room:
+                if len(rows) == limit:
+                    left_out = len(names) - number
+                    break
+                rows.append([])
+                used = 0
+            rows[-1].append((name, text, place, own, size))
+            used += size
+        if left_out:
+            more = f"and {left_out} more"
+            while len(rows[-1]) > 1 and used + sheet.measure(more) > room:
+                used -= rows[-1].pop()[4]
+                left_out += 1
+                more = f"and {left_out} more"
+        y = bottom - line * len(rows)
+        for number, row in enumerate(rows):
+            tail = sheet.measure(more) + apart if left_out and number == len(rows) - 1 else 0
+            x = (width - sum(entry[4] for entry in row) - tail + apart) / 2
+            centre = y + number * line + line / 2
+            for name, text, place, own, size in row:
+                colour, off = sheet.shade(place, own), name in self.hidden
+                faded = sheet.colours["text_disabled"]
+                sheet.add("legend", Disc(x + swatch / 2, centre, swatch, sheet.back if off else colour, faded if off else "", sheet.px(3) / 2, tag="swatch"),
+                          Text(x + swatch + beside, centre, text, faded if off else sheet.muted, "w", tag="entry"))
+                self._entries.append((name, (x - sheet.px(6), centre - line / 2, x + size - apart + sheet.px(6), centre + line / 2)))
+                x += size
+            if tail:
+                sheet.add("legend", Text(x, centre, more, sheet.muted, "w"))
+        return y
+
+    # -- questions -------------------------------------------------------------------------
+
+    @property
+    def hits(self) -> list[tuple[str, tuple[float, ...], str]]:
+        """What is on screen: the shape, its place and its text for every point, bar and wedge that was drawn."""
+        return [(hit.shape, hit.geometry, hit.text()) for hit in self._plot.hits()] if self._plot is not None else []
+
+    def tooltip_at(self, x: float, y: float) -> str | None:
+        """The text for the point, bar or wedge under (x, y), if any."""
+        hit = self._plot.pick(x, y) if self._plot is not None else None
+        return hit.text() if hit is not None else None
+
+    def values_at(self, x: float, y: float) -> tuple[str, list[tuple[str, Any, str]]] | None:
+        """What the tooltip shows at (x, y): the label, and ``(series, value, colour)`` for each value there. None
+        outside the axes, on an empty label and away from the wedges."""
+        spot = self._plot.find(x, y) if self._plot is not None else None
+        return None if spot is None else self._plot.values(spot)
+
+    def to_svg(self, path: str | os.PathLike[str] | None = None, width: int | None = None, height: int | None = None) -> str:
+        """The chart as an SVG picture, written to ``path`` when one is given. It has the size of the widget unless
+        told otherwise, and shows the part that is in view. The chart does not have to be on the screen."""
+        sizes = []
+        for name, given, now in (("width", width, self.winfo_width()), ("height", height, self.winfo_height())):
+            if given is not None and (isinstance(given, bool) or not isinstance(given, int) or not 40 <= given <= 32000):
+                raise ValueError(f"{name} must be a whole number from 40 to 32000, not {given!r}")
+            sizes.append(given or max(40, now if now > 1 else int(float(self.cget(name)))))
+        kept = self._entries, self._strip
+        try:
+            sheet, _plot = self._compose(*sizes)
+        finally:
+            self._entries, self._strip = kept
+        text = chart_svg.document(self, sheet.layers, *sizes, sheet.back, self.title or f"{self.kind} chart")
+        if path is not None:
+            FilePath(path).write_text(text, encoding="utf-8")
+        return text
+
+
+class _Reader:
+    """Turns what the application hands over into tracks. It raises ``ValueError`` before anything of the chart changes."""
+
+    def __init__(self, chart: Chart, labels: list[Any] | None, series: Mapping[str, Sequence[Any] | Series], scale: str = "") -> None:
+        self.chart, self.kind = chart, chart.kind
+        self.skipped = 0
+        self.zone: tzinfo | None = chart.zone
+        self.specs: dict[str, Series] = {}
+        self.tracks: list[Track] = []
+        given = {str(name): value if isinstance(value, Series) else Series(value) for name, value in series.items()}
+        if self.kind == "histogram":
+            labels = None
+        elif labels is None and given and not all(spec.x is not None for spec in given.values()):
+            raise ValueError(f"labels are needed for the kind {self.kind!r} unless every series has its own x")
+        self.labels = labels
+        self.scale = scale or self._scale(labels, given)
+        shared, order = (range(0), None) if labels is None else self._places(labels)
+        self.count = len(shared) if labels is not None else 0
+        marks = self._marks(given)
+        for number, (name, spec) in enumerate(given.items()):
+            self._check(name, spec, marks[name], labels)
+            values = [self._candle(value) for value in spec.values] if marks[name] == "candle" else [self._number(value) for value in spec.values]
+            sizes = None if spec.sizes is None else [self._size(size) for size in spec.sizes]
+            own = spec.x is not None
+            xs, places = self._places(list(spec.x)) if spec.x is not None else (range(len(values)) if labels is None else shared, order)
+            self.specs[name] = replace(spec, values=values, sizes=sizes, x=None if spec.x is None else list(spec.x))
+            track = Track(name, number, marks[name], spec.axis, spec.colour, values, xs, own, sizes=sizes, order=None if places is None else list(places))
+            if places is not None:
+                track.values = [values[index] for index in places]
+                track.sizes = None if sizes is None else [sizes[index] for index in places]
+            track.whole = None not in track.values
+            if track.mark == "candle":
+                track.opens, track.highs, track.lows, track.closes = ([None if value is None else value[part] for value in track.values] for part in range(4))
+            self.tracks.append(track)
+            if labels is None:
+                self.count = max(self.count, len(values))
+        self._count_unshown()
+
+    def _scale(self, labels: list[Any] | None, given: dict[str, Series]) -> str:
+        if self.kind == "histogram":
+            return "number"
+        if self.kind in ("heatmap", "radar", "hbar", *ROUND):
+            if self.chart.x_scale not in (None, "category"):
+                raise ValueError(f"x_scale {self.chart.x_scale!r} cannot be used with the kind {self.kind!r}")
+            return "category"
+        if self.chart.x_scale is not None:
+            return self.chart.x_scale
+        if self.kind == "scatter" or any(spec.x is not None for spec in given.values()):
+            places = labels if labels is not None else [x for spec in given.values() for x in list(spec.x or ())[:50]]
+            first = next((place for place in places if place is not None and place != ""), 0)
+            return "time" if isinstance(first, date) else "number"
+        return "category"
+
+    def _places(self, given: list[Any]) -> tuple[Any, list[int] | None]:
+        """Positions in rising order, and the index each one had when that is not its place."""
+        if self.scale == "category":
+            return range(len(given)), None
+        places: list[float | None] = []
+        for value in given:
+            place = self._moment(value) if self.scale == "time" else self._number(value)
+            if place is None and value in (None, ""):
+                self.skipped += 1  # a point without a position cannot be shown, unlike a gap in a line
+            places.append(place)
+        if None not in places and all(a <= b for a, b in zip(places, places[1:])):  # type: ignore[operator]
+            return places, None
+        order = sorted((index for index, place in enumerate(places) if place is not None), key=lambda index: places[index])  # type: ignore[arg-type,return-value]
+        return [places[index] for index in order], order
+
+    def _moment(self, value: Any) -> float | None:
+        if value is None or value == "":
+            return None
+        try:
+            seconds, zone = to_seconds(value)
+        except (ValueError, OverflowError, OSError):
+            self.skipped += 1
+            return None
+        self.zone = self.zone or zone
+        return seconds
+
+    def _marks(self, given: dict[str, Series]) -> dict[str, str]:
+        default = DEFAULT_MARK.get(self.kind, "bar")
+        marks = {name: spec.kind or default for name, spec in given.items()}
+        if self.kind == "combo" and len(given) > 1 and all(spec.kind is None for spec in given.values()):
+            marks[list(given)[-1]] = "line"
+        return marks
+
+    def _check(self, name: str, spec: Series, mark: str, labels: list[Any] | None) -> None:
+        if spec.kind is not None and spec.kind not in MIXED.get(self.kind, ()):
+            raise ValueError(f"series {name!r}: kind {spec.kind!r} cannot be used in a chart of the kind {self.kind!r}")
+        if spec.x is not None and (mark not in ("line", "point") or self.kind not in ("line", "scatter")):
+            raise ValueError(f"series {name!r}: x can be used for lines and points in a line or scatter chart only")
+        if spec.x is None and labels is not None and len(spec.values) != len(labels):
+            raise ValueError(f"series {name!r} has {len(spec.values)} values for {len(labels)} labels")
+        if spec.sizes is not None and mark != "point":
+            raise ValueError(f"series {name!r}: sizes are for points, not for {mark!r}")
+        if spec.axis == "right" and self.kind not in TWO_SIDED:
+            raise ValueError(f"series {name!r}: axis 'right' cannot be used in a chart of the kind {self.kind!r}")
+        piled = self.chart.stacked if self.chart.stacked is not None else self.kind in ("stacked", "stacked100", "area")
+        if spec.axis == "right" and piled and (mark == "bar" or (mark == "area" and self.kind == "area")):
+            raise ValueError(f"series {name!r}: axis 'right' cannot be used for parts that are stacked")
+        self.chart.check_colour(spec.colour, f"series {name!r}: colour")
 
     def _number(self, value: Any) -> float | None:
         if value is None or value == "":
@@ -266,467 +1055,33 @@ class Chart(tk.Canvas):
             return None
         return 0.0 if abs(number) < 1e-150 else number
 
-    def bind_model(self, source: Any, x: str, y: str | Sequence[str]) -> None:
-        """Chart column(s) ``y`` of a model (or a list of dicts) against the labels in column ``x``."""
-        self._release_model()
-        columns = [y] if isinstance(y, str) else list(y)
-        if not columns:
-            raise ValueError("y needs at least one column")
-        model = _Rows(source) if isinstance(source, (list, tuple)) else source
-        keys = getattr(model, "keys", None)
-        if keys is not None and isinstance(keys, list) and keys:
-            missing = [name for name in [x, *columns] if name not in keys]
-            if missing:
-                raise ValueError(f"the model has no column {missing[0]!r}; it has {', '.join(keys)}")
-        self._model, self._columns = model, (x, columns)
-        self._unsubscribe = model.subscribe(lambda _change: self._pull())
-        self._pull()
+    def _size(self, value: Any) -> float | None:
+        size = self._number(value)
+        return None if size is None else max(0.0, size)
 
-    def _pull(self) -> None:
-        if self._model is None:
-            return
-        label, columns = self._columns
-        count = self._model.count()
-        self._set(
-            [self._model.value(index, label) for index in range(count)],
-            {name: [self._model.value(index, name) for index in range(count)] for name in columns},
-        )
-
-    def _release_model(self) -> None:
-        if self._unsubscribe is not None:
-            self._unsubscribe()
-        self._unsubscribe, self._model = None, None
-
-    def _destroyed(self, event: tk.Event) -> None:
-        if event.widget is self:
-            self._release_model()
-            for job in (self._job, self._settle):
-                if job is not None:
-                    self.after_cancel(job)
-
-    def apply_palette(self, palette: dict[str, str] | None) -> None:
-        """Colours the designer chose for the preview; a running program gets them from its theme."""
-        self._override = palette
-        self.redraw()
-
-    def use_design_size(self) -> None:
-        """Draw text at the size the stored box assumes (the IDE's designer calls this on a HiDPI display)."""
-        self.design_size = True
-        self.redraw()
-
-    def show_sample(self) -> None:
-        """Fill the chart with made-up numbers (the designer uses it so an empty chart still looks like one)."""
-        self.set_data(["A", "B", "C", "D", "E"], {"One": [3, 5, 4, 7, 6], "Two": [2, 3, 6, 4, 8]} if self.kind not in ROUND else {"Share": [30, 25, 20, 15, 10]})
-
-    # -- drawing ---------------------------------------------------------------------------
-
-    def _soon(self) -> None:
-        if self._job is None:
-            self._job = self.after_idle(self._run)
-
-    def _run(self) -> None:
-        self._job = None
-        if self.winfo_exists():
-            moving, self._moving = self._moving, False
-            self.redraw(quick=moving)
-            if moving:
-                self._settle = self.after(SETTLE, self._settled)
-
-    def _resized(self) -> None:
-        """A chart that was drawn before is being dragged to a new size: draw it the quick way until that stops."""
-        if self._drawn != (0, 0) and self._drawn != (self.winfo_width(), self.winfo_height()):
-            self._in_motion()
-        self._soon()
-
-    def _in_motion(self) -> None:
-        if self._settle is not None:
-            self.after_cancel(self._settle)
-            self._settle = None
-        self._moving = True
-
-    def _settled(self) -> None:
-        self._settle = None
-        if self.winfo_exists():
-            self.redraw()
-
-    def _stamp(self, key: Any, build: Callable[[], tk.PhotoImage], x: float, y: float, tags: str = "") -> None:
-        """Put a picture on the canvas; one that was there before the redraw with the same ``key`` is used again."""
-        found = self._before.pop(key, None) or self._pictures.get(key) or build()
-        self._pictures[key] = found
-        self.create_image(round(x), round(y), image=found, anchor="nw", tags=tags)
-
-    def _photo(self, data: bytes) -> tk.PhotoImage:
-        return tk.PhotoImage(master=self, data=data, format="png")
-
-    def _palette(self) -> tuple[dict[str, str], tuple[str, ...]]:
-        colours = look.colours(self, self._override)
-        red, green, blue = (part >> 8 for part in self.winfo_rgb(colours["window"]))
-        dark = (0.299 * red + 0.587 * green + 0.114 * blue) < 128
-        return colours, SERIES_DARK if dark else SERIES_LIGHT
-
-    def redraw(self, quick: bool = False) -> None:
-        """Draw everything again. ``quick`` leaves the smooth edges out."""
-        self.delete("all")
-        self.hits = []
-        self._tip = None
-        self._quick = quick
-        self._before, self._pictures = self._pictures, {}
-        self._plot = (0, 0, 0, 0)
-        try:
-            self._draw_all()
-        finally:
-            self._before = {}
-
-    def _draw_all(self) -> None:
-        width, height = self.winfo_width(), self.winfo_height()
-        colours, series_colours = self._palette()
-        self._drawn = (width, height) if width > 1 else (0, 0)
-        self._back = look.behind(self, self._override)
-        self.configure(background=self._back)
-        if width < 40 or height < 40:
-            return
-        pad = look.px(self, 12)
-        top = pad
-        font = look.font(self, factor=0.9)
-        if self.title:
-            item = self.create_text(pad, pad, text=self.title, anchor="nw", fill=colours["text"], font=look.font(self, factor=1.1, weight="bold"))
-            top = self.bbox(item)[3] + pad
-        names = list(self.series)
-        if not names or not self.labels or (self.kind in ROUND and not any((v or 0) > 0 for v in self.series[names[0]])):
-            self.create_text(width / 2, height / 2, text="No data", fill=colours["text_muted"], font=font)
-            return
-        entries = self._legend_entries(names, series_colours)
-        bottom = height - pad
-        if self.legend and entries and (len(entries) > 1 or self.kind in ROUND):
-            bottom = self._draw_legend(entries, width, bottom, colours, font) - pad
-        if self.skipped:
-            note = self.create_text(width - pad, height - 2, text=f"{self.skipped} value(s) skipped", anchor="se", fill=colours["text_muted"], font=look.font(self, factor=0.8))
-            bottom = min(bottom, self.bbox(note)[1] - 2)
-        if self.kind in ROUND:
-            self._draw_pie(width, top, bottom, colours, series_colours)
-        else:
-            self._draw_axes_chart(width, top, bottom, pad, colours, series_colours, names, font)
-
-    def _legend_entries(self, names: list[str], series_colours: tuple[str, ...]) -> list[tuple[str, str]]:
-        if self.kind in ROUND:
-            return [(label, series_colours[index % len(series_colours)]) for index, label in enumerate(self.labels)]
-        return [(name, series_colours[index % len(series_colours)]) for index, name in enumerate(names)]
-
-    def _draw_legend(self, entries: list[tuple[str, str]], width: int, bottom: int, colours: dict[str, str], font: Any) -> int:
-        """Rows of swatch and name along the bottom; returns the top of the legend."""
-        pad, swatch = look.px(self, 12), look.px(self, 10)
-        beside, apart = look.px(self, 6), look.px(self, 18)
-        rows: list[list[tuple[str, str, int]]] = [[]]
-        used = 0
-        probe = self.create_text(0, 0, text="", font=font)
-        for name, colour in entries:
-            self.itemconfigure(probe, text=name)
-            box = self.bbox(probe)
-            size = (box[2] - box[0] if box else 0) + swatch + beside + apart
-            if rows[-1] and used + size > width - 2 * pad:
-                rows.append([])
-                used = 0
-            rows[-1].append((name, colour, size))
-            used += size
-        self.delete(probe)
-        line = look.px(self, 20)
-        y = bottom - line * len(rows)
-        for row_number, row in enumerate(rows):
-            x = (width - sum(size for *_, size in row) + apart) / 2
-            centre = y + row_number * line + line / 2
-            for name, colour, size in row:
-                self._stamp(("dot", colour), lambda colour=colour: paint.disc(self, swatch, colour), x, centre - swatch / 2)
-                self.create_text(x + swatch + beside, centre, text=name, anchor="w", fill=colours["text_muted"], font=font)
-                x += size
-        return y
-
-    def _draw_pie(self, width: int, top: int, bottom: int, colours: dict[str, str], series_colours: tuple[str, ...]) -> None:
-        values = [max(0.0, v or 0.0) for v in self.series[next(iter(self.series))]]
-        total = sum(values)
-        size = round(min(width - 2 * look.px(self, 12), bottom - top))
-        if size < 20 or total <= 0:
-            return
-        left, up = round((width - size) / 2), round(top + (bottom - top - size) / 2)
-        centre, hole = (left + size / 2, up + size / 2), size * 0.31 if self.kind == "donut" else 0.0
-        start, wedges = 0.0, []
-        for index, value in enumerate(values):
-            if value <= 0:
-                continue
-            extent = 360.0 * value / total
-            colour = series_colours[index % len(series_colours)]
-            wedges.append((math.radians(start), math.radians(start + extent), paint.rgb(self, colour)))
-            if self._quick:
-                self._quick_wedge(left, up, size, 90 - start, extent, colour, hole)
-            self.hits.append(("wedge", (*centre, size / 2, 90.0 - start, -extent, hole), f"{self.labels[index]}: {shown(value)} ({value / total:.0%})"))
-            start += extent
-        if not self._quick:
-            self._stamp(("wheel", size, hole, tuple(wedges)), lambda: self._photo(wheel_png(size, hole, wedges, look.px(self, 2))), left, up, "wheel")
-        elif hole:
-            self.create_oval(centre[0] - hole, centre[1] - hole, centre[0] + hole, centre[1] + hole, fill=self._back, outline=self._back)
-        if hole > look.px(self, 30):
-            self.create_text(*centre, text=shown(total), fill=colours["text"], font=look.font(self, factor=1.5, weight="bold"), anchor="s", tags="total")
-            self.create_text(centre[0], centre[1] + look.px(self, 2), text=next(iter(self.series)), fill=colours["text_muted"],
-                             font=look.font(self, factor=0.9), anchor="n", width=hole * 1.7, justify="center")
-
-    def _quick_wedge(self, left: float, up: float, size: float, start: float, extent: float, colour: str, hole: float) -> None:
-        box = (left, up, left + size, up + size)
-        if extent >= 359.99:
-            self.create_oval(*box, fill=colour, outline=colour)
-        else:
-            self.create_arc(*box, start=start, extent=-extent, fill=colour, outline=self._back, width=look.px(self, 2), style="pieslice")
-
-    def _draw_axes_chart(self, width: int, top: int, bottom: int, pad: int, colours: dict[str, str], series_colours: tuple[str, ...],
-                         names: list[str], font: Any) -> None:
-        values = [v for series in self.series.values() for v in series if v is not None]
-        if not values:
-            self.create_text(width / 2, (top + bottom) / 2, text="No data", fill=colours["text_muted"], font=font)
-            return
-        low, high = min(0.0, min(values)), max(0.0, max(values))
-        ticks = nice_ticks(low, high)
-        low, high = ticks[0], ticks[-1]
-        probe = self.create_text(0, 0, text="", font=font)
-        label_width = 0
-        tick_texts = tick_labels(ticks)
-        for text in tick_texts:
-            self.itemconfigure(probe, text=text)
-            label_width = max(label_width, self.bbox(probe)[2] - self.bbox(probe)[0])
-        self.itemconfigure(probe, text="Ag")
-        line = self.bbox(probe)[3] - self.bbox(probe)[1]
-        self.delete(probe)
-        left = round(pad + label_width + look.px(self, 10) + (line + 6 if self.y_label else 0))
-        right = width - pad
-        top += line // 2
-        base = round(bottom - line - look.px(self, 8) - (line + 4 if self.x_label else 0))
-        if right - left < 30 or base - top < 30:
-            return
-        span = high - low
-        self._plot = (left, top, right, base)
-
-        def y_at(value: float) -> float:
-            return base - (value - low) / span * (base - top)
-
-        for tick, text in zip(ticks, tick_texts):
-            y = round(y_at(tick))
-            if self.grid_lines and tick:
-                self.create_line(left, y, right, y, fill=look.blend(self, self._back, colours["border"], 0.7), tags="grid")
-            self.create_text(left - look.px(self, 10), y, text=text, anchor="e", fill=colours["text_muted"], font=font)
-        zero = y_at(0.0)
-        axis = look.blend(self, colours["border"], colours["text_muted"], 0.4)
-        if self.y_label:
-            self.create_text(pad + line / 2, (top + base) / 2, text=self.y_label, angle=90, fill=colours["text_muted"], font=font)
-        if self.x_label:
-            self.create_text((left + right) / 2, bottom, text=self.x_label, anchor="s", fill=colours["text_muted"], font=font)
-        count = len(self.labels)
-        slot = (right - left) / count
-        widest = max(font.measure(label) for label in sorted(set(self.labels), key=len)[-8:])
-        step = max(1, math.ceil((widest + look.px(self, 8)) / slot))
-        for index, label in enumerate(self.labels):
-            if index % step == 0:
-                self.create_text(left + slot * (index + 0.5), base + look.px(self, 8), text=label, anchor="n", fill=colours["text_muted"], font=font)
-        if self.kind == "bar":
-            self._draw_bars(left, slot, y_at, series_colours)
-            self.create_line(left, zero, right, zero, fill=axis, tags="axis")
-        else:
-            self.create_line(left, zero, right, zero, fill=axis, tags="axis")
-            self._draw_lines(left, slot, right, top, base, y_at, series_colours)
-
-    def _draw_bars(self, left: float, slot: float, y_at: Callable[[float], float], series_colours: tuple[str, ...]) -> None:
-        """Bars with a rounded end, at most 40 design pixels wide and a little apart."""
-        names, zero = list(self.series), round(y_at(0.0))
-        gap = look.px(self, 2) if slot * 0.7 / len(names) >= look.px(self, 5) else 0
-        each = max(1.0, min(slot * 0.7 / len(names), look.px(self, 40)))
-        thick = max(1, int(each) - gap)
-        radius = min(look.px(self, 4), thick / 2)
-        for s_index, name in enumerate(names):
-            colour = series_colours[s_index % len(series_colours)]
-            for index, value in enumerate(self.series[name]):
-                if value is None:
-                    continue
-                x0 = round(left + slot * (index + 0.5) - each * len(names) / 2 + each * s_index + gap / 2)
-                y0, y1 = sorted((round(y_at(value)), zero))
-                y1 = max(y1, y0 + 1)
-                if self._quick or thick < 4 or y1 - y0 < 3:
-                    self.create_rectangle(x0, y0, x0 + thick, y1, fill=colour, outline="", tags="bar")
-                else:  # the end is a small picture and the rest a plain rectangle, so the height costs nothing
-                    end = min(y1 - y0, math.ceil(radius) + 1)
-                    up = value >= 0
-                    cap = lambda c=colour, e=end, u=up: paint.box(self, thick, e, radius, c, corners="top" if u else "bottom")  # noqa: E731
-                    self._stamp(("cap", colour, thick, end, up), cap, x0, y0 if up else y1 - end, "bar")
-                    if y1 - y0 > end:
-                        self.create_rectangle(x0, y0 + end if up else y0, x0 + thick, y1 if up else y1 - end, fill=colour, outline="", tags="bar")
-                self.hits.append(("box", (x0, y0, x0 + thick, y1), f"{name}, {self.labels[index]}: {shown(value)}"))
-
-    def _draw_lines(self, left: float, slot: float, right: float, top: float, base: float, y_at: Callable[[float], float],
-                    series_colours: tuple[str, ...]) -> None:
-        """Two pixel lines over a fading area. Points are marked when they are not too close to each other."""
-        margin = look.px(self, 8)  # around the plot: a point on its edge is not cut off
-        x0, y0 = round(left) - margin, round(top) - margin
-        wide, high = round(right) + margin - x0, round(base) + margin - y0
-        zero = y_at(0.0)
-        dots = slot >= look.px(self, 18) and not self._quick
-        layers = []
-        for s_index, name in enumerate(self.series):
-            colour = series_colours[s_index % len(series_colours)]
-            runs: list[list[tuple[float, float]]] = [[]]
-            for index, value in enumerate(self.series[name]):
-                if value is None:
-                    runs.append([])
-                    continue
-                x, y = left + slot * (index + 0.5), y_at(value)
-                runs[-1].append((x, y))
-                self.hits.append(("point", (x, y), f"{name}, {self.labels[index]}: {shown(value)}"))
-            layers.append((colour, [run for run in runs if run]))
-        inside = {id(run): [(round(x - x0, 1), round(y - y0, 1)) for x, y in run] for _colour, runs in layers for run in runs}
-        shaded = len(layers) == 1 if self.area is None else self.area
-        fade = 0.22 if len(layers) == 1 else 0.12
-        for colour, runs in layers if shaded else ():
-            long = [inside[id(run)] for run in runs if len(run) > 1]
-            if long and not self._quick:
-                key = ("area", colour, wide, high, tuple(map(tuple, long)))
-                self._stamp(key, lambda c=colour, r=long: self._photo(area_png(wide, high, r, zero - y0, paint.rgb(self, c), fade)), x0, y0, "area")
-        length = sum(math.dist(a, b) for _colour, runs in layers for run in runs for a, b in zip(run, run[1:]))
-        plain = self._quick or slot < 2 or length > look.px(self, self.SMOOTH_LENGTH)
-        if not plain:
-            lines = [(inside[id(run)], look.px(self, 2), colour) for colour, runs in layers for run in runs]
-            key = ("lines", wide, high, tuple((tuple(points), colour) for points, _thick, colour in lines))
-            self._stamp(key, lambda: self._photo(paint.strokes_png(self, wide, high, lines)), x0, y0, "line")
-        for colour, runs in layers:
-            for run in runs:
-                if plain and len(run) > 1:
-                    self.create_line(*[part for point in run for part in point], fill=colour, width=look.px(self, 2), joinstyle="round", tags="line")
-                for x, y in run if dots or len(run) == 1 else ():
-                    self._dot(x, y, colour)
-
-    def _dot(self, x: float, y: float, colour: str, size: int = 9, tags: str = "dot") -> None:
-        """A point with a rim in the colour of the background."""
-        across = look.px(self, size) | 1
-        rim = look.px(self, 3) / 2
-        self._stamp(("dot", colour, across, self._back), lambda: paint.disc(self, across, colour, self._back, rim), x - across / 2, y - across / 2, tags)
-
-    # -- hover -----------------------------------------------------------------------------
-
-    def tooltip_at(self, x: float, y: float) -> str | None:
-        """The text for the point, bar or wedge under (x, y), if any."""
-        best: tuple[float, str] | None = None
-        for shape, geometry, text in self.hits:
-            if shape == "point":
-                distance = math.hypot(geometry[0] - x, geometry[1] - y)
-                if distance <= look.px(self, 12) and (best is None or distance < best[0]):
-                    best = (distance, text)
-            elif shape == "box":
-                if geometry[0] <= x <= geometry[2] and geometry[1] <= y <= geometry[3]:
-                    return text
-            else:
-                cx, cy, radius, start, extent, hole = geometry
-                if hole <= math.hypot(x - cx, y - cy) <= radius:
-                    angle = math.degrees(math.atan2(cy - y, x - cx)) % 360
-                    if (start - angle) % 360 <= -extent:
-                        return text
-        return best[1] if best else None
-
-    def values_at(self, x: float, y: float) -> tuple[str, list[tuple[str, float, str]]] | None:
-        """What the tooltip shows at (x, y): the label, and ``(series, value, colour)`` for each value there. None
-        outside the axes, on an empty label and away from the wedges."""
-        spot = self._spot(x, y)
-        return None if spot is None else self._values(spot)
-
-    def _spot(self, x: float, y: float) -> int | None:
-        """The index of the label under (x, y)."""
-        if self.kind in ROUND:
-            text = self.tooltip_at(x, y)
-            return next((self._wedge_index(number) for number, hit in enumerate(self.hits) if hit[2] == text), None) if text else None
-        left, top, right, base = self._plot
-        if not self.labels or right <= left or not (left <= x < right and top <= y <= base):
+    def _candle(self, value: Any) -> tuple[float, float, float, float] | None:
+        """Open, high, low and close; what is not four numbers, or has a high below another one, is skipped."""
+        if value is None or value == "" or (isinstance(value, tuple) and all(part is None for part in value)):
             return None
-        index = min(len(self.labels) - 1, int((x - left) / (right - left) * len(self.labels)))
-        return index if any(values[index] is not None for values in self.series.values()) else None
+        before = self.skipped
+        parts = [self._number(part) for part in value] if isinstance(value, (list, tuple)) else []
+        self.skipped = before
+        if len(parts) == 4 and None not in parts:
+            begun, high, low, ended = parts
+            if low <= min(begun, ended) and high >= max(begun, ended):  # type: ignore[operator,type-var]
+                return begun, high, low, ended  # type: ignore[return-value]
+        self.skipped += 1
+        return None
 
-    def _wedge_index(self, number: int) -> int:
-        """The label of the wedge that was drawn as this one: a value of zero has no wedge."""
-        values = next(iter(self.series.values()))
-        return [index for index, value in enumerate(values) if (value or 0) > 0][number]
-
-    def _values(self, index: int) -> tuple[str, list[tuple[str, float, str]]]:
-        shades = self._palette()[1]
-        if self.kind in ROUND:
-            name, values = next(iter(self.series.items()))
-            return self.labels[index], [(name, values[index] or 0.0, shades[index % len(shades)])]
-        found = [(name, values[index], shades[number % len(shades)]) for number, (name, values) in enumerate(self.series.items())]
-        return self.labels[index], [(name, value, shade) for name, value, shade in found if value is not None]
-
-    def _hover(self, event: tk.Event) -> None:
-        spot = self._spot(event.x, event.y)
-        if spot is None:
-            self._hide_tip()
+    def _count_unshown(self) -> None:
+        """What a pie or a logarithmic axis has no place for."""
+        if self.kind in ROUND and self.tracks:
+            self.skipped += sum(1 for value in self.tracks[0].values if value is not None and value < 0)
+        if self.kind == "histogram":
             return
-        if spot != self._tip:
-            self._hide_tip()
-            self._mark(spot)
-            self._tip = spot
-            self._draw_tip(spot)
-        self._move_tip(event.x, event.y)
+        for track in self.tracks:
+            if self.chart.axes["y" if track.axis == "left" else "y2"].log:
+                self.skipped += sum(1 for value in track.values if value is not None and (min(value) if isinstance(value, tuple) else value) <= 0)
 
-    def _mark(self, index: int) -> None:
-        """Point out the label the tooltip is about: a line through the points, or a band behind the bars."""
-        if self.kind in ROUND:
-            return
-        colours, shades = self._palette()
-        left, top, right, base = self._plot
-        slot = (right - left) / len(self.labels)
-        if self.kind == "bar":
-            band = look.blend(self, self._back, colours["text"], 0.05)
-            self.tag_lower(self.create_rectangle(round(left + slot * index), top, round(left + slot * (index + 1)), base, fill=band, outline="", tags="mark"))
-            return
-        x = left + slot * (index + 0.5)
-        guide = self.create_line(round(x), top, round(x), base, fill=look.blend(self, colours["border"], colours["text_muted"], 0.4), tags="mark")
-        self.tag_lower(guide)
-        points = [(hit[1], hit[2]) for hit in self.hits if hit[0] == "point" and abs(hit[1][0] - x) < 0.01]
-        names = [name for name, values in self.series.items() if values[index] is not None]
-        for (point, _text), name in zip(points, names):
-            self._dot(*point, shades[list(self.series).index(name) % len(shades)], 13, "mark")
 
-    def _draw_tip(self, index: int) -> None:
-        """A small card with the label, and a dot, name and value for each series."""
-        label, values = self._values(index)
-        colours = look.colours(self, self._override)
-        px = lambda value: look.px(self, value)  # noqa: E731
-        plain, bold = look.font(self, factor=0.9), look.font(self, factor=0.9, weight="bold")
-        # Laid out around (0, 0): text first, as its size decides that of the card.
-        pad, line, dot = px(10), self._line_height(plain) + px(4), px(8)
-        self.create_text(pad, pad, text=label, anchor="nw", fill=colours["text"], font=bold, tags=("tip", "tiptext"))
-        rows = []
-        total = sum(v or 0 for v in next(iter(self.series.values())) if (v or 0) > 0) if self.kind in ROUND else 0
-        for number, (name, value, colour) in enumerate(values):
-            y = pad + line * (number + 1) + line / 2
-            self.create_text(pad + dot + px(6), y, text=name, anchor="w", fill=colours["text_muted"], font=plain, tags=("tip", "tiptext", "tipname"))
-            text = f"{shown(value)} ({value / total:.0%})" if total else shown(value)
-            rows.append((self.create_text(0, y, text=text, anchor="e", fill=colours["text"], font=bold, tags=("tip", "tiptext")), y, colour))
-        names, title = self.bbox("tipname"), self.bbox(self.find_withtag("tiptext")[0])
-        right = max(names[2] + px(18) + max(self.bbox(item)[2] - self.bbox(item)[0] for item, _y, _c in rows), title[2])
-        for item, y, colour in rows:
-            self.coords(item, right, y)
-            self._stamp(("tipdot", colour), lambda c=colour: paint.disc(self, dot, c), pad, y - dot / 2, "tip")
-        wide, high = right + pad, pad * 2 + line * (len(rows) + 1) - px(4)
-        shadow = px(8)
-        drop = paint.shadow_pad(shadow)
-        card = paint.box(self, wide, high, px(8), colours["surface"], colours["border"], px(1), shadow, 0.16)
-        self._pictures["card"] = card
-        back = self.create_image(-drop, -drop, image=card, anchor="nw", tags="tip")
-        self.tag_lower(back, "tiptext")
-        self._tip_box = (0.0, 0.0, wide, high)
-
-    def _line_height(self, font: Any) -> int:
-        return int(font.metrics("linespace"))
-
-    def _move_tip(self, x: float, y: float) -> None:
-        """Beside the pointer, on the side with room, and inside the chart."""
-        left, top, wide, high = self._tip_box
-        gap = look.px(self, 14)
-        to_x = x + gap if x + gap + wide <= self.winfo_width() - 4 else x - gap - wide
-        to_x, to_y = round(max(4, min(to_x, self.winfo_width() - wide - 4))), round(max(4, min(y - high / 2, self.winfo_height() - high - 4)))
-        self.move("tip", to_x - left, to_y - top)
-        self._tip_box = (to_x, to_y, wide, high)
-
-    def _hide_tip(self) -> None:
-        self.delete("tip", "mark")
-        self._tip = None
+__all__ = ["Chart", "KINDS", "Reference", "Series", "area_png", "nice_ticks", "shown", "tick_labels", "wheel_png"]

@@ -131,8 +131,8 @@ def test_no_data_says_so_and_a_series_of_the_wrong_length_is_refused(tk_root: tk
     assert texts == ["No data"]
     with pytest.raises(ValueError, match="series 's' has 1 values for 2 labels"):
         chart.set_data(["a", "b"], {"s": [1]})
-    with pytest.raises(ValueError, match="unknown chart kind 'radar'"):
-        Chart(tk_root, kind="radar")
+    with pytest.raises(ValueError, match="unknown chart kind 'spiral'"):
+        Chart(tk_root, kind="spiral")
 
 
 def test_the_chart_is_redrawn_to_the_new_size(tk_root: tk.Tk) -> None:
