@@ -5,11 +5,18 @@
 First packaged release of the Tkinter component library.
 
 - Custom controls, pickers, data views, dialogs and runtime helpers on the standard library.
+- A new look: smooth rounded shapes, one set of sizes and colours, and the same style for plain ttk widgets. The rules are in `docs/design.md`.
+- New components: Button, IconButton, Checkbox, Radio, Slider, NumberStepper, TimeField, ColorField, FileDrop, MessageDialog (with `alert` and `confirm`), Card, StatCard, EmptyState, Timeline, ProgressBar, ProgressRing, Alert, Chip, Skeleton, Sparkline, Sidebar, Toolbar, Stepper, Pagination, Drawer, CommandPalette and PopupMenu.
+- The showcase is a gallery with a page per topic, a command palette and a switch for the dark theme.
 - Theme-aware drawing, including dark mode, for tabs, wizards, tooltips, fields and image boxes. Attaching a theme also paints the root window and the classic widgets made before it.
 - Expression bindings accept only a checked subset of Python, and database paths cannot leave the application folder.
 
 Behaviour to know when moving from a pre-release copy:
 
+- The colours changed, and dark mode writes dark text on accent and danger buttons. New theme tokens: `hover` and `accent_soft`.
+- `NumberEntry` and `ShortcutEntry` are frames; the Tk entry is their `entry`. `DualList` draws its own rows: use `rows`, `chosen` and `current` where you used the two `Listbox` widgets.
+- A failed `Validator` rule also gives the field a red outline.
+- `PropertyGrid` asks for the height of its rows, up to about ten.
 - `Separator` asks for its thickness only. Give it `fill`, `sticky` or a size.
 - `DocumentTabs` takes the keyboard focus: Left and Right switch, Delete closes. Middle-click no longer closes a tab without a close button.
 - `Ctrl+Shift+letter` no longer runs an action bound to `Ctrl+letter`.

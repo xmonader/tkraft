@@ -1,6 +1,8 @@
 # TKraft
 
-Reusable custom components for Tkinter, built with the standard library only.
+Modern components for Tkinter, built with the standard library only: smooth rounded shapes, one visual style, light and dark.
+
+![The gallery in light and dark](docs/gallery.png)
 
 ## Install
 
@@ -14,26 +16,32 @@ Optional extras: `images` (Pillow, for JPEG and WebP) and `tray` (pystray and Pi
 
 ```python
 import tkinter as tk
-from tkraft import buttons, sliders, pickers, theme
+from tkraft import buttons, cards, pickers, press, theme
 
 root = tk.Tk()
 theme.attach(root, {"mode": "system"})
-buttons.Switch(root, text="Wi-Fi").pack()
-sliders.Rating(root).pack()
-pickers.DateField(root).pack()
+card = cards.Card(root, title="Reminder")
+card.pack(fill="both", expand=True)
+buttons.Switch(card.body, text="Every week").pack(anchor="w", pady=6)
+pickers.DateField(card.body).pack(anchor="w", pady=6)
+press.Button(card.body, "Save", kind="accent", icon="check").pack(anchor="w", pady=6)
 root.mainloop()
 ```
 
-`theme.attach` paints ttk widgets and lets the drawn controls follow light and dark mode. `TKRAFT_SCALE` (or the older `TKRAD_SCALE`) overrides the display scale.
+`theme.attach` gives the standard ttk widgets the same look and lets everything follow light and dark mode. Styles such as `Accent.TButton` and `Card.TFrame` are listed in `skin`; the rules behind the look are in [docs/design.md](docs/design.md). `TKRAFT_SCALE` (or the older `TKRAD_SCALE`) overrides the display scale.
 
 ## Modules
 
-- Foundation: `theme`, `look`, `ctl`, `tooltip`, `icons`, `imaging`
-- Controls: `buttons`, `sliders`, `search`, `indicators`, `fields`, `input`
-- Pickers: `pickers`, `lookup`
+- Foundation: `theme`, `skin` (ttk styles), `paint` (smooth shapes), `look`, `ctl`, `tooltip`, `icons`, `imaging`
+- Actions: `press` (Button, IconButton), `buttons` (Switch, SplitButton, ButtonGroup, LinkLabel)
+- Input: `toggles` (Checkbox, Radio), `slider` (Slider, NumberStepper), `sliders` (RangeSlider, Dial, Rating), `fields`, `search`, `filedrop`, `input`
+- Pickers: `pickers` (dates, times, colours, long lists), `lookup`
+- Cards: `cards` (Card, StatCard, EmptyState, Timeline)
+- Status: `feedback` (ProgressBar, ProgressRing, Alert, Chip, Skeleton, Sparkline), `indicators`, `toast`
+- Navigation: `navigation` (Sidebar, Toolbar, Stepper, Pagination, Drawer, CommandPalette, PopupMenu)
 - Data views: `grid`, `tree`, `tiles`, `duallist`, `propgrid`, `table`, `records`, `model`, `bind`, `value`, `validate`, `cells`
 - Containers: `pages`, `panes`, `scroll`
-- Display: `shapes`, `chart`, `markdown`, `codeview`, `toast`
+- Display: `shapes`, `chart`, `markdown`, `codeview`
 - Dialogs and runtime: `dialogs`, `runtime`, `thread`, `tasks`, `asyncs`, `cursor`
 - Services: `actions`, `undo`, `find`, `settings`, `errors`, `events`, `logging`, `schedule`, `i18n`, `help`, `tray`, `net`, `dnd`
 
@@ -44,7 +52,7 @@ Expression bindings in `bind` accept names, attributes, comparisons and boolean 
 ## Examples
 
 ```bash
-python3 examples/showcase.py
+python3 examples/showcase.py               # every component; try: showcase.py dark charts
 python3 examples/contacts.py
 python3 examples/responsive.py
 ```
