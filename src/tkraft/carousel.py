@@ -15,13 +15,16 @@ slides, Home and End go to the first and the last, a click on a dot goes to its 
 pointer is on the slides, while the keyboard is in them and while they are hidden.
 
 With Pillow the pictures are scaled smoothly. Without it, and for a ``PhotoImage``, Tk scales them in whole-number ratios,
-and JPEG and WebP files show a message that names the package. A picture is read when its slide is about to show.
+and JPEG and WebP files show a message that names the package. A picture is read when its slide is about to show; with
+Pillow a large one is read on a thread of its own, one after the other, and its slide says so in the meantime.
 """
 
 from __future__ import annotations
 
 import os
+import threading
 import tkinter as tk
+import weakref
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -33,12 +36,24 @@ from . import look as look
 from . import overlay as overlay
 from . import paint as paint
 from . import press as press
+from .thread import Dispatcher
 
 FITS = ("contain", "cover")
 FRAME_MS = 14
 TICK_MS = 250  # how often automatic play looks whether it is paused
 PITCH = 18  # from one dot to the next
 MOST_DOTS = 15  # more slides than this are counted instead
+LARGE = 2_000_000  # pixels: reading as many takes about as long as one step of a slide that moves
+_reading = threading.Lock()  # one large picture at a time: each may need hundreds of megabytes
+
+
+def _is_large(path: str) -> bool:
+    """Whether a picture takes long to read. Only the head of the file is looked at; a damaged one is not large."""
+    try:
+        with imaging.pillow().open(path) as image:
+            return bool(image.width * image.height > LARGE)
+    except Exception:  # whoever reads the picture says what is wrong with it
+        return False
 
 
 class _Held(imaging.Source):
@@ -63,16 +78,43 @@ class _PictureSlide(ctl.Control):
         self.source: imaging.Source | None = None
         self.picture: imageview.PillowPicture | None = None
         self._tile: tuple[tuple[Any, ...], tk.PhotoImage] | None = None
+        self.loading = False
         try:
             if isinstance(item, tk.PhotoImage):
                 self.source = _Held(master, item)
-            elif imageview.has_pillow():
-                self.picture = imageview.read_with_pillow(os.fspath(item))
-            else:
+            elif not imageview.has_pillow():
                 self.source = imaging.open_picture(master, os.fspath(item))
+            elif _is_large(os.fspath(item)):
+                self.loading = True
+            else:
+                self.picture = imageview.read_with_pillow(os.fspath(item))
         except imaging.ImagingError as error:
             self.error = imaging.describe_failure(error)
         super().__init__(master, width=1, height=1)
+        if self.loading:
+            self._read(os.fspath(item))
+
+    def _read(self, path: str) -> None:
+        dispatcher, slide, gone = Dispatcher.of(self), weakref.ref(self), threading.Event()
+        self.listen("<Destroy>", lambda _event: gone.set())
+
+        def work() -> None:
+            picture, problem = None, ""
+            with _reading:
+                if gone.is_set():
+                    return
+                try:
+                    picture = imageview.read_with_pillow(path)
+                except Exception as error:  # a broken file can make a decoder fail in any way: the person has to see it
+                    problem = imaging.describe_failure(error)
+            dispatcher.post(imageview._deliver, slide, 0, picture, problem)
+
+        threading.Thread(target=work, name="tkraft-slide", daemon=True).start()
+
+    def _loaded(self, _ticket: int, picture: imageview.PillowPicture | None, problem: str) -> None:
+        if look.alive(self):
+            self.loading, self.picture, self.error = False, picture, problem
+            self.invalidate()
 
     def _smooth(self, picture: imageview.PillowPicture, width: int, height: int) -> None:
         """Draw the part of the picture that the slide shows, on the colour of the slide."""
@@ -93,6 +135,9 @@ class _PictureSlide(ctl.Control):
         if self.source is not None and self.source.width and self.source.height:
             self.stamp(self.source.render(self.fit, width, height, at_most=self.fit == "contain"), 0, 0)
             return
+        if self.loading:
+            self.create_text(width / 2, height / 2, text="Loading the picture", font=self.font(), fill=palette["text_muted"], tags="loading")
+            return
         size, middle = self.px(24), height / 2
         self.stamp(icons.image(self, "image", size, palette["text_muted"]), (width - size) / 2, middle - size - self.px(4))
         self.create_text(width / 2, middle + self.px(4), text=self.error or "The picture is empty", font=self.font(), fill=palette["text_muted"],
@@ -110,7 +155,7 @@ class _Dots(press.Pressable):
 
     def _act(self, action: Callable[[], Any]) -> str:
         self._by_pointer = False
-        if self.enabled and self.owner.count:
+        if self.enabled and self.owner.count and not self.owner.building:
             action()
         self.invalidate()
         return "break"
@@ -147,6 +192,8 @@ class _Dots(press.Pressable):
         return "" if part in ("previous", "next") and not self.owner.can_go(-1 if part == "previous" else 1) else part
 
     def press(self, part: str) -> None:
+        if self.owner.building:
+            return
         {"previous": self.owner.previous, "next": self.owner.next}.get(part, lambda: self.owner.go(int(part)))()
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
@@ -192,7 +239,8 @@ class Carousel(look.StateOption, look.Watchable, tk.Frame):
 
     ``interval`` is the time in milliseconds after which it goes on by itself, 0 for never. ``wrap`` goes on from the last
     slide to the first; automatic play always does. ``fit`` is ``contain`` (all of a picture) or ``cover`` (it fills the slide and
-    is cut). ``controls`` shows the dots and arrows, ``animated`` lets the slides move. ``on_change(index)`` runs after a change."""
+    is cut). ``controls`` shows the dots and arrows, ``animated`` lets the slides move. ``on_change(index)`` runs after a change.
+    A function that builds a slide cannot change ``value`` or ``items``: that raises a ``RuntimeError``."""
 
     def __init__(self, master: tk.Misc, items: Iterable[Any] = (), value: int = 0, wrap: bool = False, interval: int = 0, animated: bool = True,
                  controls: bool = True, fit: str = "contain", empty_text: str = "Nothing to show", state: str = "normal", width: int = 480,
@@ -214,6 +262,7 @@ class Carousel(look.StateOption, look.Watchable, tk.Frame):
         self._value: int | None = None
         self._slides: dict[int, tk.Widget] = {}
         self._leaving: int | None = None
+        self.building = False  # the function of a slide runs
         self._shift = 0.0  # how far the slide on show still has to go, as a part of the width; below zero it comes from the left
         self._job: str | None = None
         self._waited = 0
@@ -262,6 +311,7 @@ class Carousel(look.StateOption, look.Watchable, tk.Frame):
     def items(self, items: Iterable[Any]) -> None:
         """Other slides, from the first one on. The old ones are destroyed."""
         checked = self._check_items(items)
+        self._check_built()
         self._finish()
         self._keep_keyboard()
         for slide in self._slides.values():
@@ -315,9 +365,14 @@ class Carousel(look.StateOption, look.Watchable, tk.Frame):
         if index == self._value:
             return
         assert self._value is not None
+        self._check_built()
         self._finish()
         self._show(index, way or (1 if index > self._value else -1))
         self._changed()
+
+    def _check_built(self) -> None:
+        if self.building:
+            raise RuntimeError("the slides cannot change while the function of a slide runs; use after_idle for that")
 
     def _show(self, index: int, way: int = 0) -> None:
         slide = self._slide(index)  # first: when its function fails the old slide stays
@@ -341,11 +396,14 @@ class Carousel(look.StateOption, look.Watchable, tk.Frame):
             frame = tk.Frame(self.stage, borderwidth=0, background=str(self.cget("background")))
             frame.pack_propagate(False)
             frame.grid_propagate(False)
+            self.building = True
             try:
                 item(frame)
             except BaseException:
                 frame.destroy()
                 raise
+            finally:
+                self.building = False
             self._ground.add(frame)
             self._slides[index] = frame
         else:
@@ -353,10 +411,10 @@ class Carousel(look.StateOption, look.Watchable, tk.Frame):
         return self._slides[index]
 
     def _keep_keyboard(self) -> None:
-        """The slide that leaves had the keyboard: the dots take it, or it would be lost."""
+        """The slide that leaves had the keyboard: the dots take it, or the carousel when they do not show."""
         slide = self._slides.get(self._leaving if self._leaving is not None else self._value if self._value is not None else -1)
         if slide is not None and f"{self.tk.call('focus')}.".startswith(f"{slide}."):
-            self.dots.focus_set()
+            self.focus_set()
 
     # -- moving ---------------------------------------------------------------------------------------
 
@@ -425,7 +483,7 @@ class Carousel(look.StateOption, look.Watchable, tk.Frame):
         return f"{under}.".startswith(f"{self}.")
 
     def _tick(self) -> None:
-        self._waited = 0 if self.paused else self._waited + TICK_MS
+        self._waited = 0 if self.paused or self.building else self._waited + TICK_MS
         if self._waited >= self._interval:
             self._waited = 0
             self._step(1, around=True)
@@ -433,7 +491,10 @@ class Carousel(look.StateOption, look.Watchable, tk.Frame):
     # -- state ----------------------------------------------------------------------------------------
 
     def focus_set(self) -> None:
-        self.dots.focus_set()
+        if self.dots.winfo_manager():
+            self.dots.focus_set()
+        else:
+            super().focus_set()  # Tab goes on in the slide
 
     def _apply_enabled(self) -> None:
         self.dots.configure(state=self.state)

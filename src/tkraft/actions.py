@@ -193,6 +193,7 @@ class Action:
 
     def _add(self, apply: Callable[[Action], None], alive: Callable[[], bool]) -> None:
         link = _Link(apply, alive)
+        self._links = [other for other in self._links if other.alive()]  # a link holds its control
         self._links.append(link)
         apply(self)
 

@@ -22,7 +22,8 @@
     app.status_bar.show_message("Saved", 3000)                       # then "Ready" again
     app.modified = True                                              # "* Notes" in the title bar
 
-    splash = SplashScreen(root, "Notes", image="logo.png")           # root is withdrawn until it is done
+    root.withdraw()                                                  # the main window waits until the start is done
+    splash = SplashScreen(root, "Notes", image="logo.png")
     splash.on_close = root.deiconify
     splash.update("Reading the notes", 0.4)
     splash.close()
@@ -35,6 +36,7 @@ as well. A key that types or edits (a letter, Delete, Home) is left to entries a
 from __future__ import annotations
 
 import re
+import sys
 import time
 import tkinter as tk
 from collections.abc import Callable, Iterable, Iterator
@@ -60,6 +62,7 @@ MESSAGE_MS = 4000
 MODIFIED_MARK = "* "
 _TYPING_CLASSES = ("Entry", "TEntry", "Text", "Spinbox", "TSpinbox", "TCombobox")
 _ALT_KEYS = ("Alt_L", "Alt_R")
+SHIFTED_TAB = "ISO_Left_Tab"  # what X11 calls Tab with Shift
 
 
 def _system(widget: tk.Misc) -> str:
@@ -102,6 +105,7 @@ class _Shortcut:
         return [f"{start}{key}>" for key in sorted(keys)]
 
     def fits(self, held: frozenset[str], keysym: str) -> bool:
+        keysym = "Tab" if keysym == SHIFTED_TAB else keysym
         if (keysym.lower() if len(keysym) == 1 else keysym) != self.key:
             return False
         if self.key in _SIGNS.values() or self.key.isdigit():  # whether a sign needs Shift depends on the keyboard
@@ -527,6 +531,8 @@ class MenuBar(tk.Frame):
     def _sequences(self, text: str) -> list[str]:
         """The Tk events of a shortcut; Tk has the last word on the name of a key."""
         found = _parse_shortcut(text, self._system).sequences()
+        if self._system == "x11":
+            found += [sequence.replace("Key-Tab>", f"Key-{SHIFTED_TAB}>") for sequence in found if sequence.endswith("Key-Tab>")]
         try:
             for sequence in found:
                 self.tk.call("bind", f"{self._keys_tag}Probe", sequence, "#")
@@ -570,7 +576,8 @@ class MenuBar(tk.Frame):
         self._claim(_focused(self.window))
 
     def _claim(self, widget: Any) -> None:
-        if not isinstance(widget, tk.Misc) or widget.winfo_toplevel() is not self.window:
+        # A floating dock panel is a window of its own, and its widgets keep the main window among their tags.
+        if not isinstance(widget, tk.Misc) or str(self.window) not in widget.bindtags():
             return
         tags = [tag for tag in widget.bindtags() if tag not in (self._keys_tag, self._alt_tag)]
         kind = widget.winfo_class()
@@ -610,7 +617,10 @@ class MenuBar(tk.Frame):
                 continue
             keys = _parse_shortcut(entry.shortcut, self._system)
             if keys.fits(held, event.keysym) and not (typing and keys.types):
-                _run(entry)
+                try:
+                    _run(entry)
+                except Exception:  # reported as Tk does it, but the widget must not get the key as well
+                    self._root().report_callback_exception(*sys.exc_info())
                 return "break"
         if event.keysym == "F10" and not held:
             self._toggle_active()
@@ -741,7 +751,7 @@ class MenuBar(tk.Frame):
         if 1 < room < wanted:
             left = room - 2 * side - self._more._title.winfo_reqwidth()
             count = 0
-            while wide[count] <= left:
+            while count < len(wide) and wide[count] <= left:
                 left -= wide[count]
                 count += 1
         self._hidden = self._menus[count:]
@@ -1162,7 +1172,8 @@ class AppWindow:
         low_w, low_h = _size(min_size, "min_size")
         self.window, self.settings, self.on_close = window, settings, on_close
         self._title, self._modified = str(title) or window.title(), False
-        self._asking = self._full = False
+        self._asking = False
+        self._wanted_full: bool | None = None  # asked for, and not yet done by the window manager
         self._menu_bar: MenuBar | None = None
         self._toolbar: Toolbar | None = None
         self._status_bar: StatusBar | None = None
@@ -1253,18 +1264,23 @@ class AppWindow:
 
     @property
     def full_screen(self) -> bool:
-        return self._full
+        """Whether the window fills the screen, also when the user did that with a key of the desktop."""
+        full = _is_full(self.window)
+        if self._wanted_full in (None, full):
+            self._wanted_full = None
+            return full
+        return self._wanted_full  # type: ignore[return-value]
 
     @full_screen.setter
     def full_screen(self, full: Any) -> None:
         full = bool(full)
-        if full == self._full:
+        if full == self.full_screen:
             return
-        self._full = full
+        self._wanted_full = full
         self.window.attributes("-fullscreen", full)
 
     def toggle_full_screen(self) -> None:
-        self.full_screen = not self._full
+        self.full_screen = not self.full_screen
 
     def _f11(self, _event: tk.Event) -> str:
         self.toggle_full_screen()
@@ -1272,9 +1288,12 @@ class AppWindow:
 
     def _configured(self, event: tk.Event) -> None:
         """``Settings`` has noted the new place before this runs. The size of a full screen is not one to come back to."""
-        if event.widget is not self.window or self.settings is None:
+        if event.widget is not self.window:
             return
-        if self._full or _is_full(self.window):
+        full = self.full_screen  # asked at every change of size, so that a wish the window manager met is not kept
+        if self.settings is None:
+            return
+        if full or _is_full(self.window):
             self.settings._window_state = dict(self._place)
         else:
             self._place = dict(self.settings._window_state)

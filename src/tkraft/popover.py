@@ -14,8 +14,9 @@
     tour.start()
 
 A popover is made once and can be opened many times: ``body`` keeps its widgets while it is closed. It turns to another
-side when the screen has no room, takes the keyboard, and gives it back when it closes. Escape, a click elsewhere and
-moving the window close it. A list, menu or dialog that is opened from inside the panel does not.
+side when the screen has no room, takes the keyboard, and gives it back when it closes. Escape, a click elsewhere,
+moving the window, going to another program and hiding its owner close it. A list, menu or dialog that is opened from
+inside the panel does not.
 """
 
 from __future__ import annotations
@@ -39,11 +40,25 @@ SHADOW = 3
 ARROW = 8  # how far the arrow stands out; its foot is twice as wide
 GAP = 2  # between the arrow and what it points at
 FETCH_MS = (0, 60, 200)  # a window manager hands the keyboard to the main window a moment after a list has closed
+AWAY_MS = 300  # how long no window of the program has the keyboard before a popover takes it that the user went elsewhere
 TEXT_WIDTH = 280  # of a step of a tour
 
 
 def _inside(path: str, widget: tk.Misc) -> bool:
     return f"{path}.".startswith(f"{widget}.")
+
+
+def _in_sight(widget: tk.Misc) -> bool:
+    """Whether some of the widget can be seen: it is mapped and not scrolled out of view."""
+    if not look.alive(widget) or not widget.winfo_viewable():
+        return False
+    left, top = widget.winfo_rootx(), widget.winfo_rooty()
+    right, bottom, parent = left + widget.winfo_width(), top + widget.winfo_height(), widget
+    while parent is not parent.winfo_toplevel():
+        parent = parent.nametowidget(parent.winfo_parent())
+        left, top = max(left, parent.winfo_rootx()), max(top, parent.winfo_rooty())
+        right, bottom = min(right, parent.winfo_rootx() + parent.winfo_width()), min(bottom, parent.winfo_rooty() + parent.winfo_height())
+    return right > left and bottom > top
 
 
 def _side(value: Any) -> str:
@@ -115,7 +130,10 @@ class Popover(look.Popup):
         padding = ctl.whole(padding, "padding", 0, 200)
         self._open = False
         self._before: tk.Misc | None = None
-        self._where: tuple[int, ...] = ()  # the window of the owner when this one opened
+        self._home: tk.Misc = owner.winfo_toplevel()  # the window of the owner when this one opened
+        self._where: tuple[int, ...] = ()  # and its place
+        self._checking = False
+        self._fetching = 0  # how often the keyboard will still be fetched back from the main window
         self._placing: str | None = None
         self._size = (0, 0)
         self._inner: set[str] = set()  # windows opened from inside that had the keyboard
@@ -171,7 +189,7 @@ class Popover(look.Popup):
             self._before = self.owner.focus_get()
         except KeyError:
             self._before = None  # a widget that tkinter does not know
-        top = self.owner.winfo_toplevel()
+        top = self._home = self.owner.winfo_toplevel()
         self._where = self._window_place()
         for press_event in ("<ButtonPress>", *(f"<ButtonPress-{number}>" for number in (1, 2, 3))):
             if press_event == "<ButtonPress>" or top.bind(press_event):  # Tk runs only the most exact binding: an open drawer has one
@@ -179,7 +197,11 @@ class Popover(look.Popup):
         self._watch(top, "<Configure>", self._moved)
         self._watch(top, "<Unmap>", lambda event: self.close() if event.widget is top else None)
         self._watch(top, "<Escape>", lambda _event: self.close() if navigation._floats(top)[-1:] == [self] else None)
-        self._watch(self.owner, "<Configure>", lambda _event: self._place_soon())
+        part: tk.Misc = self.owner
+        while part is not top:  # the owner moves with a page that scrolls, and hides with what it is in
+            self._watch(part, "<Configure>", lambda _event: self._owner_moved())
+            self._watch(part, "<Unmap>", lambda _event: self._owner_moved())
+            part = part.nametowidget(part.winfo_parent())
         navigation._floats(top).append(self)  # an open drawer below waits for its turn
         self._ground.paint()
         self._place()
@@ -226,7 +248,7 @@ class Popover(look.Popup):
         return found
 
     def _stop_listening(self) -> None:
-        floats = navigation._floats(self.owner.winfo_toplevel())
+        floats = navigation._floats(self._home)
         if self in floats:
             floats.remove(self)
         self._release()
@@ -256,19 +278,43 @@ class Popover(look.Popup):
         if event.widget is self.owner.winfo_toplevel() and self._window_place() != self._where:
             self.close()
 
-    def _focus_left(self, _event: tk.Event) -> None:
-        """Close when the user goes on in another window of the program, but not for a dialog that this panel asked for."""
+    def _owner_moved(self) -> None:
+        """Follow the owner, or close when it is out of view or in another window. A layout that hides it for a moment does no harm."""
         def look_again() -> None:
-            focus = str(self.tk.call("focus"))
-            if not self._open or not focus:
-                return
-            if _inside(focus, self):
-                self._take_back_from(str(self.tk.call("winfo", "toplevel", focus)))
-            elif not str(self.tk.call("grab", "current")) and str(self.tk.call("winfo", "toplevel", focus)) != str(self.owner.winfo_toplevel()):
-                self.close()
+            self._checking = False
+            if self._open:
+                self._place() if self._owner_shown() else self.close()
 
-        if self._open:
+        if not self._checking:
+            self._checking = True
             look.later(self, look_again)
+
+    def _owner_shown(self) -> bool:
+        return self.owner.winfo_toplevel() is self._home and _in_sight(self.owner)
+
+    def _focus_left(self, _event: tk.Event) -> None:
+        """Close when the user goes on in another window or program, but not for a dialog that this panel asked for."""
+        if self._open:
+            look.later(self, self._look_at_focus)
+
+    def _look_at_focus(self) -> None:
+        focus = str(self.tk.call("focus"))
+        if not self._open or self._fetching:
+            return
+        if not focus:
+            look.later(self, self._close_if_away, AWAY_MS)
+        elif _inside(focus, self):
+            self._take_back_from(str(self.tk.call("winfo", "toplevel", focus)))
+        elif not self._grabbed() and str(self.tk.call("winfo", "toplevel", focus)) != str(self.owner.winfo_toplevel()):
+            self.close()
+
+    def _close_if_away(self) -> None:
+        """No window of the program had the keyboard a moment ago. A list that opens or closes is quicker than that."""
+        if self._open and not self._fetching and not str(self.tk.call("focus")) and not self._grabbed():
+            self.close()
+
+    def _grabbed(self) -> bool:
+        return bool(str(self.tk.call("grab", "current")))
 
     def _take_back_from(self, window: str) -> None:
         """When a list opened inside goes away the desktop gets the keyboard, not the window below: fetch it."""
@@ -285,15 +331,23 @@ class Popover(look.Popup):
         if tk.EventType(kind) is tk.EventType.Destroy:
             self._inner.discard(window)
 
+        if not self._open:
+            return
+        # The keyboard goes to the window of the owner, or to the one that this window belongs to when it is a floating one.
+        home = str(self._home)
+        takers = "", str(self), home, str(self.tk.call("wm", "transient", home))
+
         def fetch() -> None:
+            self._fetching -= 1
             focus = str(self.tk.call("focus"))
             window = str(self.tk.call("winfo", "toplevel", focus)) if focus else ""
-            if self._open and window in ("", str(self), str(self.owner.winfo_toplevel())):
+            if self._open and window in takers:
                 self.tk.call("focus", "-force", self.tk.call("focus", "-lastfor", str(self)))
+            self._look_at_focus()
 
-        if self._open:
-            for delay in FETCH_MS:
-                look.later(self, fetch, delay)
+        self._fetching += len(FETCH_MS)
+        for delay in FETCH_MS:
+            look.later(self, fetch, delay)
 
     # -- where it stands ------------------------------------------------------------------------------
 
@@ -383,16 +437,7 @@ class Coachmark:
     @property
     def visible(self) -> bool:
         """Whether some of the widget can be seen: it is mapped and not scrolled out of view."""
-        widget = self.widget
-        if not look.alive(widget) or not widget.winfo_viewable():
-            return False
-        left, top = widget.winfo_rootx(), widget.winfo_rooty()
-        right, bottom, parent = left + widget.winfo_width(), top + widget.winfo_height(), widget
-        while parent is not parent.winfo_toplevel():
-            parent = parent.nametowidget(parent.winfo_parent())
-            left, top = max(left, parent.winfo_rootx()), max(top, parent.winfo_rooty())
-            right, bottom = min(right, parent.winfo_rootx() + parent.winfo_width()), min(bottom, parent.winfo_rooty() + parent.winfo_height())
-        return right > left and bottom > top
+        return _in_sight(self.widget)
 
 
 class _Step(Popover):
@@ -446,6 +491,10 @@ class _Step(Popover):
     def _moved(self, event: tk.Event) -> None:
         if event.widget is self.owner.winfo_toplevel():
             self._place_soon()
+
+    def _owner_shown(self) -> bool:
+        """The tour stays: what the user tries may scroll the widget away."""
+        return True
 
     def _focus_left(self, _event: tk.Event) -> None:
         """The tour stays until it is ended."""

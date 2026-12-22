@@ -1,7 +1,6 @@
 import time
 import tkinter as tk
 from tkinter import filedialog, messagebox
-from tkinter import font as tkfont
 
 import pytest
 
@@ -233,7 +232,7 @@ def test_font_dialog_returns_font_tuple(tk_root: tk.Tk) -> None:
     drive(tk_root, choose)
     family, *rest = FontDialog(tk_root, title="Pick font", initialfont="Helvetica 12 bold").execute()
     assert rest == [14, "bold", "italic"]
-    assert family == tkfont.Font(tk_root, font="Helvetica 12").actual("family")
+    assert family == "Helvetica", "the name it was given, also where Tk shows another font in its place"
 
 
 def test_font_dialog_returns_none_when_it_is_dismissed(tk_root: tk.Tk) -> None:

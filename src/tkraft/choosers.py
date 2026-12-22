@@ -123,7 +123,7 @@ class _Field(fieldbox.FieldBox):
 
 def _whole(low: int, high: int) -> Callable[[str], int]:
     def read(text: str) -> int:
-        if not text.isascii() or not text.isdigit() or not low <= int(text[:9]) <= high:
+        if not text.isascii() or not text.isdigit() or not low <= int(text) <= high:
             raise ValueError(f"Enter a number from {low} to {high}.")
         return int(text)
 
@@ -757,6 +757,7 @@ class _FontWindow(_Window):
         super().__init__(master, dialog.title or "Choose a font")
         start = self._start(dialog.initialfont)
         self.family, self.size = str(start["family"]), start["size"]
+        self.given = self._given_name(dialog.initialfont)  # returned until the user chooses another family
         self.families = font_families(self)
         self.fixed = _FixedFonts(self, self.families, self._filter)
         self._drawing: str | None = None
@@ -811,6 +812,7 @@ class _FontWindow(_Window):
         for key in ("<Return>", "<KP_Enter>"):
             entry.bind(key, lambda _event: self.accept() or "break")
         rows.on_move = lambda row: self._chose_family(rows._rows[row])
+        rows.listen("<ButtonPress-1>", lambda event: self._chose_family(rows._rows[rows.row_at(event.y)]) if rows.row_at(event.y) >= 0 else None)
         self.sizes.rows.on_move = lambda row: self._chose_size(SIZES[row])
         self.styles.rows.on_move = lambda _row: self._draw_sample()
         for panel in (self.list, self.sizes, self.styles):
@@ -837,10 +839,26 @@ class _FontWindow(_Window):
             size = round(-size / float(self.tk.call("tk", "scaling")))
         return {**actual, "size": max(1, min(LARGEST_SIZE, size)) if size else 10}
 
+    def _given_name(self, initial: Any) -> str:
+        """The family that a description such as ``Helvetica 12 bold`` names. Tk may show another one in its place, but
+        what the program saved must not change for that. Empty for a named font and for one that Tk cannot read."""
+        try:
+            if not initial or isinstance(initial, tkfont.Font) or str(initial) in tkfont.names(self):
+                return ""
+            tkfont.Font(self, font=initial)
+            parts = [str(part) for part in (initial if isinstance(initial, (tuple, list)) else self.tk.splitlist(initial))]
+        except tk.TclError:
+            return ""
+        if not parts[0].startswith("-"):
+            return parts[0]
+        return parts[parts.index("-family") + 1] if "-family" in parts else ""
+
     # -- the list of families -------------------------------------------------------------------------
 
     def _filter(self, pick: bool = False) -> None:
         """Show the families that match. ``pick`` goes to the first one when the chosen one is not among them."""
+        if pick and self.search.value.strip():  # who searches chooses what is shown
+            self.given = ""
         names = self.families
         if self.monospace.value:
             names = [name for name in names if self.fixed.known.get(name)]
@@ -848,6 +866,7 @@ class _FontWindow(_Window):
         rows = self.list.rows
         if names != rows._rows:
             rows.rows = names
+            self.notice.configure(text="")
         if self.family in names:
             place = names.index(self.family)
         elif pick and names:
@@ -868,7 +887,7 @@ class _FontWindow(_Window):
         self._filter()
 
     def _chose_family(self, family: str) -> None:
-        self.family = family
+        self.family, self.given = family, ""
         self._draw_sample()
 
     # -- size, style and sample -----------------------------------------------------------------------
@@ -896,7 +915,14 @@ class _FontWindow(_Window):
     def value(self) -> tuple[Any, ...]:
         style = STYLES[max(0, self.styles.rows.current)].lower()
         flags = (("bold", "bold" in style), ("italic", "italic" in style), ("overstrike", self.strikeout.value), ("underline", self.underline.value))
-        return (self.family, self.size, *(name for name, on in flags if on))
+        return (self.given or self.family, self.size, *(name for name, on in flags if on))
+
+    def accept(self) -> None:
+        if not self.list.rows._rows:
+            self.notice.configure(text="Choose a font from the list.")
+            self.search.entry.focus_set()
+            return
+        super().accept()
 
     def _draw_sample(self) -> None:
         """Soon, once: a held arrow key passes many fonts, and each has to be opened."""
@@ -922,7 +948,8 @@ class FontDialog:
     """Ask for a font with ``execute()``: ``(family, size, *styles)``, or None when the user cancels.
 
     The size is in points and the styles are some of ``bold``, ``italic``, ``overstrike`` and ``underline``: what the ``font``
-    option of a widget takes. ``initialfont`` is any font Tk can read; ``sample`` is the text shown in the chosen font."""
+    option of a widget takes. ``initialfont`` is any font Tk can read, and its family comes back as it was given until the
+    user chooses another; ``sample`` is the text shown in the chosen font."""
 
     def __init__(self, master: tk.Misc, title: str = "Choose a font", initialfont: Any = "", sample: str = SAMPLE) -> None:
         self.master, self.title, self.initialfont = master, str(title or ""), initialfont

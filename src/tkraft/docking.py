@@ -1012,7 +1012,8 @@ class DockArea(tk.Frame):
 
         At a ``side`` where panels are docked already it goes next to them; ``beside`` names another panel (or
         ``"central"``) whose side it takes, and with ``side="tabs"`` it shares that panel's place, behind it. ``size`` is
-        the width at the left or right and the height at the top or bottom; sizes are in design pixels."""
+        the width at the left or right and the height at the top or bottom; sizes are in design pixels. The user cannot
+        close a panel that is not ``closable``: when it floats, the close button of its window docks it."""
         if not isinstance(key, str) or not key or key == CENTRAL or (key in self._panels and self._panels[key].mode != "new"):
             raise ValueError(f"key must be a new, non-empty text other than {CENTRAL!r}, not {key!r}")
         self._check_target(key, side, beside)
@@ -1142,7 +1143,13 @@ class DockArea(tk.Frame):
             panel.lift()
         self._focus_into(key, panel.body, panel.is_window)
 
+    def _let_go(self, panel: DockPanel) -> None:
+        """The program moves a panel. A drag of it ends, because its title may go and with it the release of the button."""
+        if self._drag is not None and self._drag.panel is panel:
+            self._end_drag()
+
     def _change_mode(self, panel: DockPanel, mode: str) -> None:
+        self._let_go(panel)
         with self._keeping_focus():
             self._note_extents(panel)
             panel.mode = mode
@@ -1176,6 +1183,7 @@ class DockArea(tk.Frame):
                 raise ValueError(f"side must be given together with beside {beside!r}")
         else:
             self._check_target(key, side, beside)
+        self._let_go(panel)
         with self._keeping_focus():
             self._note_extents(panel)
             if side is not None:
@@ -1483,7 +1491,8 @@ class DockArea(tk.Frame):
         panel.wm_withdraw()  # its geometry counts only for a window that is not on the screen yet
         panel.wm_title(panel.caption)
         panel.wm_transient(self.winfo_toplevel())  # type: ignore[call-overload]
-        panel.wm_protocol("WM_DELETE_WINDOW", lambda: self.close(panel.key))
+        # The window manager has a close button for every window: a panel that cannot be closed goes back to its place.
+        panel.wm_protocol("WM_DELETE_WINDOW", lambda: self.close(panel.key) if panel.closable else self.dock(panel.key))
         self._set_minsize(panel)
         self._set_window(panel)
         self._retag(panel, True)

@@ -10,6 +10,7 @@
 
 The wheel zooms at the pointer and dragging moves the picture. Keys: + and - zoom, 0 shows the actual size, F fits the
 picture in the window, the arrows move it (with Shift a whole page), R turns it right, Shift+R left and M mirrors it.
+Keys with Ctrl or Alt are left to the program.
 
 With Pillow every format that Pillow knows opens, on a thread of its own, zooming is smooth, photos stand upright as the
 camera held them and only the visible part is ever turned into a Tk picture, so 10,000 x 8,000 pixels are no problem.
@@ -260,17 +261,21 @@ class _Stage(ctl.Control):
         self._tile: tuple[Any, tk.PhotoImage] | None = None
         super().__init__(master, width=1, height=1)
         self.spinner = press.Ticker(self, press.SPIN_MS, self._spin)
+        system = self.tk.call("tk", "windowingsystem")
+        self._others = 0x4 | 0x20000 | (0 if system == "win32" else 0x8)  # Ctrl and Alt, or Command, in the state of an event
         keys: dict[str, Callable[[], Any]] = {
             "plus": lambda: owner.zoom_by(1), "equal": lambda: owner.zoom_by(1), "KP_Add": lambda: owner.zoom_by(1),
             "minus": lambda: owner.zoom_by(-1), "KP_Subtract": lambda: owner.zoom_by(-1),
             "Key-0": owner.actual_size, "KP_0": owner.actual_size, "f": owner.fit, "F": owner.fit,
-            "r": owner.rotate, "R": lambda: owner.rotate(-1), "m": owner.mirror, "M": owner.mirror,
+            "m": owner.mirror, "M": owner.mirror,
         }
         for name, across, down in (("Left", -1, 0), ("Right", 1, 0), ("Up", 0, -1), ("Down", 0, 1)):
             keys[name] = lambda across=across, down=down: owner.move(across * self.px(ARROW_STEP), down * self.px(ARROW_STEP))
             keys[f"Shift-{name}"] = lambda across=across, down=down: owner.move(across * self.winfo_width() * 0.9, down * self.winfo_height() * 0.9)
         for name, action in keys.items():
-            self.listen(f"<{name}>", lambda _event, action=action: self._run(action))
+            self.listen(f"<{name}>", lambda event, action=action: self._key(event, action))
+        for name in ("r", "R"):  # Caps Lock gives the capital letter as well
+            self.listen(f"<{name}>", lambda event: self._key(event, lambda: owner.rotate(-1 if event.state & 0x1 else 1)))
         self.listen("<ButtonPress-1>", self._grab)
         self.listen("<B1-Motion>", self._dragged)
         self.listen("<ButtonRelease-1>", lambda _event: self._let_go())
@@ -278,14 +283,20 @@ class _Stage(ctl.Control):
         self.listen("<Button-4>", lambda event: self._wheel(event, 1))
         self.listen("<Button-5>", lambda event: self._wheel(event, -1))
 
-    def _run(self, action: Callable[[], Any]) -> str | None:
+    def _run(self, event: tk.Event, action: Callable[[], Any]) -> str | None:
         if not self.enabled or self.owner.picture is None:
             return None
         action()
+        if self._drag is not None:  # it goes on from the new place
+            self._drag = event.x, event.y, *self.owner.offset
         return "break"
 
+    def _key(self, event: tk.Event, action: Callable[[], Any]) -> str | None:
+        """Tk also calls the binding of a plain key when Ctrl or Alt is held: those are shortcuts of the program."""
+        return None if int(event.state) & self._others else self._run(event, action)
+
     def _wheel(self, event: tk.Event, steps: int) -> str | None:
-        return self._run(lambda: self.owner.zoom_by(steps, (event.x, event.y)))
+        return self._run(event, lambda: self.owner.zoom_by(steps, (event.x, event.y)))
 
     def _grab(self, event: tk.Event) -> None:
         if self.enabled and self.owner.can_move:
@@ -379,6 +390,7 @@ class ImageView(look.StateOption, tk.Frame):
         self.offset = (0.0, 0.0)  # the place in the shown picture that is at the left top of the view; negative around a small one
         self._source: Any = None
         self._zoom, self._fitting = 1.0, True
+        self._untold = False  # the zoom was changed while there was no picture
         self._view: Size = (1, 1)
         self._ticket = 0  # of the newest load: an older one that ends later is thrown away
         self._loading = False
@@ -467,13 +479,12 @@ class ImageView(look.StateOption, tk.Frame):
         self.turns, self.mirrored, self._fitting = 0, False, True
         self.stage.forget_tile()
         self.stage.spinner.stop()
-        if isinstance(source, tk.PhotoImage):
-            self._loaded(self._ticket, TkPicture(source), "")
-        elif path:
+        if path:
             self._loading = True
             self._read(path, self._ticket)
         elif source is not None and not isinstance(source, (str, os.PathLike)):
-            self._loaded(self._ticket, PillowPicture(source), "")
+            self._loaded(self._ticket, TkPicture(source) if isinstance(source, tk.PhotoImage) else PillowPicture(source), "")
+            return  # on_load may have destroyed the view
         self._show_state()
 
     def reload(self) -> None:
@@ -521,7 +532,11 @@ class ImageView(look.StateOption, tk.Frame):
             self.picture, self.error = None, "the picture is empty"
         self.stage.spinner.stop()
         self._show_state()
-        self._arrange(center=True)
+        if self.picture is not None:
+            told, self._untold = self._untold, False
+            if not self._fitting:
+                self._zoom = self.picture.nearest(self._zoom)
+            self._arrange(center=True, told=told)
         if self.on_load is not None:
             self.on_load(self.error)
 
@@ -538,7 +553,8 @@ class ImageView(look.StateOption, tk.Frame):
 
     @property
     def zoom(self) -> float:
-        """Screen pixels for one pixel of the picture. Setting it keeps the middle of the view in place."""
+        """Screen pixels for one pixel of the picture. Setting it keeps the middle of the view in place. A zoom that is
+        set while a file loads is used, and reported, when the picture is there."""
         return self._zoom
 
     @zoom.setter
@@ -576,6 +592,7 @@ class ImageView(look.StateOption, tk.Frame):
 
     def _set_zoom(self, zoom: float, at: tuple[int, int] | None = None) -> None:
         if self.picture is None:
+            self._untold = self._untold or zoom != self._zoom
             self._zoom = zoom
             return
         x, y = at if at is not None else (self._view[0] / 2, self._view[1] / 2)
