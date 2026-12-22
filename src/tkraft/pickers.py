@@ -76,14 +76,9 @@ def add_months(day: datetime.date, months: int) -> datetime.date:
 def month_grid(year: int, month: int, first_weekday: int) -> list[datetime.date]:
     """The 42 days (six weeks) shown for a month, starting on ``first_weekday`` (0 is Monday)."""
     first = datetime.date(year, month, 1)
-    start = first - datetime.timedelta(days=(first.weekday() - first_weekday) % 7)
-    days: list[datetime.date] = []
-    for offset in range(42):
-        try:
-            days.append(start + datetime.timedelta(days=offset))
-        except OverflowError:
-            days.append(days[-1])
-    return days
+    start = first.toordinal() - (first.weekday() - first_weekday) % 7
+    lowest, highest = datetime.date.min.toordinal(), datetime.date.max.toordinal()
+    return [datetime.date.fromordinal(min(max(start + offset, lowest), highest)) for offset in range(42)]  # no days outside the calendar
 
 
 def _check_weekday(value: int) -> int:

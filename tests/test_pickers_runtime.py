@@ -449,3 +449,11 @@ def test_it_works_with_the_value_helpers(screen: tk.Tk) -> None:
     assert tkrad_value.read(box) == "Grape"
     box.set_enabled(False)
     assert str(box.entry.cget("state")) == "disabled"
+
+
+def test_the_first_and_last_months_of_the_calendar_can_be_shown(tk_root: tk.Tk) -> None:
+    for day in (datetime.date.min, datetime.date.max):
+        for first_weekday in range(7):
+            month = MonthCalendar(tk_root, value=day, first_weekday=first_weekday)
+            assert month.value == day
+            assert len(month_grid(day.year, day.month, first_weekday)) == 42
