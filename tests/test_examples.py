@@ -128,3 +128,13 @@ def test_the_workbench_opens_checks_saves_and_runs_a_file(tk_root: tk.Tk, tmp_pa
     bench.preview()
     tk_root.update()
     assert errors == []
+
+
+@pytest.mark.parametrize("mode", ["plain", "dark"])
+def test_the_ordinary_ttk_program_runs_with_and_without_the_theme(mode: str, tk_root: tk.Tk) -> None:
+    program = runpy.run_path(str(EXAMPLES / "before_after.py"), run_name="example")
+    if mode != "plain":
+        program["theme"].attach(tk_root, {"mode": mode})
+    program["build"](tk_root)
+    tk_root.update()
+    assert tk_root.express.get() is True and tk_root.speed.get() == "week"

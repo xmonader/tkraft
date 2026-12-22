@@ -201,7 +201,7 @@ class Workbench:
     def show_page(self) -> None:
         page = self.page
         self.app.title = f"{page.path.name}, Workbench" if page else "Workbench"
-        self.where.text = str(page.path if page else self.folder)
+        self.where.text = str(page.path.relative_to(self.folder.parent) if page else self.folder)
         self.app.modified = bool(page and page.modified)
         self.show_place()
         self.check()
