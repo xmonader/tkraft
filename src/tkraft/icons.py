@@ -170,6 +170,13 @@ ICONS: dict[str, tuple[str, list[Op]]] = {
     "eye": ("view show visible preview", [E(12, 12, 9.5, 5.5), C(12, 12, 2.5)]),
     "pin": ("keep fixed stay hold", [L(7.5, 4, 16.5, 4), P(9.5, 4, 14.5, 4, 14.5, 10.5, 18, 15, 6, 15, 9.5, 10.5), L(12, 15, 12, 21)]),
     "pin_off": ("unpin auto hide loose", [L(20, 7.5, 20, 16.5), P(20, 9.5, 20, 14.5, 13.5, 14.5, 9, 18, 9, 6, 13.5, 9.5), L(9, 12, 3, 12)]),
+    "zoom_in": ("magnify larger enlarge plus", [C(10.5, 10.5, 6.5), L(15.3, 15.3, 20, 20), L(10.5, 7.5, 10.5, 13.5), L(7.5, 10.5, 13.5, 10.5)]),
+    "zoom_out": ("magnify smaller reduce minus", [C(10.5, 10.5, 6.5), L(15.3, 15.3, 20, 20), L(7.5, 10.5, 13.5, 10.5)]),
+    "fit": ("whole window expand fullscreen maximize", [L(4, 9, 4, 4, 9, 4), L(15, 4, 20, 4, 20, 9), L(20, 15, 20, 20, 15, 20), L(9, 20, 4, 20, 4, 15)]),
+    "rotate_left": ("turn anticlockwise counterclockwise", [A(12, 12.5, 7.5, 215, 500), L(4.5, 4, 4.5, 9.5, 10, 9.5)]),
+    "rotate_right": ("turn clockwise", [A(12, 12.5, 7.5, 40, 325), L(19.5, 4, 19.5, 9.5, 14, 9.5)]),
+    "mirror": ("flip horizontal reflect", [L(12, 4, 12, 20), P(9, 7, 9, 17, 3, 17), F(15, 7, 15, 17, 21, 17)]),
+    "pipette": ("dropper eyedropper pick colour color", [P(4, 20, 4.8, 16.2, 13, 8, 16, 11, 7.8, 19.2), L(11.5, 6.5, 17.5, 12.5), P(14.5, 9.5, 18, 4, 20, 6)]),
 }
 
 

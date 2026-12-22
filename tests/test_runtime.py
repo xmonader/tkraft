@@ -1,11 +1,11 @@
 import time
 import tkinter as tk
-from tkinter import colorchooser, filedialog, messagebox
+from tkinter import filedialog, messagebox
 from tkinter import font as tkfont
 
 import pytest
 
-from tkraft import runtime
+from tkraft import choosers
 from tkraft.runtime import (
     ColorDialog,
     FontDialog,
@@ -152,22 +152,29 @@ def test_file_dialog_rejects_malformed_filetypes(tk_root: tk.Tk) -> None:
         OpenDialog(tk_root, filetypes=["no separator"]).execute()
 
 
-def test_color_dialog_returns_hex_or_none(
-    tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    calls: list[dict] = []
-    answers = iter([((1, 2, 3), "#010203"), (None, None)])
+def drive(root: tk.Tk, act) -> None:
+    """Run ``act(window)`` on the next colour or font dialog that opens."""
+    def look_for() -> None:
+        found = [child for child in root.winfo_children() if isinstance(child, choosers._Window) and child.winfo_viewable()]
+        act(found[0]) if found else root.after(20, look_for)
 
-    def fake(**options):
-        calls.append(options)
-        return next(answers)
+    root.after(20, look_for)
 
-    monkeypatch.setattr(colorchooser, "askcolor", fake)
+
+def test_color_dialog_returns_hex_or_none(tk_root: tk.Tk) -> None:
     dialog = ColorDialog(tk_root, title="Tint", initialcolor="#ff0000")
+    seen: list[tuple[str, str]] = []
 
+    def choose(window) -> None:
+        seen.append((window.title(), window.colour))
+        window.hex.variable.set("#010203")
+        window.accept()
+
+    drive(tk_root, choose)
     assert dialog.execute() == "#010203"
+    drive(tk_root, lambda window: window.cancel())
     assert dialog.execute() is None
-    assert calls[0] == {"parent": tk_root, "title": "Tint", "color": "#ff0000"}
+    assert seen == [("Tint", "#ff0000")]
 
 
 @pytest.mark.parametrize("kind", MessageBox.TYPES)
@@ -216,59 +223,33 @@ def test_message_box_shows_real_tk_dialog_arguments(tk_root: tk.Tk) -> None:
     assert captured["message"] == "42" and captured["type"] == "retrycancel"
 
 
-def test_font_dialog_uses_tk_fontchooser_and_returns_font_tuple(tk_root: tk.Tk) -> None:
-    dialog = FontDialog(tk_root, title="Pick font", initialfont="Helvetica 12 bold")
-    assert dialog._fontchooser_available()
+def test_font_dialog_returns_font_tuple(tk_root: tk.Tk) -> None:
+    def choose(window) -> None:
+        assert window.title() == "Pick font" and window.value()[1:] == (12, "bold")
+        window.styles.rows.step(2)
+        window.size_field.variable.set("14")
+        window.accept()
 
-    def choose() -> None:
-        command = str(tk_root.tk.call("tk", "fontchooser", "configure", "-command"))
-        tk_root.tk.call(command, "{DejaVu Sans} 14 bold italic")
-        tk_root.tk.call("tk", "fontchooser", "hide")
-
-    tk_root.after(200, choose)
-    assert dialog.execute() == ("DejaVu Sans", 14, "bold", "italic")
+    drive(tk_root, choose)
+    family, *rest = FontDialog(tk_root, title="Pick font", initialfont="Helvetica 12 bold").execute()
+    assert rest == [14, "bold", "italic"]
+    assert family == tkfont.Font(tk_root, font="Helvetica 12").actual("family")
 
 
-def test_font_dialog_returns_none_when_chooser_is_dismissed(tk_root: tk.Tk) -> None:
-    tk_root.after(200, lambda: tk_root.tk.call("tk", "fontchooser", "hide"))
+def test_font_dialog_returns_none_when_it_is_dismissed(tk_root: tk.Tk) -> None:
+    drive(tk_root, lambda window: window.cancel())
     assert FontDialog(tk_root).execute() is None
 
 
-def test_font_dialog_falls_back_to_family_picker_without_fontchooser(
-    tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(FontDialog, "_fontchooser_available", lambda self: False)
-    tk_root.deiconify()
-    tk_root.update()
+def test_font_dialog_chooses_from_the_installed_families(tk_root: tk.Tk) -> None:
+    def choose(window) -> None:
+        window.list.rows.step(-10_000)
+        window.accept()
 
-    def drive() -> None:
-        picker = next(
-            child for child in tk_root.winfo_children() if isinstance(child, runtime._FontPicker)
-        )
-        picker.listbox.selection_clear(0, "end")
-        picker.listbox.selection_set(0)
-        picker._family_selected()
-        picker.size.set(18)
-        picker.bold.set(True)
-        picker.accept()
-
-    tk_root.after(200, drive)
-    result = FontDialog(tk_root, initialfont="Helvetica 9").execute()
-
-    family = sorted(set(tkfont.families(tk_root)))[0]
-    assert result == (family, 18, "bold")
+    drive(tk_root, choose)
+    assert FontDialog(tk_root, initialfont="Helvetica 9").execute() == (choosers.font_families(tk_root)[0], 9)
 
 
-def test_font_picker_cancel_returns_none(
-    tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(FontDialog, "_fontchooser_available", lambda self: False)
-    tk_root.deiconify()
-    tk_root.update()
-    tk_root.after(
-        200,
-        lambda: next(
-            child for child in tk_root.winfo_children() if isinstance(child, runtime._FontPicker)
-        ).destroy(),
-    )
+def test_font_dialog_opens_with_an_unusable_font_and_ends_when_destroyed(tk_root: tk.Tk) -> None:
+    drive(tk_root, lambda window: window.destroy())
     assert FontDialog(tk_root, initialfont="no such font ???").execute() is None

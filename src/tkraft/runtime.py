@@ -5,11 +5,10 @@ import re
 import sqlite3
 import sys
 import tkinter as tk
-from tkinter import colorchooser, filedialog, messagebox, ttk
-from tkinter import font as tkfont
+from tkinter import filedialog, messagebox, ttk
 from urllib.parse import quote
 
-from . import icons, look, paint
+from . import choosers, icons, look, paint
 from .tooltip import Tooltip
 
 __all__ = [
@@ -182,21 +181,11 @@ class ColorDialog:
         self.initialcolor = initialcolor
 
     def execute(self):
-        options = {"parent": self.master}
-        if self.title:
-            options["title"] = self.title
-        if self.initialcolor:
-            options["color"] = self.initialcolor
-        color = colorchooser.askcolor(**options)[1]
-        return str(color) if color else None
+        return choosers.ColorDialog(self.master, self.title, self.initialcolor).execute()
 
 
 class FontDialog:
-    """Ask for a font with ``execute()``; returns ``(family, size, *styles)`` or None.
-
-    Uses Tk's own ``tk fontchooser`` (Tk 8.6) and falls back to a small dialog
-    listing the installed font families when it is not available.
-    """
+    """Ask for a font with ``execute()``; returns ``(family, size, *styles)`` or None."""
 
     def __init__(self, master, title="Choose font", initialfont=""):
         self.master = master
@@ -204,136 +193,7 @@ class FontDialog:
         self.initialfont = initialfont
 
     def execute(self):
-        if self._fontchooser_available():
-            return self._execute_fontchooser()
-        picker = _FontPicker(self.master, self.title, self.initialfont)
-        return picker.ask()
-
-    def _fontchooser_available(self):
-        try:
-            self.master.tk.call("tk", "fontchooser", "configure")
-        except tk.TclError:
-            return False
-        return True
-
-    def _execute_fontchooser(self):
-        master = self.master
-        call = master.tk.call
-        toplevel = master.winfo_toplevel()
-        chosen = []
-        finished = tk.BooleanVar(master, value=False)
-        # Tk does not end wait_variable when the window goes away. A child is destroyed with it, and
-        # unlike a binding on the window itself it can be removed without touching other bindings.
-        guard = tk.Frame(master)
-        guard.bind("<Destroy>", lambda _event: finished.set(True))
-
-        def font_chosen(description):
-            parts = master.tk.splitlist(description)
-            if len(parts) >= 2:
-                chosen.append((parts[0], int(float(parts[1])), *parts[2:]))
-
-        def visibility_changed(_event):
-            if not int(call("tk", "fontchooser", "configure", "-visible")):
-                finished.set(True)
-
-        command = master.register(font_chosen)
-        options = ["-parent", toplevel, "-command", command]
-        if self.title:
-            options += ["-title", self.title]
-        if self.initialfont:
-            options += ["-font", self.initialfont]
-        call("tk", "fontchooser", "configure", *options)
-        binding = toplevel.bind("<<TkFontchooserVisibility>>", visibility_changed, add="+")
-        try:
-            call("tk", "fontchooser", "show")
-            master.wait_variable(finished)
-        except tk.TclError:
-            return None  # the window was destroyed while the chooser was open
-        finally:
-            try:
-                guard.destroy()
-                toplevel.unbind("<<TkFontchooserVisibility>>", binding)
-                master.deletecommand(command)
-            except tk.TclError:
-                pass
-        return chosen[-1] if chosen else None
-
-
-class _FontPicker(tk.Toplevel):
-    """Modal font dialog: family list, size, bold and italic, with a preview."""
-
-    def __init__(self, master, title, initialfont):
-        super().__init__(master)
-        self.title(title or "Choose font")
-        self.transient(master.winfo_toplevel())
-        self.result = None
-        families = sorted(set(tkfont.families(master)))
-        try:
-            start = tkfont.Font(master, font=initialfont) if initialfont else None
-        except tk.TclError:
-            start = None  # an unusable initial font falls back to the default font
-        actual = (start or tkfont.nametofont("TkDefaultFont", master)).actual()
-        self.families = families
-        self.family = tk.StringVar(self, actual["family"])
-        self.size = tk.IntVar(self, abs(int(actual["size"])) or 10)
-        self.bold = tk.BooleanVar(self, actual["weight"] == "bold")
-        self.italic = tk.BooleanVar(self, actual["slant"] == "italic")
-        frame = ttk.Frame(self, padding=10)
-        frame.pack(fill="both", expand=True)
-        self.listbox = tk.Listbox(frame, height=10, exportselection=False)
-        for name in families:
-            self.listbox.insert("end", name)
-        self.listbox.grid(row=0, column=0, rowspan=4, sticky="nsew")
-        self.listbox.bind("<<ListboxSelect>>", lambda _event: self._family_selected())
-        ttk.Spinbox(frame, from_=1, to=200, textvariable=self.size, width=5).grid(
-            row=0, column=1, padx=8, sticky="n"
-        )
-        ttk.Checkbutton(frame, text="Bold", variable=self.bold).grid(row=1, column=1, sticky="w")
-        ttk.Checkbutton(frame, text="Italic", variable=self.italic).grid(row=2, column=1, sticky="w")
-        self.preview = ttk.Label(frame, text="AaBbYyZz 0123")
-        self.preview.grid(row=4, column=0, columnspan=2, pady=8)
-        buttons = ttk.Frame(frame)
-        buttons.grid(row=5, column=0, columnspan=2, sticky="e")
-        ttk.Button(buttons, text="OK", command=self.accept).pack(side="left", padx=4)
-        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="left")
-        for variable in (self.family, self.size, self.bold, self.italic):
-            variable.trace_add("write", lambda *_args: self._update_preview())
-        if actual["family"] in families:
-            index = families.index(actual["family"])
-            self.listbox.selection_set(index)
-            self.listbox.see(index)
-        self._update_preview()
-        self.bind("<Escape>", lambda _event: self.destroy())
-        self.protocol("WM_DELETE_WINDOW", self.destroy)
-
-    def _family_selected(self):
-        selection = self.listbox.curselection()
-        if selection:
-            self.family.set(self.families[selection[0]])
-
-    def _font(self):
-        try:
-            size = int(self.size.get())
-        except (tk.TclError, ValueError):
-            size = 10
-        styles = [name for name, flag in (("bold", self.bold), ("italic", self.italic)) if flag.get()]
-        return (self.family.get(), max(1, size), *styles)
-
-    def _update_preview(self):
-        self.preview.configure(font=self._font())
-
-    def accept(self):
-        self.result = self._font()
-        self.destroy()
-
-    def ask(self):
-        try:
-            self.wait_visibility()
-            self.grab_set()
-            self.wait_window(self)
-        except tk.TclError:
-            pass  # closed before it was ever shown
-        return self.result
+        return choosers.FontDialog(self.master, self.title, self.initialfont).execute()
 
 
 class MessageBox:

@@ -183,27 +183,18 @@ def test_leaving_a_cell_unchanged_keeps_null(tk_root: tk.Tk, source) -> None:
     assert data.rows == [(1, "x")]
 
 
-def test_the_font_dialog_returns_when_its_window_is_destroyed(tk_root: tk.Tk, monkeypatch) -> None:
-    waiting, rescued = [], []
-
-    class Recorded(tk.BooleanVar):
-        def __init__(self, *args, **kwargs) -> None:
-            super().__init__(*args, **kwargs)
-            waiting.append(self)
+def test_the_font_dialog_returns_when_its_window_is_destroyed(tk_root: tk.Tk) -> None:
+    rescued = []
 
     def rescue() -> None:
         rescued.append(True)
-        for variable in waiting:
-            variable.set(True)
+        for child in tk_root.winfo_children():
+            child.destroy()
 
-    monkeypatch.setattr(runtime.tk, "BooleanVar", Recorded)
     window = tk.Toplevel(tk_root)
-    dialog = runtime.FontDialog(window)
-    if not dialog._fontchooser_available():
-        pytest.skip("this Tk has no font chooser")
     tk_root.after(50, window.destroy)
     job = tk_root.after(int(GIVE_UP * 1000), rescue)
-    assert dialog.execute() is None
+    assert runtime.FontDialog(window).execute() is None
     tk_root.after_cancel(job)
     assert not rescued
 
