@@ -187,7 +187,7 @@ class _MenuPanel(ctl.Control):
             quiet = ink if item.danger or not item.enabled else palette["text_muted"]
             left, glyph = side, self.px(16)
             if self._lead:
-                name = "check" if item.checked is not None and item.on else item.icon if item.checked is None else ""
+                name = "check" if item.checked is not None and item.on else item.icon
                 if name:
                     colour = palette["accent"] if name == "check" and item.checked is not None and item.enabled else quiet
                     self.stamp(icons.image(self, name, glyph, colour), left, middle - glyph / 2)
@@ -1064,6 +1064,9 @@ class Toolbar(tk.Frame):
                 widget.place(x=x, rely=0.5, anchor="w")  # type: ignore[union-attr]
             x += wide + gap
         if self.hidden:
+            able = "normal" if any(button.enabled for button in self.hidden) else "disabled"
+            if self.more.state != able:
+                self.more.configure(state=able)
             self.more.place(relx=1, x=-side, rely=0.5, anchor="e")
         else:
             self.menu.close()
@@ -1085,7 +1088,7 @@ class Toolbar(tk.Frame):
     def _show_more(self) -> None:
         def entry(button: _ToolButton) -> MenuItem:
             name = button.text or button.hint or button.icon.replace("_", " ").capitalize()  # type: ignore[attr-defined]
-            return MenuItem(name, button.invoke, icon="" if button.toggles else button.icon,
+            return MenuItem(name, button.invoke, icon=button.icon,
                             checked=button.checked if button.toggles else None, enabled=button.enabled)
 
         if self.menu.is_open:

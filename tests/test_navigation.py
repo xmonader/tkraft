@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from tkraft import look, overlay, theme, tooltip
+from tkraft import look, navigation, overlay, theme, tooltip
 from tkraft.navigation import (
     Command,
     CommandPalette,
@@ -236,6 +236,36 @@ def test_a_toggle_reports_its_state_from_the_bar_and_from_the_menu(window: tk.Tk
     assert bar.menu.items[0].checked is False
     bar.menu._choose(bar.menu._levels[0][1], 0)
     assert seen == [False, True] and toggle.checked
+
+
+def test_a_toggle_that_is_off_keeps_its_icon_in_the_menu(window: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    drawn: list[str] = []
+    real = navigation.icons.image
+    monkeypatch.setattr(navigation.icons, "image", lambda widget, name, *rest: drawn.append(name) or real(widget, name, *rest))
+    bar = Toolbar(window)
+    star = bar.add_toggle("star", "Starred")
+    bar.place(x=0, y=0, width=60)
+    pump(window, lambda: bar.more.winfo_ismapped())
+    for on, expected in ((False, "star"), (True, "check")):
+        star.checked = on
+        window.update()
+        drawn.clear()
+        bar._show_more()
+        window.update()
+        assert expected in drawn
+        bar.menu.close()
+
+
+def test_the_dots_of_a_toolbar_are_disabled_with_everything_behind_them(window: tk.Tk) -> None:
+    bar, buttons, _ = toolbar(window, 60)
+    pump(window, lambda: len(bar.hidden) == len(buttons))
+    for button in buttons:
+        button.configure(state="disabled")
+    pump(window, lambda: not bar.more.enabled)
+    assert not bar.more.enabled
+    buttons[1].configure(state="normal")
+    pump(window, lambda: bar.more.enabled)
+    assert bar.more.enabled
 
 
 def test_the_toolbar_has_one_tab_stop_and_arrow_keys(window: tk.Tk) -> None:
