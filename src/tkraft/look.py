@@ -288,10 +288,29 @@ def trace(widget: tk.Misc, variable: tk.Variable, callback: Callable[[], Any]) -
     widget.bind("<Destroy>", forget, add="+")
 
 
+def _wait_for_theme(widget: tk.Misc, callback: Callable[[], None]) -> None:
+    root = widget._root()
+    waiting: list[Callable[[], None]] = root.__dict__.setdefault("_tkrad_waiting", [])
+
+    def attached() -> None:
+        if alive(widget):
+            follow(widget, callback)
+            later(widget, callback)
+
+    def forget(event: tk.Event) -> None:
+        if event.widget is widget and attached in waiting:
+            waiting.remove(attached)
+
+    waiting.append(attached)
+    widget.bind("<Destroy>", forget, add="+")
+
+
 def follow(widget: tk.Misc, callback: Callable[[], None]) -> None:
-    """Call ``callback`` when the theme's appearance changes, for as long as ``widget`` exists."""
+    """Call ``callback`` when the theme's appearance changes, for as long as ``widget`` exists. Without a theme the widget
+    waits for one: ``theme.attach`` calls everything that waits."""
     theme = theme_of(widget)
     if theme is None:
+        _wait_for_theme(widget, callback)
         return
 
     def changed(_appearance: str) -> None:

@@ -930,6 +930,10 @@ def attach(window: tk.Misc, config: dict[str, Any] | None = None) -> Theme:
         return existing
     theme = Theme(root, config)
     root._tkrad_theme = theme  # type: ignore[attr-defined]
+    waiting = root.__dict__.pop("_tkrad_waiting", [])  # what was made before there was a theme: see look.follow
+    for join in list(waiting):
+        join()
+    waiting.clear()
     return theme
 
 

@@ -81,3 +81,20 @@ def test_a_vertical_slider_is_twice_as_wide_at_double_density(window: tk.Tk, mon
     before = int(sliders.RangeSlider(window, orient="vertical").cget("width"))
     monkeypatch.setattr(theme.get(window), "scale", 2 * theme.get(window).scale)
     assert abs(int(sliders.RangeSlider(window, orient="vertical").cget("width")) - 2 * before) <= 1
+
+
+def test_components_made_before_the_theme_follow_it(tk_root: tk.Tk) -> None:
+    switch, field, gone = buttons.Switch(tk_root, text="Wi-Fi"), search.SearchBox(tk_root), buttons.Switch(tk_root)
+    drawn: list[str] = []
+    look.follow(switch, lambda: drawn.append(look.colours(switch)["surface"]))
+    waiting = list(getattr(tk_root, "_tkrad_waiting", []))
+    gone.destroy()
+    left = list(getattr(tk_root, "_tkrad_waiting", []))
+    shades = []
+    for mode in ("dark", "light"):
+        theme.attach(tk_root, {"mode": mode}).set_mode(mode)
+        tk_root.update()
+        shades.append(look.colours(tk_root)["surface"])
+        assert drawn and drawn[-1] == shades[-1] and field.entry.cget("background") == shades[-1]
+    assert shades[0] != shades[1] and len(left) < len(waiting), "a destroyed widget does not wait"
+    assert not hasattr(tk_root, "_tkrad_waiting")
