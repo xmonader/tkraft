@@ -14,21 +14,27 @@ sys.path.insert(0, str(ROOT / "src"))
 import tkraft
 from tkraft import (
     buttons,
+    cards,
     chart,
     codeview,
     dialogs,
     duallist,
+    feedback,
     fields,
     indicators,
     look,
     markdown,
+    navigation,
     pages,
     pickers,
+    press,
     propgrid,
     search,
+    slider,
     sliders,
     theme,
     toast,
+    toggles,
     tooltip,
 )
 
@@ -76,6 +82,7 @@ def exercise_widgets(root: tk.Tk) -> None:
     chart.Chart(more, width=320, height=180).pack()
     pages.Wizard(more).pack(fill="both", expand=True)
 
+    exercise_modern_components(root, notebook)
     root.update()
     colours = look.colours(root)
     assert colours["surface"].startswith("#")
@@ -86,6 +93,41 @@ def exercise_widgets(root: tk.Tk) -> None:
     assert dialog.prompt == "Name:"
     notebook.close(more)
     root.update()
+
+
+def exercise_modern_components(root: tk.Tk, notebook: pages.DocumentTabs) -> None:
+    """Use the cards, inputs and navigation by their public calls and check what comes back."""
+    page = tk.Frame(notebook)
+    notebook.add(page, "Modern")
+    card = cards.Card(page, title="Report")
+    card.pack(fill="both", expand=True)
+    pressed: list[str] = []
+    press.Button(card.body, "Save", lambda: pressed.append("save"), kind="accent", icon="check").pack()
+    card.body.winfo_children()[-1].invoke()
+    agree = toggles.Checkbox(card.body, "I agree")
+    agree.pack()
+    agree.toggle()
+    volume = slider.Slider(card.body, 0, 100, 40)
+    volume.pack()
+    volume.value = 75
+    try:
+        volume.value = 250
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a slider took a value outside its range")
+    progress = feedback.ProgressBar(card.body, 30)
+    progress.pack(fill="x")
+    pager = navigation.Pagination(card.body, total=95, page_size=10)
+    pager.pack()
+    drawer = navigation.Drawer(root, title="Details", animated=False)
+    drawer.open()
+    root.update()
+    assert pressed == ["save"] and agree.checked and volume.value == 75 and progress.value == 30
+    assert drawer.is_open
+    drawer.close()
+    root.update()
+    assert not drawer.is_open
 
 
 def main() -> None:

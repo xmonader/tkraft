@@ -10,52 +10,68 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import tkinter as tk
 from tkinter import ttk
+from typing import Any
 
+from tkraft import cards, feedback, press, tasks, theme
 from tkraft import logging as tlog
-from tkraft import tasks, theme
 
-root = tk.Tk()
-root.title("TKraft responsive demo")
-root.geometry("520x360")
-theme.attach(root, {"mode": "system"})
-
-progress = ttk.Progressbar(root, maximum=100)
-progress.pack(fill="x", padx=12, pady=8)
-
-status = ttk.Label(root, text="Idle")
-status.pack(anchor="w", padx=12)
-
-logger = tlog.Logger(root, name="demo", level="INFO")
-viewer = tlog.LogViewer(root, logger_name="demo", max_lines=200)
-viewer.pack(fill="both", expand=True, padx=12, pady=8)
-
-task = tasks.BackgroundTask(root, name="worker", busy_cursor=True)
+STEPS = 20
 
 
-def work(run) -> str:
-    for step in range(1, 21):
-        run.check()
+def work(run: Any, logger: tlog.Logger) -> str:
+    """Runs on a worker thread; ``run`` carries the progress to the window."""
+    for step in range(1, STEPS + 1):
+        run.check()  # ends the work here when it was cancelled
         run.sleep(0.1)
-        run.progress(step * 5, f"step {step}/20")
+        run.progress(step, f"Step {step} of {STEPS}")
         logger.info(f"completed step {step}")
-    return "done"
+    return "every step is done"
 
 
-task.work = work
-task.progress = lambda run, value, message="": (progress.config(value=value), status.config(text=message))
-task.done = lambda run, result: (status.config(text=f"Finished: {result}"), logger.info("finished"))
-task.error = lambda run, error: (status.config(text=f"Error: {error}"), logger.error(str(error)))
-task.cancelled = lambda run: (status.config(text="Cancelled"), logger.info("cancelled"))
+def main() -> None:
+    root = tk.Tk()
+    root.title("TKraft background work")
+    kit = theme.attach(root, {"mode": "system"})
+    root.geometry(kit.size(720, 480))
+    px = kit.px
 
+    card = cards.Card(root, title="Background work", subtitle="The window stays responsive while a thread works")
+    card.pack(fill="both", expand=True, padx=px(8), pady=px(8))
+    bar = ttk.Frame(card.body, style="Surface.TFrame")
+    bar.pack(fill="x")
+    status = ttk.Label(bar, text="Idle", style="Muted.TLabel")
+    status.pack(side="left")
+    progress = feedback.ProgressBar(card.body, 0, maximum=STEPS)
+    progress.pack(fill="x", pady=px(12))
 
-def start() -> None:
-    if task.running:
-        task.cancel()
-    else:
-        progress.config(value=0)
+    logger = tlog.Logger(root, name="demo", level="INFO")
+    tlog.LogViewer(card.body, logger_name="demo", max_lines=200).pack(fill="both", expand=True)
+
+    task = tasks.BackgroundTask(root, name="worker", busy_cursor=True)
+    task.work = lambda run: work(run, logger)
+
+    def start() -> None:
+        progress.value = 0
         task.start()
 
+    run_button = press.Button(bar, "Start", start, kind="accent", icon="play")
+    run_button.pack(side="right")
+    press.Button(bar, "Cancel", task.cancel).pack(side="right", padx=px(8))
 
-ttk.Button(root, text="Start / Cancel", command=start).pack(pady=6)
+    def moved(_run: Any, value: float, message: str = "") -> None:
+        progress.value = value
+        status.configure(text=message)
 
-root.mainloop()
+    def ended(text: str) -> None:
+        status.configure(text=text)
+        logger.info(text)
+
+    task.progress = moved
+    task.done = lambda _run, result: ended(f"Finished: {result}")
+    task.error = lambda _run, error: ended(f"Failed: {error}")
+    task.cancelled = lambda _run: ended("Cancelled")
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

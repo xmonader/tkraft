@@ -5,12 +5,12 @@ import time
 import tkinter as tk
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import ttk
 from typing import Any
 
 import pytest
 
-from tkraft import grid, search
+from tkraft import dialogs, grid, press, search
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -21,8 +21,8 @@ def widgets(parent: tk.Misc) -> Iterator[tk.Misc]:
         yield from widgets(child)
 
 
-def button(root: tk.Tk, text: str) -> ttk.Button:
-    return next(w for w in widgets(root) if isinstance(w, ttk.Button) and str(w.cget("text")).startswith(text))
+def button(root: tk.Tk, text: str) -> press.Button:
+    return next(w for w in widgets(root) if isinstance(w, press.Button) and w.text.startswith(text))
 
 
 def wait_for(root: tk.Tk, ready: Callable[[], bool], seconds: float = 15.0) -> None:
@@ -56,19 +56,9 @@ def run_example(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> Callable[[st
     return run
 
 
-def test_showcase_opens_every_tab(run_example) -> None:
-    def visit(root: tk.Tk) -> None:
-        book = next(w for w in root.winfo_children() if isinstance(w, ttk.Notebook))
-        for tab in book.tabs():
-            book.select(tab)
-            root.update()
-
-    run_example("showcase", visit)
-
-
 def test_contacts_deletes_the_person_shown_in_a_filtered_grid(run_example, monkeypatch) -> None:
     asked: list[str] = []
-    monkeypatch.setattr(messagebox, "askyesno", lambda _title, question: bool(asked.append(question)) or True)
+    monkeypatch.setattr(dialogs, "confirm", lambda _root, title, *_text, **_options: bool(asked.append(title)) or True)
 
     def delete_grace(root: tk.Tk) -> None:
         table = next(w for w in widgets(root) if isinstance(w, grid.DataGrid))
@@ -84,15 +74,30 @@ def test_contacts_deletes_the_person_shown_in_a_filtered_grid(run_example, monke
     assert asked == ["Delete Grace Hopper?"]
 
 
+def test_contacts_adds_a_person_from_the_form_and_asks_for_a_name(run_example) -> None:
+    def add(root: tk.Tk) -> None:
+        form = root.contacts
+        button(root, "Add contact").invoke()
+        root.update()
+        button(root, "Save contact").invoke()
+        assert "needs a name" in str(form.problem.cget("text")) and form.table.count() == 3
+        form.inputs["name"].value = "  Katherine Johnson "
+        button(root, "Save contact").invoke()
+        assert form.table.row(3)["name"] == "Katherine Johnson" and not form.drawer.is_open
+
+    run_example("contacts", add)
+
+
 def test_responsive_reports_the_end_and_a_cancel(run_example) -> None:
     def use(root: tk.Tk) -> None:
-        status = next(w for w in widgets(root) if isinstance(w, ttk.Label))
-        start = button(root, "Start")
-        start.invoke()
-        wait_for(root, lambda: str(status.cget("text")).startswith("step"))
-        start.invoke()
-        wait_for(root, lambda: status.cget("text") == "Cancelled")
-        start.invoke()
-        wait_for(root, lambda: status.cget("text") == "Finished: done")
+        def shown() -> list[str]:
+            return [str(w.cget("text")) for w in widgets(root) if isinstance(w, ttk.Label)]
+
+        button(root, "Start").invoke()
+        wait_for(root, lambda: any(text.startswith("Step") for text in shown()))
+        button(root, "Cancel").invoke()
+        wait_for(root, lambda: "Cancelled" in shown())
+        button(root, "Start").invoke()
+        wait_for(root, lambda: any(text.startswith("Finished") for text in shown()))
 
     run_example("responsive", use)

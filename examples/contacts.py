@@ -9,15 +9,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
-from tkraft import dialogs, model, search, theme, toast
+from tkraft import cards, dialogs, fields, look, model, navigation, press, search, theme, toast
 from tkraft import grid as datagrid
 
 COLUMNS = [
-    {"key": "name", "type": "text"},
-    {"key": "email", "type": "text"},
-    {"key": "phone", "type": "text"},
+    {"key": "name", "heading": "Name", "type": "text"},
+    {"key": "email", "heading": "Email", "type": "text"},
+    {"key": "phone", "heading": "Phone", "type": "text"},
 ]
 SEED = [
     {"name": "Ada Lovelace", "email": "ada@example.com", "phone": "+1 555 0101"},
@@ -26,34 +26,61 @@ SEED = [
 ]
 
 
+class ContactForm:
+    """A panel that slides in from the right with one field per column."""
+
+    def __init__(self, root: tk.Tk, table: model.TableModel, notifier: toast.Toast) -> None:
+        self.table, self.notifier = table, notifier
+        self.drawer = navigation.Drawer(root, title="New contact", size=340)
+        gap = look.px(root, 6)
+        self.inputs: dict[str, fields.LabeledEntry] = {}
+        for column in COLUMNS:
+            ttk.Label(self.drawer.body, text=column["heading"], style="Muted.TLabel").pack(anchor="w", pady=(2 * gap, gap))
+            entry = self.inputs[column["key"]] = fields.LabeledEntry(self.drawer.body)
+            entry.pack(fill="x")
+        self.problem = ttk.Label(self.drawer.body, style="Muted.TLabel")
+        self.problem.pack(anchor="w", pady=(gap, 0))
+        press.Button(self.drawer.body, "Save contact", self.save, kind="accent", icon="check").pack(anchor="e", pady=2 * gap)
+
+    def open(self) -> None:
+        for entry in self.inputs.values():
+            entry.value = ""
+        self.problem.configure(text="")
+        self.drawer.open()
+        self.inputs["name"].focus_set()
+
+    def save(self) -> None:
+        contact = {key: entry.value.strip() for key, entry in self.inputs.items()}
+        if not contact["name"]:
+            self.problem.configure(text="A contact needs a name.")
+            self.inputs["name"].focus_set()
+            return
+        self.table.append(contact)
+        self.drawer.close()
+        self.notifier.show(f"{contact['name']} was added", kind="success")
+
+
 def main() -> None:
     root = tk.Tk()
     root.title("TKraft contacts")
-    root.geometry("760x460")
-    theme.attach(root, {"mode": "system"})
-    root.columnconfigure(0, weight=1)
-    root.rowconfigure(1, weight=1)
+    kit = theme.attach(root, {"mode": "system"})
+    root.geometry(kit.size(900, 560))
+    px = kit.px
 
     table = model.TableModel(COLUMNS, SEED)
     notifier = toast.Toast(root)
+    form = ContactForm(root, table, notifier)
 
-    bar = ttk.Frame(root, padding=8)
-    bar.grid(row=0, column=0, sticky="ew")
+    card = cards.Card(root, title="Contacts", subtitle="Double-click a cell to edit it")
+    card.pack(fill="both", expand=True, padx=px(8), pady=px(8))
+    bar = ttk.Frame(card.body, style="Surface.TFrame")
+    bar.pack(fill="x", pady=(0, px(12)))
     finder = search.SearchBox(bar, placeholder="Search contacts", search_on="change")
-    finder.pack(side="left", padx=(0, 8))
-
-    def add_contact() -> None:
-        name = dialogs.InputDialog(root, title="New contact", prompt="Name:", required=True).execute()
-        if name is None:
-            return
-        email = dialogs.InputDialog(root, title="New contact", prompt="Email:").execute()
-        if email is None:
-            return
-        phone = dialogs.InputDialog(root, title="New contact", prompt="Phone:").execute()
-        if phone is None:
-            return
-        table.append({"name": name, "email": email, "phone": phone})
-        notifier.show("Contact added", kind="success")
+    finder.pack(side="left")
+    g = datagrid.DataGrid(card.body, model=table, editable=True)
+    status = ttk.Label(card.body, text="No contact is selected", style="Muted.TLabel")
+    status.pack(side="bottom", anchor="w", pady=(px(10), 0))
+    g.pack(fill="both", expand=True)
 
     def delete_contact() -> None:
         selected = list(g.selection)
@@ -61,32 +88,25 @@ def main() -> None:
             notifier.show("Select a row first", kind="warning")
             return
         index = g.view.source_index(selected[0])  # the grid may be sorted or filtered, the table is not
-        row = table.row(index)
-        if messagebox.askyesno("Delete", f"Delete {row['name']}?"):
+        name = table.row(index)["name"]
+        if dialogs.confirm(root, f"Delete {name}?", "The contact is removed from this list.", ok="Delete", danger=True):
             table.remove(index)
-            notifier.show("Contact deleted", kind="info")
+            notifier.show(f"{name} was deleted", kind="info")
 
-    ttk.Button(bar, text="Add", command=add_contact).pack(side="left", padx=4)
-    ttk.Button(bar, text="Delete", command=delete_contact).pack(side="left", padx=4)
+    press.Button(bar, "Add contact", form.open, kind="accent", icon="plus").pack(side="right", padx=(px(8), 0))
+    press.Button(bar, "Delete", delete_contact, icon="trash").pack(side="right")
 
-    g = datagrid.DataGrid(root, model=table, editable=True, filter_row=True)
-    g.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
-
-    status = ttk.Label(root, text="Double-click a cell to edit. Enter commits, Escape cancels.", padding=8)
-    status.grid(row=2, column=0, sticky="ew")
-
-    def on_select(indices) -> None:
-        if indices:
-            row = g.view.row(indices[0])
-            status.config(text=f"Selected: {row['name']} <{row['email']}>")
+    def on_select(indices: list[int]) -> None:
+        row = g.view.row(indices[0]) if indices else None
+        status.configure(text=f"{row['name']}, {row['email']}" if row else "No contact is selected")
 
     def on_search(text: str) -> None:
         needle = text.casefold()
-        g.set_filter(None if not needle else lambda record: needle in " ".join(str(record[key]) for key in ("name", "email", "phone")).casefold())
+        g.set_filter(None if not needle else lambda record: needle in " ".join(str(record[column["key"]]) for column in COLUMNS).casefold())
 
     g.on_select = on_select
     finder.on_search = on_search
-
+    root.contacts = form  # type: ignore[attr-defined]  # for scripts that drive the window
     root.mainloop()
 
 
