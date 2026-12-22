@@ -347,11 +347,19 @@ class Settings:
         except tk.TclError:
             return False
 
+    def _is_full_screen(self) -> bool:
+        try:
+            return bool(self.window.attributes("-fullscreen"))
+        except tk.TclError:
+            return False
+
     def _remember_window(self) -> None:
         window = self.window
         try:
             if not window.winfo_exists():
                 return
+            if self._is_full_screen():
+                return  # not a size to come back to
             maximised = self._is_maximised()
             if maximised and self._window_state:
                 self._window_state["state"] = "zoomed"  # keep the last normal place to come back to

@@ -310,3 +310,19 @@ def test_maximised_state_is_stored_and_the_normal_place_is_kept(tk_root: tk.Tk, 
     settings._remember_window()
     assert settings._window_state["state"] == "zoomed"
     assert (settings._window_state["width"], settings._window_state["height"]) == (normal["width"], normal["height"])
+
+
+def test_the_size_of_a_full_screen_is_not_remembered(tk_root: tk.Tk, config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tk_root.deiconify()
+    settings = s.Settings(tk_root, app_name="Max", keys=[], remember_window=True)
+    tk_root.geometry("300x200+50+60")
+    tk_root.update()
+    tk_root.update()
+    settings._remember_window()
+    normal = dict(settings._window_state)
+    real = tk_root.attributes
+    monkeypatch.setattr(tk_root, "attributes", lambda *names: 1 if names == ("-fullscreen",) else real(*names))
+    tk_root.geometry("900x700+0+0")
+    tk_root.update()
+    settings._remember_window()
+    assert settings._window_state == normal
