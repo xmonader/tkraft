@@ -1,19 +1,22 @@
-.PHONY: build test lint clean
+.PHONY: build test lint clean verify
 
 PYTHON ?= python3
 RUFF ?= ruff
-PYTEST ?= pytest
+TESTS ?=
 XVFB ?= $(shell command -v xvfb-run || true)
 
 build:
-	$(PYTHON) -m compileall -q src tests
+	$(PYTHON) -m compileall -q src tests examples scripts
 
 test: build
-	PYTHONPATH=src $(if $(XVFB),$(XVFB) -a,) $(PYTEST) -q
+	$(PYTHON) scripts/run_tests.py $(TESTS)
 
 lint:
-	$(RUFF) check src tests
+	$(RUFF) check src tests examples scripts
 
 clean:
-	rm -rf .pytest_cache .ruff_cache build dist
-	find src tests -type d -name __pycache__ -prune -exec rm -rf {} +
+	rm -rf .pytest_cache .ruff_cache build dist *.egg-info src/*.egg-info
+	find src tests examples scripts -type d -name __pycache__ -prune -exec rm -rf {} +
+
+verify: build
+	PYTHONPATH=src $(if $(XVFB),$(XVFB) -a,) $(PYTHON) scripts/verify.py
