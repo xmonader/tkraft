@@ -470,11 +470,11 @@ class Gallery:
         editor = codeview.CodeEditor(area.central, value="def area(width, height):\n    return width * height\n\n\nprint(area(3, 4))\n")
         editor.pack(fill="both", expand=True)
         files = [{"id": name, "text": name, "parent": ""} for name in ("area.py", "notes.md", "tests")]
-        area.add("files", "Files", lambda body: tree.DataTree(body, nodes=files, outlined=False).pack(fill="both", expand=True), side="left", icon="folder", size=self.px(200))
-        area.add("object", "Properties", lambda body: propgrid.PropertyGrid(body, target={"name": "area.py", "lines": 5, "saved": True}).pack(fill="both", expand=True), side="right", icon="settings", size=self.px(260))
+        area.add("files", "Files", lambda body: tree.DataTree(body, nodes=files, outlined=False).pack(fill="both", expand=True), side="left", icon="folder", size=200)
+        area.add("object", "Properties", lambda body: propgrid.PropertyGrid(body, target={"name": "area.py", "lines": 5, "saved": True}).pack(fill="both", expand=True), side="right", icon="settings", size=260)
         for key, title, icon, text in (("output", "Output", "terminal", "12"), ("problems", "Problems", "warning", "No problems found")):
             area.add(key, title, lambda body, words=text: ttk.Label(body, text=words, style="Muted.TLabel", padding=self.px(12)).pack(anchor="nw"), side="bottom" if key == "output" else "tabs",
-                     beside=None if key == "output" else "output", icon=icon, size=self.px(130))
+                     beside=None if key == "output" else "output", icon=icon, size=130)
 
     def windows(self, page: ttk.Frame) -> None:
         body = self.card(page, "Menu bar and status bar", "They belong at the edges of a window; window.AppWindow puts them there")

@@ -1,0 +1,107 @@
+/* The top of the page is drawn the way Tk draws: its default grey, with bevelled edges. Everything below the
+   divider uses the colours of TKraft's own light and dark themes. */
+@font-face {
+  font-family: Recursive;
+  src: url(recursive.woff2) format("woff2");
+  font-weight: 300 1000;
+  font-display: swap;
+}
+:root {
+  --tk: #d9d9d9; --tk-light: #fff; --tk-shade: #828282; --tk-ink: #000; --tk-steel: #4a6984;
+  --window: #f6f7f9; --surface: #fff; --line: #dfe3ea; --ink: #161b26; --quiet: #545d6e;
+  --accent: #2563eb; --soft: #e5edfd; --word: #9333c9; --text: #1a7f37;
+  color-scheme: light;
+}
+:root[data-mode="dark"] {
+  --window: #111318; --surface: #1a1d24; --line: #2f343f; --ink: #e8ebf1; --quiet: #a3abba;
+  --accent: #73a4ff; --soft: #1d2c4b; --word: #d59bff; --text: #7fcf93;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode]) {
+    --window: #111318; --surface: #1a1d24; --line: #2f343f; --ink: #e8ebf1; --quiet: #a3abba;
+    --accent: #73a4ff; --soft: #1d2c4b; --word: #d59bff; --text: #7fcf93;
+    color-scheme: dark;
+  }
+  :root:not([data-mode]) img.light { display: none; }
+  :root:not([data-mode]) img.dark { display: block; }
+}
+img.dark, :root[data-mode="dark"] img.light { display: none; }
+:root[data-mode="dark"] img.dark { display: block; }
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--window); color: var(--ink); font: 400 1.0625rem/1.6 Recursive, system-ui, sans-serif; }
+img { display: block; max-width: 100%; height: auto; }
+a { color: var(--accent); text-underline-offset: .2em; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3 { margin: 0; line-height: 1.1; font-variation-settings: "CASL" 1; text-wrap: balance; }
+h2 { font-size: clamp(1.8rem, 3.4vw, 2.6rem); font-weight: 780; letter-spacing: -.015em; }
+h3 { font-size: 1.45rem; font-weight: 720; }
+p { max-width: 62ch; margin: .8rem 0 0; }
+pre { margin: 0; padding: 1.1rem 1.25rem; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+code { font: 400 .875rem/1.65 Recursive, monospace; font-variation-settings: "MONO" 1; }
+code :is(b, i, s) { font-weight: inherit; font-style: normal; text-decoration: none; }
+code b { color: var(--word); }
+code s { color: var(--text); }
+code i { color: var(--quiet); }
+code ins { display: inline-block; min-width: 100%; margin: 0 -.5rem; padding: 0 .5rem; background: var(--soft); border-radius: 5px; text-decoration: none; }
+
+/* the part that Tk drew */
+.hero { background: var(--tk); color: var(--tk-ink); padding: 0 max(1.25rem, calc((100vw - 78rem) / 2)) 3.5rem; display: grid; gap: 2rem 3.5rem; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; }
+.hero :focus-visible { outline-color: #000; }
+nav { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.6rem; padding: .9rem 0; }
+nav strong { margin-right: auto; font-size: 1.3rem; font-weight: 850; font-variation-settings: "CASL" 1; }
+nav a { color: inherit; text-decoration: none; }
+nav a:hover { text-decoration: underline; }
+.relief, #mode { display: inline-block; padding: .45rem 1.1rem; color: #000; background: var(--tk); border: 2px solid; border-color: var(--tk-light) var(--tk-shade) var(--tk-shade) var(--tk-light); font: inherit; text-decoration: none; cursor: pointer; }
+#mode[hidden] { display: none; }
+#mode { padding: .1rem .8rem; }
+.relief:hover, #mode:hover { background: #ececec; }
+.relief:active, #mode:active { border-color: var(--tk-shade) var(--tk-light) var(--tk-light) var(--tk-shade); }
+h1 { font-size: clamp(2.6rem, 5.4vw, 4.5rem); font-weight: 880; letter-spacing: -.03em; line-height: .98; }
+.pitch p { margin-top: 1.4rem; font-size: 1.125rem; }
+.pitch .actions { display: flex; flex-wrap: wrap; gap: .8rem; }
+.wipe { --cut: 50%; margin: 0; }
+.stage { position: relative; border: 1px solid var(--tk-shade); }
+.stage img { width: 100%; }
+.before { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--cut)) 0 0); }
+.stage input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
+.grip { position: absolute; top: -10px; bottom: -10px; left: var(--cut); width: 14px; margin-left: -7px; background: var(--tk); border: 2px solid; border-color: var(--tk-light) var(--tk-shade) var(--tk-shade) var(--tk-light); pointer-events: none; }
+.grip::after { content: ""; position: absolute; left: 50%; top: 50%; width: 38px; height: 26px; transform: translate(-50%, -50%); background: linear-gradient(90deg, transparent 47%, var(--tk-shade) 47% 50%, var(--tk-light) 50% 53%, transparent 53%), var(--tk); border: inherit; }
+.stage input:focus-visible ~ .grip { outline: 3px solid var(--tk-steel); }
+figcaption { margin-top: 1.2rem; font-size: .9375rem; }
+
+/* the part that TKraft draws */
+main { padding: 0 max(1.25rem, calc((100vw - 78rem) / 2)); }
+section { padding-top: clamp(4rem, 8vw, 6.5rem); }
+.lines { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2rem 3.5rem; align-items: center; }
+#start { align-items: start; }
+#start div pre { margin-top: .8rem; }
+.browser { margin-top: 2rem; }
+.tabs { display: none; }
+.panels { display: grid; gap: 4rem; }
+[role="tabpanel"], section { scroll-margin-top: 1rem; }
+.shot { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; }
+.about { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1.5rem 2.5rem; margin-top: 1.6rem; }
+.js .browser { display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 2rem; }
+.js .tabs { display: flex; flex-direction: column; align-self: start; gap: 2px; position: sticky; top: 1rem; }
+.js [role="tabpanel"][hidden] { display: none; }
+.tabs a { padding: .42rem .8rem; border-radius: 8px; color: var(--ink); text-decoration: none; }
+.tabs a:hover { background: var(--line); }
+.tabs a[aria-selected="true"] { background: var(--soft); color: var(--accent); font-weight: 620; }
+.bench img { margin-top: 2rem; border: 1px solid var(--line); border-radius: 12px; }
+footer { margin-top: 6rem; padding: 1.6rem max(1.25rem, calc((100vw - 78rem) / 2)) 2.4rem; border-top: 1px solid var(--line); color: var(--quiet); font-size: .9375rem; }
+footer p { margin: 0; }
+
+@media (max-width: 60rem) {
+  .hero, .lines, .about, .js .browser { grid-template-columns: minmax(0, 1fr); }
+  .js .tabs { flex-direction: row; overflow-x: auto; position: static; margin: 0 -1.25rem; padding: 4px 1.25rem; }
+  .tabs a { white-space: nowrap; }
+}
+@media (max-width: 40rem) {
+  nav { gap: .3rem 1.1rem; font-size: .9375rem; }
+  nav strong { width: 100%; }
+  code { font-size: .8125rem; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
