@@ -5,7 +5,7 @@
 
 Tk says that a text was modified, but not where. Work that should cost only the lines that changed needs the place, so
 the widget's Tcl command is replaced by one that passes everything on to it and reports insert, delete and replace, undo and redo, a
-moved cursor, and scrolling. Typing reaches Tk through that same command, so nothing is missed.
+moved cursor, and scrolling. A line end of two characters, as in a file from Windows, becomes one on the way. Typing reaches Tk through that same command, so nothing is missed.
 
 Lines are counted from 1 and columns from 0. Columns count Python characters; ``to_tk`` and ``from_tk`` convert them.
 """
@@ -24,6 +24,10 @@ PIECES = 400  # an undo that touches more lines than this is reported as one cha
 _COMMAND = """
 proc {%(name)s} {command args} {
     set text {%(inner)s}
+    set written [lsearch -exact {- insert replace} $command]
+    if {$written > 0 && $written < [llength $args]} {
+        lset args $written [string map {"\\r\\n" "\\n"} [lindex $args $written]]
+    }
     switch -- $command {
         insert - delete - replace {
             if {[$text cget -state] ne "normal" || [llength $args] == 0

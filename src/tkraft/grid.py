@@ -31,9 +31,10 @@ position in ``grid.view``, also in a grid with groups: their headings have no nu
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import tkinter as tk
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 from tkinter import font as tkfont
 from tkinter import ttk
@@ -67,6 +68,41 @@ def _check_footer(spec: Iterable[Any]) -> list[dict[str, str]]:
             raise ValueError(f"The column {item['key']!r} has two footer totals")
         found.append({"key": str(item["key"]), "function": item.get("function", "sum"), "label": str(item.get("label", ""))})
     return found
+
+
+class _Place:
+    """Where a record of a view is now. The number of its row changes when a handler of the program adds, removes or edits rows."""
+
+    def __init__(self, view: models.ModelView, row: int | None) -> None:
+        self._view = view
+        self._source = None if row is None else view.source_index(row)
+        self._number, self._renewed = row, False
+        self.stop = view.source.subscribe(self._changed)
+
+    def _changed(self, change: models.Change) -> None:
+        self._renewed = self._renewed or change.kind == "reset"
+        if self._source is None or change.kind == "update":
+            return
+        if change.kind == "insert":
+            self._source += change.count if change.index <= self._source else 0
+        elif change.kind == "remove" and self._source < change.index + change.count:
+            self._source = None if change.index <= self._source else self._source
+        elif change.kind == "remove":
+            self._source -= change.count
+        else:
+            self._source = None  # after a reset no row can be told from another
+
+    @property
+    def row(self) -> int | None:
+        """The number of the row, or None when the record is gone or a filter hides it."""
+        return None if self._source is None else self._view.view_index(self._source)
+
+    @property
+    def shown(self) -> int | None:
+        """``row``, or the row with the same number when all rows were read again: a click goes on with what is there now."""
+        if self._renewed and self._number is not None:
+            return self._number if self._number < self._view.count() else None
+        return self.row
 
 
 class _FilterBox(tk.Frame):
@@ -174,6 +210,7 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         self._holding = False
         self._column_hint = ""
         self._editor: cells.CellEditor | None = None
+        self._pressed: _Place | None = None  # the record of the last click on a row
         self._edit_row: int | None = None  # where the edited record is now: rows move under an open editor
         self._edit_key = ""
         self._committing = False
@@ -217,7 +254,7 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         self._side = tk.Frame(self, borderwidth=0, highlightthickness=0)  # the scroll bar, beside the rows only
         self._side_rule = tk.Frame(self._side, borderwidth=0, highlightthickness=0, height=look.px(self, 1))
         self.vbar = ttk.Scrollbar(self._side, orient="vertical", command=self._yview)
-        self.hbar = ttk.Scrollbar(self, orient="horizontal", command=self.tree.xview)
+        self.hbar = ttk.Scrollbar(self, orient="horizontal", command=self._xview)
         hide = look.hide_when_not_needed(self.hbar)
 
         def x_scrolled(first: str, last: str) -> None:
@@ -281,6 +318,7 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
     def _destroyed(self, event: tk.Event) -> None:
         if event.widget is self:
             self._end_drag()
+            self._forget_press()
             if self._unsubscribe is not None:
                 self._unsubscribe()
                 self._unsubscribe = None
@@ -294,6 +332,7 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
     @model.setter
     def model(self, source: Any) -> None:
         self._close_editor(False)
+        self._forget_press()
         if self._unsubscribe is not None:
             self._unsubscribe()
         self.view.close()
@@ -686,6 +725,20 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
             self._close_editor(True)
         else:
             self.editor.move_to(box)
+
+    def _xview(self, *args: Any) -> None:
+        """Scroll sideways. The open editor goes along, and is done when its cell is not all in view any more."""
+        self.tree.xview(*args)
+        if self.editor is None or self._edit_row is None or self._edit_key in self._frozen_keys:
+            return
+        line = self._line_of(self._edit_row)
+        shown = line is not None and 0 <= line - self._first < len(self._iids)
+        box = self.tree.bbox(self._iids[line - self._first], self._edit_key) if shown else None
+        slack = look.px(self, 2)  # Tk rounds the place it scrolls to
+        if box and box[0] >= -slack and (box[0] <= slack or box[0] + box[2] <= self.tree.winfo_width() + slack):
+            self.editor.move_to(box)
+        else:
+            self._close_editor(True)
 
     def _measure(self) -> None:
         """Row height and heading height as the theme draws them (needs one row on screen)."""
@@ -1100,7 +1153,11 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
 
     def _press(self, event: tk.Event, tree: ttk.Treeview | None = None) -> str | None:
         tree = tree or self.tree
-        self._close_editor(True)
+        self._forget_press()
+        with self._following(self._row_at(event.y)) as place:
+            pressed = place.row is not None
+            self._close_editor(True)  # its row may change place, and then another one is under the pointer
+            row = place.shown if pressed else self._row_at(event.y)
         self._resizing = None
         self._end_drag()
         region = tree.identify_region(event.x, event.y)
@@ -1108,7 +1165,8 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         if region in {"heading", "separator"}:
             return self._press_heading(event, tree, region)  # the heading's own command sorts and the separator resizes
         self._show_column_mark(False)
-        row = self._row_at(event.y)
+        if pressed and row is None:
+            return "break"
         if row is None or not self.enabled:
             line = self._line_at(event.y)
             if self.enabled and line is not None and self._outline is not None:
@@ -1119,9 +1177,11 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         key = self._column_at(event.x, tree)
         self._column_hint = key or self._column_hint
         control, shift = bool(event.state & 0x4), bool(event.state & 0x1)
+        self._pressed = _Place(self.view, row)
         self.select(row, extend=shift, toggle=control)
-        if key is not None and self.editable and self._is_check(key) and not (shift or control):
-            self.toggle_cell(row, key)
+        now = self._pressed.shown if self._pressed is not None else None
+        if now is not None and key is not None and self.editable and self._is_check(key) and not (shift or control):
+            self.toggle_cell(now, key)
         return "break"
 
     def _double(self, event: tk.Event, tree: ttk.Treeview | None = None) -> str | None:
@@ -1134,17 +1194,27 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
             return self._press(event, tree)
         if region != "cell" or not self.enabled:
             return None if tree is self.tree else "break"
-        row = self._row_at(event.y)
+        # The first click may have moved its record (a handler, or the end of an edit): the second one means the same record.
+        row = self._row_at(event.y) if self._pressed is None else self._pressed.shown
         key = self._column_at(event.x, tree)
         if row is None:
             return "break"
-        self.select(row)
+        with self._following(row) as place:
+            self.select(row)
+            row = place.shown
+        if row is None:
+            return "break"
         if self.editable and key is not None and self._can_edit(key):
             if not self._is_check(key):
                 self.edit(row, key)
         elif self.on_activate is not None:
             self.on_activate(row)
         return "break"
+
+    def _forget_press(self) -> None:
+        if self._pressed is not None:
+            self._pressed.stop()
+            self._pressed = None
 
     def _is_check(self, key: str) -> bool:
         return self.view.column(key).editor_kind == "check" and self._can_edit(key)
@@ -1252,7 +1322,8 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         if not self._is_check(key):
             raise ValueError(f"{key!r} is not a check box column")
         current = self.view.value(row, key)
-        self._store(row, key, not bool(current))
+        with self._following(row) as place:
+            self._store(place, key, not bool(current))
 
     def edit(self, row: int, key: str) -> bool:
         """Open the editor on a cell. Returns False when the cell cannot be edited or its column is hidden."""
@@ -1262,8 +1333,15 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         if column.editor_kind == "check":
             self.toggle_cell(row, key)
             return True
-        self._close_editor(True)
-        self.select(row)
+        with self._following(row) as place:
+            self._close_editor(True)
+            now = place.shown
+            if now is not None:
+                self.select(now)
+            now = place.shown
+        if now is None:
+            return False
+        row = now
         self._reveal(row)
         self._render()
         self.tree.update_idletasks()
@@ -1286,34 +1364,43 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         if self._edit_row is None:
             return ""
         editor = self._editor
-        source = self.view.source_index(self._edit_row)
-        self._committing = True
-        try:
-            message = self._store(self._edit_row, self._edit_key, value)
-        finally:
-            self._committing = False
+        with self._following(self._edit_row) as place:
+            message = self._store(place, self._edit_key, value, editing=True)
+            now = place.row
         if not message:
-            stored.append(self.view.view_index(source))
+            stored.append(now)
             if self._editor is None or self._editor is editor:  # on_edit may have opened the next one
                 self._edit_row = stored[-1]
         return message
 
-    def _store(self, row: int, key: str, value: Any) -> str:
+    @contextlib.contextmanager
+    def _following(self, row: int | None) -> Iterator[_Place]:
+        """Keep an eye on a record while handlers of the program run."""
+        place = _Place(self.view, row)
+        try:
+            yield place
+        finally:
+            place.stop()
+
+    def _store(self, place: _Place, key: str, value: Any, editing: bool = False) -> str:
         """Take an edited value: ``on_validate`` may refuse it, then it goes to the model, then ``on_edit``."""
-        if self.on_validate is not None:
-            reason = self.on_validate(row, key, value)
+        if self.on_validate is not None and place.row is not None:
+            reason = self.on_validate(place.row, key, value)
             if isinstance(reason, str) and reason:
                 return reason
             if reason is False:
                 return "This value is not accepted."
-        source = self.view.source_index(row)
+        row = place.row
+        if row is None:  # the record went away while the program looked at the value
+            return ""
+        self._committing = editing
         try:
             self.view.set_value(row, key, value)  # the model announces it and the row redraws
         except models.EditRefused as refusal:
             return str(refusal)  # the editor stays open with what was typed, and shows why
         finally:
             self._committing = False
-        moved = self.view.view_index(source)
+        moved = place.row
         if moved is not None and moved != row:
             self.select(moved)  # a sort on this column moved the row: the selection goes with it
         if self.on_edit is not None:

@@ -348,6 +348,7 @@ class CellEditor:
         self._move = move
         self.error = ""
         self._closed = False
+        self._asking = False  # the owner is looking at the value, maybe with a question to the user
         self._message: tk.Label | None = None
         self.palette = look.colours(tree, palette)
         kind = column.editor_kind
@@ -434,6 +435,8 @@ class CellEditor:
         """Accept (or drop) what is in the editor. Returns True when the editor is closed."""
         if self._closed:
             return True
+        if commit and self._asking:
+            return False
         if not commit:
             self.close()
             self._cancelled()
@@ -445,8 +448,12 @@ class CellEditor:
             value = self.read()
         except ValueError as error:
             return self._show_error(str(error))
-        message = self.column.check(value) or self._accept(value)
-        if message:
+        self._asking = True
+        try:
+            message = self.column.check(value) or self._accept(value)
+        finally:
+            self._asking = False
+        if message and not self._closed:  # the owner may have closed it meanwhile
             return self._show_error(message)
         self.close()
         return True
@@ -484,7 +491,7 @@ class CellEditor:
         return "break"
 
     def _left(self, _event: tk.Event) -> None:
-        if self._closed:
+        if self._closed or self._asking:  # a question took the keyboard: its answer decides
             return
         picker = isinstance(self.widget, pickers.DateField) and self.widget._popup is not None and self.widget._popup.is_open
         if picker:

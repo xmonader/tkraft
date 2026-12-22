@@ -626,8 +626,8 @@ class CodeEditor(tk.Frame):
                             waves.append((x, bottom - high, min(margin.WAVE, left + width - x), high, picture, back, 0))
             if number in self._folds.folded and info is not None:
                 left, size = info[0] + info[2] + look.px(self, 6), info[3] - look.px(self, 6)
-                picture = margin.dots(self, size, colours["accent_soft"], back, colours["accent"])
-                if left < wide:
+                if left < wide and size > 0:  # of the last line in view maybe only the top shows
+                    picture = margin.dots(self, size, colours["accent_soft"], back, colours["accent"])
                     dots.append((left, info[1] + (info[3] - size) // 2, picture.width(), size, picture, back, number))
         self._overlays.show(waves + dots)
 

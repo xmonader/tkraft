@@ -26,13 +26,14 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 from . import model as models
 
-RISKY = ("=", "+", "-", "@", "\t", "\r")
+# Some programs pass over blanks and unseen characters in front, and East Asian versions of Excel read wide signs like the plain ones.
+RISKY = re.compile("[\t\r\n]|[\\s\0\u200b\ufeff]*[-=+@\uff1d\uff0b\uff0d\uff20]")
 _PLAIN_NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
 
 
 def safe_text(text: str) -> str:
     """The text with an apostrophe before it when a spreadsheet would take it for a formula."""
-    return f"'{text}" if text.startswith(RISKY) and not _PLAIN_NUMBER.fullmatch(text) else text
+    return f"'{text}" if RISKY.match(text) and not _PLAIN_NUMBER.fullmatch(text.strip(" ")) else text
 
 
 def cell_text(column: models.Column, value: Any, formatted: bool = False, safe: bool = True) -> str:
@@ -79,6 +80,9 @@ def write_file(path: str | os.PathLike[str], write: Callable[[TextIO], None], en
     """Write a file under another name in the same folder and then put it in the place of ``path``: when something
     fails half way, the file that was there is still whole."""
     real = os.path.realpath(path)  # replacing a link would leave the file it points to unchanged
+    with contextlib.suppress(FileNotFoundError):  # a file that may not be written is not to be replaced either
+        with open(real, "r+b"):
+            pass
     temporary = os.path.join(os.path.dirname(real), f".tkraft-{secrets.token_hex(8)}.tmp")
     try:
         with open(temporary, "x", newline="", encoding=encoding) as handle:
@@ -125,7 +129,7 @@ class ExportTools:
 
         if isinstance(target, str | os.PathLike):
             write_file(target, write, encoding)
-        elif isinstance(target, io.RawIOBase | io.BufferedIOBase):
+        elif isinstance(target, io.RawIOBase | io.BufferedIOBase) or "b" in str(getattr(target, "mode", "")):  # a temporary file is neither
             text = io.TextIOWrapper(target, encoding=encoding, newline="", write_through=True)  # type: ignore[type-var]
             try:
                 write(text)

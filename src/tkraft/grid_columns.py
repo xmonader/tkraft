@@ -206,11 +206,10 @@ class ColumnTools:
         self._choose_width(key, max(self._least[key], min(wide + look.px(self, 28), most)))
 
     def column_layout(self) -> dict[str, Any]:
-        """How the columns are arranged, as a dictionary that JSON can hold: ``order``, ``widths`` (in design pixels),
-        ``hidden``, ``frozen``, ``sort`` (``[column, descending]`` or None) and ``groups``."""
-        scale, sort = self._scale(), self.view.sort_state
-        widths = {key: round(self._width_of(key) / scale) for key in self._shown}
-        widths.update({key: round(self._widths[key]) for key in self._order if key in self._hidden and key in self._widths})
+        """How the columns are arranged, as a dictionary that JSON can hold: ``order``, ``widths`` (in design
+        pixels, of the columns whose width somebody chose; the others share the room), ``hidden``, ``frozen``, ``sort`` (``[column, descending]`` or None) and ``groups``."""
+        sort = self.view.sort_state
+        widths = {key: round(self._widths[key]) for key in self._order if key in self._widths}
         return {"order": list(self._order), "widths": widths, "hidden": [key for key in self._order if key in self._hidden],
                 "frozen": self.frozen, "sort": [sort[0], sort[1]] if sort is not None else None, "groups": list(self.view.group_keys)}
 
@@ -466,7 +465,7 @@ class ColumnTools:
     def _scroll_sideways(self, pixels: int) -> None:
         total = sum(int(self.tree.column(key, "width")) for key in self._shown[len(self._frozen_keys):])
         if total:
-            self.tree.xview_moveto(max(0.0, self.tree.xview()[0] + pixels / total))
+            self._xview("moveto", max(0.0, self.tree.xview()[0] + pixels / total))
 
     def see_column(self, key: str) -> None:
         """Scroll sideways as little as needed to show a column."""

@@ -20,7 +20,7 @@ TAGS = ("keyword", "builtin", "string", "comment", "number", "definition", "deco
 SLICE = 0.006  # seconds of reading between two events
 PAUSE = 5  # milliseconds between two slices
 AT_ONCE = 400  # lines of a new document that are coloured before it is shown
-LONGEST = 5000  # characters of one line that are read
+LONGEST = 5000  # characters of one line that are coloured
 _UNKNOWN = object()  # the state of a line that was edited
 
 
@@ -108,6 +108,8 @@ class Painter:
         """What the highlighter says about a line. An error leaves the line without colours."""
         try:
             spans, after = self.highlighter(line[:LONGEST], state)  # type: ignore[misc]
+            if after != "" and len(line) > LONGEST:  # what is open at the cut may end in the rest of the line
+                after = self.highlighter(line[LONGEST:], after)[1]  # type: ignore[misc]
             return tuple((str(tag), int(start), int(end)) for tag, start, end in spans), after
         except Exception:
             self._report()

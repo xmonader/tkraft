@@ -85,13 +85,17 @@ class Markers:
         moved = []
         for marker in self.items[low:high]:
             end_column = marker.end_column or 0
-            start = change.carry((marker.line, marker.column), after=True)
-            end = max(start, change.carry((marker.line, end_column)))
+            start = self._existing(change.carry((marker.line, marker.column), after=True))
+            end = max(start, self._existing(change.carry((marker.line, end_column))))
             if end == start and end_column > marker.column:
                 continue
             last = end[1] if end[0] == start[0] else len(self.buffer.line(start[0]))
             moved.append(Marker(start[0], start[1], max(start[1], last), marker.kind, marker.message))
         self._keep(self.items[:low] + moved + self.items[high:])
+
+    def _existing(self, place: Place) -> Place:
+        """The place, or the end of its line when the new text made that line shorter."""
+        return place[0], min(place[1], len(self.buffer.line(place[0])))
 
     def rearrange(self, items: list[Marker], where: Callable[[int], int]) -> None:
         """Lines were moved around: line n is now line ``where(n)``. ``items`` are the markers from before."""
