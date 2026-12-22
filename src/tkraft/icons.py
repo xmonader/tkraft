@@ -168,6 +168,8 @@ ICONS: dict[str, tuple[str, list[Op]]] = {
     "globe": ("world web internet language", [C(12, 12, 9), L(3, 12, 21, 12), E(12, 12, 4, 9)]),
     "bolt": ("flash fast power lightning", [P(13, 3, 5, 13.5, 11, 13.5, 10, 21, 19, 10.5, 13, 10.5)]),
     "eye": ("view show visible preview", [E(12, 12, 9.5, 5.5), C(12, 12, 2.5)]),
+    "pin": ("keep fixed stay hold", [L(7.5, 4, 16.5, 4), P(9.5, 4, 14.5, 4, 14.5, 10.5, 18, 15, 6, 15, 9.5, 10.5), L(12, 15, 12, 21)]),
+    "pin_off": ("unpin auto hide loose", [L(20, 7.5, 20, 16.5), P(20, 9.5, 20, 14.5, 13.5, 14.5, 9, 18, 9, 6, 13.5, 9.5), L(9, 12, 3, 12)]),
 }
 
 
