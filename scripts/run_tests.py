@@ -1,12 +1,13 @@
 """Run every test file in a process and on a virtual display of its own, several at a time.
 
-A file that hangs is stopped and reported by name instead of holding up the others. Without
+A file with many tests is split into parts that run side by side. A file that hangs is stopped and reported by name instead of holding up the others. Without
 ``xvfb-run`` the files share the real display, so they run one after another.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import contextlib
 import os
 import shutil
@@ -18,14 +19,31 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+PART = 20
 NO_TESTS = 5  # pytest's exit code when a file holds none
 running: set[subprocess.Popen[str]] = set()
 
 
-def run_file(path: Path, limit: float) -> tuple[Path, int, float, str]:
+def parts_of(path: Path) -> list[list[str]]:
+    """The file as pytest arguments, in parts of at most ``PART`` test functions (or classes).
+
+    A file of slow tests asks for smaller parts with a line such as ``TESTS_PER_PART = 1``."""
+    body = ast.parse(path.read_text(encoding="utf-8")).body
+    most = next((node.value.value for node in body if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                 and getattr(node.targets[0], "id", "") == "TESTS_PER_PART"), PART)
+    names = [node.name for node in body
+             if (isinstance(node, ast.FunctionDef) and node.name.startswith("test")) or (isinstance(node, ast.ClassDef) and node.name.startswith("Test"))]
+    if len(names) <= most:
+        return [[str(path)]]
+    count = -(-len(names) // most)
+    return [[f"{path}::{name}" for name in names[start::count]] for start in range(count)]
+
+
+def run_part(arguments: list[str], limit: float) -> tuple[Path, int, float, str]:
+    path = Path(arguments[0].split("::")[0])
     display = shutil.which("xvfb-run")
     command = [*([display, "-a"] if display else []), sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-               "-o", f"faulthandler_timeout={limit * 0.8:.0f}", str(path)]
+               "-o", f"faulthandler_timeout={limit * 0.8:.0f}", *arguments]
     paths = [str(ROOT / "src"), os.environ.get("PYTHONPATH", "")]
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(item for item in paths if item)}
     began = time.monotonic()
@@ -56,8 +74,8 @@ def stop_all(_signal: int, _frame: object) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="*", type=Path, help="test files (all of them by default)")
-    parser.add_argument("--jobs", type=int, default=min(8, max(1, (os.cpu_count() or 2) // 2)))
-    parser.add_argument("--limit", type=float, default=200, help="seconds one file may take")
+    parser.add_argument("--jobs", type=int, default=min(12, max(1, (os.cpu_count() or 2) // 2)))
+    parser.add_argument("--limit", type=float, default=180, help="seconds one part of a file may take")
     options = parser.parse_args()
     files = options.files or sorted((ROOT / "tests").glob("test_*.py"), key=lambda path: -path.stat().st_size)
     if not files:
@@ -66,7 +84,8 @@ def main() -> int:
     signal.signal(signal.SIGTERM, stop_all)
     began = time.monotonic()
     with ThreadPoolExecutor(jobs) as pool:
-        results = list(pool.map(lambda path: run_file(path, options.limit), files))
+        parts = [part for path in files for part in parts_of(path)]
+        results = list(pool.map(lambda part: run_part(part, options.limit), parts))
     failed = [result for result in results if result[1] not in (0, NO_TESTS)]
     for path, code, seconds, output in failed:
         print(f"==== {path.name}: exit {code} after {seconds:.0f} s\n{output.strip()}\n")
@@ -74,7 +93,8 @@ def main() -> int:
         if " skipped" in output:
             print(f"{path.name}: {output.strip().splitlines()[-1]}")
     passed = sum(int(word) for *_, output in results for word, kind in _counts(output) if kind == "passed")
-    print(f"{passed} passed in {len(files) - len(failed)} of {len(files)} files, {time.monotonic() - began:.0f} s")
+    broken = {result[0] for result in failed}
+    print(f"{passed} passed in {len(files) - len(broken)} of {len(files)} files, {time.monotonic() - began:.0f} s")
     return 1 if failed else 0
 
 
