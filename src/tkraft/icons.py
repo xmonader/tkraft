@@ -177,6 +177,26 @@ ICONS: dict[str, tuple[str, list[Op]]] = {
     "rotate_right": ("turn clockwise", [A(12, 12.5, 7.5, 40, 325), L(19.5, 4, 19.5, 9.5, 14, 9.5)]),
     "mirror": ("flip horizontal reflect", [L(12, 4, 12, 20), P(9, 7, 9, 17, 3, 17), F(15, 7, 15, 17, 21, 17)]),
     "pipette": ("dropper eyedropper pick colour color", [P(4, 20, 4.8, 16.2, 13, 8, 16, 11, 7.8, 19.2), L(11.5, 6.5, 17.5, 12.5), P(14.5, 9.5, 18, 4, 20, 6)]),
+    # Text editing. The colour buttons of a format bar draw a stripe under text_color and highlight.
+    "undo": ("back revert", [L(8, 4.5, 4, 8.5, 8, 12.5), L(4, 8.5, 14, 8.5), A(14, 13.75, 5.25, 270, 450), L(14, 19, 8, 19)]),
+    "redo": ("again repeat", [L(16, 4.5, 20, 8.5, 16, 12.5), L(20, 8.5, 10, 8.5), A(10, 13.75, 5.25, 90, 270), L(10, 19, 16, 19)]),
+    "bold": ("strong text format", [L(7.5, 5, 7.5, 19), L(8.5, 5, 8.5, 19), L(7.5, 5, 13, 5), A(13, 8.4, 3.4, 270, 450), L(7.5, 11.8, 14, 11.8), A(13.7, 15.4, 3.6, 270, 450), L(7.5, 19, 13.7, 19)]),
+    "italic": ("slanted emphasis text format", [L(10.5, 5, 17.5, 5), L(14, 5, 10, 19), L(6.5, 19, 13.5, 19)]),
+    "underline": ("line text format", [L(7, 4, 7, 10.5), A(12, 10.5, 5, 0, 180), L(17, 10.5, 17, 4), L(6, 20, 18, 20)]),
+    "strikethrough": ("crossed deleted text format", [EA(12, 8, 4.5, 3.6, -25, -190), EA(12, 15.8, 4.6, 3.7, -10, 160), L(4, 12, 20, 12)]),
+    "code": ("source program text format", [L(8, 7, 3, 12, 8, 17), L(16, 7, 21, 12, 16, 17), L(13.5, 5, 10.5, 19)]),
+    "list_bullet": ("items points text format", [D(4.5, 6, 1.5), D(4.5, 12, 1.5), D(4.5, 18, 1.5), L(9.5, 6, 20, 6), L(9.5, 12, 20, 12), L(9.5, 18, 20, 18)]),
+    "list_number": ("ordered items text format", [L(3.5, 4.8, 5.2, 3.8, 5.2, 9.2), L(3.3, 15.4, 4.8, 14.6, 6.3, 15.8, 3.4, 20, 6.6, 20), L(10.5, 6, 20, 6), L(10.5, 12, 20, 12), L(10.5, 18, 20, 18)]),
+    "list_check": ("tasks todo ticked items text format", [L(3.2, 6.8, 5.2, 8.8, 9, 4.6), L(3.2, 16.8, 5.2, 18.8, 9, 14.6), L(13, 7, 20.5, 7), L(13, 17, 20.5, 17)]),
+    "quote": ("citation text format", [L(4.5, 5, 4.5, 19), L(9.5, 7, 20, 7), L(9.5, 12, 20, 12), L(9.5, 17, 16, 17)]),
+    "align_left": ("paragraph text format", [L(4, 5, 20, 5), L(4, 9.7, 14, 9.7), L(4, 14.3, 20, 14.3), L(4, 19, 11, 19)]),
+    "align_center": ("centre paragraph text format", [L(4, 5, 20, 5), L(7, 9.7, 17, 9.7), L(4, 14.3, 20, 14.3), L(8.5, 19, 15.5, 19)]),
+    "align_right": ("paragraph text format", [L(4, 5, 20, 5), L(10, 9.7, 20, 9.7), L(4, 14.3, 20, 14.3), L(13, 19, 20, 19)]),
+    "indent": ("increase level right text format", [L(4, 5, 20, 5), L(4, 19, 20, 19), L(11, 9.7, 20, 9.7), L(11, 14.3, 20, 14.3), L(4, 9, 7, 12, 4, 15)]),
+    "outdent": ("decrease level left text format", [L(4, 5, 20, 5), L(4, 19, 20, 19), L(11, 9.7, 20, 9.7), L(11, 14.3, 20, 14.3), L(7, 9, 4, 12, 7, 15)]),
+    "text_color": ("colour letter font text format", [L(6.5, 16, 12, 3.5, 17.5, 16), L(8.4, 11.8, 15.6, 11.8)]),
+    "highlight": ("marker pen background colour text format", [P(8.5, 10.5, 15, 3.5, 19.5, 8, 12.5, 14.5), L(8.5, 10.5, 7, 16, 12.5, 14.5)]),
+    "clear_format": ("remove plain text format", [L(5, 7, 5, 4.5, 17, 4.5, 17, 7), L(11, 4.5, 9, 19), L(6.5, 19, 11, 19), L(15, 14, 20.5, 19.5), L(20.5, 14, 15, 19.5)]),
 }
 
 
