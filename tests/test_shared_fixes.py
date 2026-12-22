@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import tkinter as tk
+from typing import Any
 
 import pytest
 
-from tkraft import look, navigation, search, theme
+from tkraft import grid, look, navigation, search, theme, tree
 
 
 @pytest.fixture
@@ -55,3 +56,15 @@ def test_escape_in_an_empty_search_box_reaches_the_window(window: tk.Tk) -> None
     assert box.value == "" and heard == []
     box.entry.event_generate("<Escape>")
     assert heard == [""]
+
+
+@pytest.mark.parametrize("make", [grid.DataGrid, tree.DataTree, tree.CheckedList])
+def test_rows_inside_a_panel_can_go_without_an_outline_of_their_own(window: tk.Tk, make: Any) -> None:
+    border = look.colours(window)["border"]
+    for outlined in (True, False):
+        view = make(window, outlined=outlined)
+        view.pack(fill="both", expand=True)
+        window.update()
+        drawn = {str(view._backing.itemcget(item, "fill")) for item in view._backing.find_all() if view._backing.type(item) == "rectangle"}
+        assert (border in drawn) is outlined
+        view.destroy()

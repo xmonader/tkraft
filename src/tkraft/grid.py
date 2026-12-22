@@ -130,13 +130,14 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         footer: Iterable[Any] = (),
         zebra: bool = False,
         empty_text: str = "No rows",
+        outlined: bool = True,
         frozen: int | str | Iterable[str] = 0,
         column_menu: bool = True,
         movable_columns: bool = True,
         **options: Any,
     ) -> None:
         super().__init__(master, borderwidth=0, highlightthickness=0)
-        self._init_panel(options.get("background") or "")
+        self._init_panel(options.get("background") or "", outlined=bool(outlined))
         for name in ("background", "foreground", "font"):
             options.pop(name, None)
         if options:

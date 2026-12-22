@@ -191,10 +191,11 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
         parent_key: str = "parent",
         text_key: str = "",
         state: str = "normal",
+        outlined: bool = True,
         **options: Any,
     ) -> None:
         super().__init__(master, borderwidth=0, highlightthickness=0)
-        self._init_panel(options.get("background") or "")
+        self._init_panel(options.get("background") or "", outlined=bool(outlined))
         for name in ("background", "foreground", "font"):
             options.pop(name, None)
         if options:

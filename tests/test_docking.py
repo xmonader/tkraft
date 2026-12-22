@@ -7,7 +7,7 @@ from tkinter import ttk
 
 import pytest
 
-from tkraft import docking, theme
+from tkraft import docking, look, theme
 from tkraft.docking import CENTRAL, DockArea, cap_widths, share_out
 
 TESTS_PER_PART = 12
@@ -799,3 +799,11 @@ def test_a_resize_draws_each_title_once(window: tk.Tk, monkeypatch: pytest.Monke
     area.dock("props", "right")
     settle(window)
     assert len(drawn) <= 4, drawn
+
+
+def test_a_panel_has_its_colour_before_its_contents_are_built(tk_root: tk.Tk) -> None:
+    theme.attach(tk_root, {"mode": "dark"})
+    area = DockArea(tk_root)
+    seen: list[str] = []
+    area.add("files", "Files", lambda body: seen.append(str(body.cget("background"))))
+    assert seen == [look.colours(tk_root)["surface"]]

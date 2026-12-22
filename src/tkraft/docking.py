@@ -904,6 +904,7 @@ class DockPanel(tk.Frame, tk.Wm):
         self.body = tk.Frame(self, borderwidth=0)
         self.body.pack(fill="both", expand=True)
         self._ground = overlay.Ground(self, parts=(self.body,), chosen=True, repaint=self.restyle)
+        self.restyle()  # now: the contents that are built next take their colours from the body
 
     @property
     def caption(self) -> str:
