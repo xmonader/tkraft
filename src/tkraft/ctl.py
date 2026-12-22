@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import look as look
+from . import paint as paint
 
 STATES = ("normal", "disabled")
 SAFE_SCHEMES = ("http", "https", "mailto")
@@ -35,16 +36,6 @@ def safe_url(url: str) -> bool:
     if parts.scheme.lower() not in SAFE_SCHEMES:
         return False
     return bool(parts.netloc) if parts.scheme.lower() != "mailto" else bool(parts.path)
-
-
-def rounded_points(left: float, top: float, right: float, bottom: float, radius: float) -> list[float]:
-    """Points for a smoothed polygon that draws a rounded rectangle."""
-    radius = max(0.0, min(radius, (right - left) / 2, (bottom - top) / 2))
-    return [
-        left + radius, top, right - radius, top, right, top, right, top + radius,
-        right, bottom - radius, right, bottom, right - radius, bottom, left + radius, bottom,
-        left, bottom, left, bottom - radius, left, top + radius, left, top,
-    ]
 
 
 def check_state(state: str) -> str:
@@ -123,6 +114,7 @@ class Control(look.Watchable, tk.Canvas):
         self.design_size = False
         self._override: dict[str, str] | None = None
         self._focused = False
+        self._pictures: list[tk.PhotoImage] = []  # what is shown now: Tk blanks an image nobody holds
         self._job: str | None = None
         self.listen("<Configure>", lambda _event: self.invalidate())
         self.listen("<FocusIn>", lambda _event: self._focus(True))
@@ -202,10 +194,7 @@ class Control(look.Watchable, tk.Canvas):
 
     def backdrop(self) -> str:
         """The colour behind the control: its parent's background, else the window colour."""
-        try:
-            return str(self.master.cget("background"))  # type: ignore[union-attr]
-        except (tk.TclError, AttributeError):
-            return look.colours(self, self._override)["window"]
+        return look.behind(self, self._override)
 
     # -- drawing -------------------------------------------------------------------------------------
 
@@ -225,6 +214,7 @@ class Control(look.Watchable, tk.Canvas):
         except tk.TclError:
             return
         self.delete("all")
+        self._pictures = []
         width, height = self.winfo_width(), self.winfo_height()
         if width < 4 or height < 4:
             width, height = int(self.cget("width")), int(self.cget("height"))
@@ -235,20 +225,49 @@ class Control(look.Watchable, tk.Canvas):
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         raise NotImplementedError
 
+    @property
+    def dark(self) -> bool:
+        """Whether the control stands on a dark background."""
+        red, green, blue = paint.rgb(self, look.colours(self, self._override)["window"])
+        return 0.299 * red + 0.587 * green + 0.114 * blue < 128
+
+    def stamp(self, image: tk.PhotoImage, x: float, y: float, anchor: str = "nw", tags: str = "") -> int:
+        """Show an image and hold on to it until the next redraw."""
+        self._pictures.append(image)
+        return self.create_image(round(x), round(y), image=image, anchor=anchor, tags=tags)
+
+    def round_rect(self, left: float, top: float, right: float, bottom: float, radius: float, fill: str = "", outline: str = "",
+                   width: float = 1, tags: str = "", shadow: int = 0, corners: str = "all") -> int:
+        """A rounded box with smooth edges; the outline lies inside the box, the shadow outside it."""
+        left, top = round(left), round(top)
+        drop = paint.shadow_pad(shadow)
+        image = paint.box(self, round(right) - left, round(bottom) - top, radius, fill, outline, width, shadow, 0.5 if self.dark else 0.18, corners)
+        return self.stamp(image, left - drop, top - drop, tags=tags)
+
+    def disc(self, cx: float, cy: float, radius: float, fill: str = "", outline: str = "", width: float = 1, tags: str = "", shadow: int = 0) -> int:
+        """A smooth circle around a centre."""
+        size = max(1, round(radius * 2))
+        left, top = round(cx - size / 2), round(cy - size / 2)
+        return self.round_rect(left, top, left + size, top + size, size / 2, fill, outline, width, tags, shadow)
+
     def ring(self, left: float, top: float, right: float, bottom: float, palette: dict[str, str], radius: float = 4) -> None:
         """The focus ring: two pixels of the accent colour around the given box, when focused."""
         if self._focused and self.enabled and self.focusable:
-            self.create_polygon(
-                rounded_points(left, top, right, bottom, radius), smooth=True, splinesteps=8, fill="",
-                outline=palette["accent"], width=self.px(2), tags="ring",
-            )
+            self.round_rect(left, top, right, bottom, radius, outline=palette["accent"], width=self.px(2), tags="ring")
 
-    def round_rect(self, left: float, top: float, right: float, bottom: float, radius: float, fill: str = "",
-                   outline: str = "", width: int = 1, tags: str = "") -> int:
-        return self.create_polygon(
-            rounded_points(left, top, right, bottom, radius), smooth=True, splinesteps=10, fill=fill,
-            outline=outline, width=width if outline else 0, tags=tags,
-        )
+    def chevron(self, cx: float, cy: float, colour: str, way: str = "down", size: float = 4) -> int:
+        """A small open arrow pointing ``down``, ``up``, ``left`` or ``right``."""
+        reach, flat = self.px(size), self.px(size) / 2
+        box = reach * 2 + 4
+        middle = box / 2
+        points = [(-reach, -flat), (0, flat), (reach, -flat)]
+        turned = {"down": points, "up": [(x, -y) for x, y in points], "right": [(y, x) for x, y in points], "left": [(-y, x) for x, y in points]}[way]
+        image = paint.strokes(self, box, box, [([(middle + x, middle + y) for x, y in turned], max(1.4, self.px(3) / 2), colour)])
+        return self.stamp(image, cx - middle, cy - middle)
+
+    def faded(self, colour: str, palette: dict[str, str]) -> str:
+        """``colour``, or its pale version when the control is disabled."""
+        return colour if self.enabled else look.blend(self, colour, palette["window"], 0.55)
 
     def ink(self, palette: dict[str, str], role: str = "text") -> str:
         """``role`` in the palette, or the disabled text colour when the control is disabled."""
@@ -266,12 +285,7 @@ class Control(look.Watchable, tk.Canvas):
             except tk.TclError:
                 pass
         # The commands hold on to the control. The other <Destroy> handlers still run after this one: delete at idle.
-        self._root().after_idle(self._delete_handlers, self._root(), self._handlers)
-
-    @staticmethod
-    def _delete_handlers(root: tk.Misc, handlers: list[str]) -> None:
-        for name in handlers:
-            root.deletecommand(name)
+        look.drop_commands(self, self._handlers)
 
 
-__all__ = ["Control", "SAFE_SCHEMES", "check_state", "fit_text", "truthy", "number", "rounded_points", "safe_url", "text_list", "whole"]
+__all__ = ["Control", "SAFE_SCHEMES", "check_state", "fit_text", "truthy", "number", "safe_url", "text_list", "whole"]

@@ -5,6 +5,9 @@ column and an image column), as tiles in rows. The tiles flow to the width of th
 scroll bar appears when they do not all fit. Only the tiles in view are drawn, so a list of
 100,000 pictures is as quick as one of ten, and a picture is loaded when its tile first shows.
 
+The tile under the pointer is shaded and a selected one has a ring in the accent colour. With ``shadow`` each
+tile is a raised card. A tile without a picture shows a grey icon in its place.
+
 Click selects (Ctrl toggles and Shift extends with ``selectmode="extended"``). Arrow keys move over
 the tiles, Home and End go to the first and last, Page Up and Page Down move a screenful, Enter or a
 double click activates, Space toggles in extended mode, Ctrl+A selects all.
@@ -23,8 +26,11 @@ from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Any
 
+from . import cells as cells
+from . import icons as icons
 from . import look as look
 from . import model as models
+from . import paint as paint
 
 SELECT_MODES = ("browse", "extended", "none")
 IMAGE_PREFIX = "image:"
@@ -88,8 +94,10 @@ def wrap_caption(font: tkfont.Font, text: str, width: int, lines: int = CAPTION_
     return "\n".join(kept)
 
 
-class TileView(look.Watchable, models.ModelClient, tk.Frame):
+class TileView(look.Watchable, models.ModelClient, cells.Panel):
     """Tiles of an icon over a caption."""
+
+    empty_text = "No items"
 
     def __init__(
         self,
@@ -98,15 +106,18 @@ class TileView(look.Watchable, models.ModelClient, tk.Frame):
         model: Any = None,
         caption: str = "",
         image: str = "",
-        tile_width: int = 96,
+        tile_width: int = 112,
         icon_size: int = 48,
         selectmode: str = "browse",
         loader: Callable[[str], tk.PhotoImage] | None = None,
         lists: dict[str, Any] | None = None,
         state: str = "normal",
+        shadow: bool = False,
         **options: Any,
     ) -> None:
-        super().__init__(master, borderwidth=0, highlightthickness=0, **{k: v for k, v in options.items() if k == "background" and v})
+        super().__init__(master, borderwidth=0, highlightthickness=0)
+        self._init_panel(options.get("background") or "", outlined=not shadow)
+        self.shadow = bool(shadow)
         for name in ("background", "foreground", "font"):
             options.pop(name, None)
         if options:
@@ -124,7 +135,6 @@ class TileView(look.Watchable, models.ModelClient, tk.Frame):
         self._loader = loader
         self._lists = lists or {}
         self._state = state if state in {"normal", "disabled"} else "normal"
-        self._override: dict[str, str] | None = None
         self._items: list[dict[str, str]] = []
         self._pictures: dict[int, tk.PhotoImage | None] = {}
         self._selected: set[int] = set()
@@ -132,24 +142,33 @@ class TileView(look.Watchable, models.ModelClient, tk.Frame):
         self._anchor = -1
         self._top = 0
         self._cols = 1
+        self._pitch = 0  # the width of a column
+        self._hovered = -1
+        self._shown: list[tk.PhotoImage] = []  # the boxes on the canvas: Tk blanks an image nobody holds
+        self._captions: dict[tuple[str, int], str] = {}
         self._font = tkfont.Font(font="TkDefaultFont")
         # Never shown. Tk drops a font nothing uses, and then loads it again for every measurement of a redraw.
         self._font_user = tk.Label(self, font=self._font)
         self.on_select: Callable[[list[int]], Any] | None = None
         self.on_activate: Callable[[int], Any] | None = None
+        edge, cap = look.px(self, cells.EDGE), look.px(self, cells.CAP)
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
-        self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0, takefocus=True)
+        self.canvas = self.body = tk.Canvas(self, highlightthickness=0, borderwidth=0, takefocus=True)
         self.vbar = ttk.Scrollbar(self, orient="vertical", command=self._yview)
-        self.canvas.grid(row=0, column=0, sticky="nsew")
-        self.vbar.grid(row=0, column=1, sticky="ns")
+        self.canvas.grid(row=0, column=0, sticky="nsew", padx=(edge, 0), pady=cap)
+        self.vbar.grid(row=0, column=1, sticky="ns", pady=cap)
+        self.columnconfigure(2, minsize=edge)
         self.vbar.grid_remove()
         for sequence, handler in (
             ("<Configure>", lambda _e: self._layout()), ("<Button-1>", self._press), ("<Double-Button-1>", self._double),
             ("<Key>", self._key), ("<MouseWheel>", self._wheel), ("<Button-4>", self._wheel), ("<Button-5>", self._wheel),
             ("<FocusIn>", lambda _e: self._draw()), ("<FocusOut>", lambda _e: self._draw()),
+            ("<Motion>", lambda event: self._hover(self._index_at(event.x, event.y))), ("<Leave>", lambda _e: self._hover(None)),
         ):
             self.canvas.bind(sequence, handler)
+        if not self.shadow:
+            self._watch_focus(self.canvas)
         look.follow(self, self._restyle)
         if model is not None:
             self.model = model
@@ -258,18 +277,50 @@ class TileView(look.Watchable, models.ModelClient, tk.Frame):
     def _restyle(self) -> None:
         if not self.winfo_exists():
             return
-        palette = look.colours(self, self._override)
-        self.canvas.configure(background=palette["surface"])
+        prefix = look.tree_style(self, self._colours_now()).partition(".")[0]
+        self.vbar.configure(style=f"{prefix}.Vertical.TScrollbar")
         self._font = tkfont.Font(font="TkDefaultFont")
         self._font_user.configure(font=self._font)
+        self._captions.clear()
+        self._paint_panel(not self.shadow and self._has_focus())
         self._layout()
+
+    def _colours_now(self) -> dict[str, str]:
+        """The colours of the view; behind raised tiles it is the parent of the view that shows."""
+        palette = self.palette()
+        return {**palette, "surface": look.behind(self, self._override), "tile": palette["surface"]} if self.shadow else {**palette, "tile": palette["surface"]}
+
+    def _paint_panel(self, focused: bool = False) -> None:
+        super()._paint_panel(focused)
+        if self.shadow:
+            back = self._colours_now()["surface"]
+            tk.Frame.configure(self, background=back)
+            self._backing.paint(back, "")
+
+    def _has_focus(self) -> bool:
+        try:
+            return self.focus_get() is self.canvas
+        except KeyError:  # a pop-up of Tk's own has it
+            return False
 
     @property
     def tile_size(self) -> tuple[int, int]:
-        pad = look.px(self, 6)
-        width = look.px(self, self._tile_w)
-        height = pad + look.px(self, self._icon) + pad + self._font.metrics("linespace") * CAPTION_LINES + pad
+        """The width and height of a tile with the space around it. The tiles share the width of the view, so they are
+        at least as wide as ``tile_width``."""
+        pad = look.px(self, 12)
+        width = max(self._pitch, look.px(self, self._tile_w))
+        height = pad + look.px(self, self._icon) + look.px(self, 8) + self._font.metrics("linespace") * CAPTION_LINES + pad + 2 * self._gap
         return width, height
+
+    @property
+    def _gap(self) -> int:
+        """The space on each side of a tile; a shadow needs more of it."""
+        return look.px(self, 7 if self.shadow else 3)
+
+    @property
+    def _margin(self) -> int:
+        """The space at the left of the first column: what the tiles leave of the width is shared by both sides."""
+        return max(0, (self.canvas.winfo_width() - self._cols * self.tile_size[0]) // 2)
 
     @property
     def columns(self) -> int:
@@ -279,18 +330,22 @@ class TileView(look.Watchable, models.ModelClient, tk.Frame):
     def _layout(self) -> None:
         if not self.winfo_exists():
             return
+        self._pitch = 0
         width, height = self.tile_size
-        full = self.winfo_width() if self.winfo_width() > 1 else width
+        room = self.winfo_width() - 2 * look.px(self, cells.EDGE + 4)
+        full = room if self.winfo_width() > 1 else width
         view = self.canvas.winfo_height()
         bar = self.vbar.winfo_reqwidth()
         per_row = max(1, full // width)
         needs_bar = view > 1 and math.ceil(len(self._items) / per_row) * height > view if self._items else False
         self._cols = max(1, (full - bar) // width) if needs_bar else per_row
+        self._pitch = (full - bar if needs_bar else full) // self._cols
         if needs_bar:
             self.vbar.grid()
         else:
             self.vbar.grid_remove()
         self._top = max(0, min(self._top, self._max_top()))
+        self._hovered = -1
         self._draw()
 
     def _total_height(self) -> int:
@@ -303,47 +358,89 @@ class TileView(look.Watchable, models.ModelClient, tk.Frame):
     def _draw(self) -> None:
         if not self.winfo_exists():
             return
-        palette = look.colours(self, self._override)
+        palette = self._colours_now()
         canvas = self.canvas
         canvas.delete("all")
+        self._shown = []
         width, height = self.tile_size
         view_h = canvas.winfo_height()
         canvas.configure(background=palette["surface"])
+        self._show_empty("" if self._items else self.empty_text)
         if view_h <= 1:
             return
         first = self._top // height
         last = min(len(self._items) - 1, ((self._top + view_h) // height + 1) * self._cols - 1)
-        pad = look.px(self, 6)
         if len(self._pictures) > max(PICTURE_CACHE, 2 * (last - first * self._cols + 1)):
             self._pictures.clear()  # between frames: a picture that is on the canvas must stay alive until the next one
-        focused = False
-        try:
-            focused = self.focus_get() is canvas
-        except KeyError:
-            pass
-        disabled = not self.enabled
+        focused = self._has_focus()
         for index in range(first * self._cols, last + 1):
-            row, column = divmod(index, self._cols)
-            x, y = column * width, row * height - self._top
-            selected = index in self._selected
-            if selected:
-                canvas.create_rectangle(x + 2, y + 2, x + width - 2, y + height - 2, fill=palette["accent"], outline=palette["accent"])
-            elif index == self._cursor and focused:
-                canvas.create_rectangle(x + 2, y + 2, x + width - 2, y + height - 2, fill="", outline=palette["text_muted"], dash=(2, 2))
-            picture = self._picture(index)
-            if picture is not None:
-                canvas.create_image(x + width // 2, y + pad + look.px(self, self._icon) // 2, image=picture)
-            colour = palette["text_disabled"] if disabled else palette["accent_text"] if selected else palette["text"]
-            caption = wrap_caption(self._font, self._items[index]["text"], width - 2 * pad)
-            canvas.create_text(
-                x + width // 2, y + pad + look.px(self, self._icon) + pad, text=caption, anchor="n", justify="center",
-                fill=colour, font=self._font,
-            )
+            self._draw_tile(index, palette, focused)
         total = self._total_height()
         if total > view_h:
             self.vbar.set(self._top / total, min(1.0, (self._top + view_h) / total))
         else:
             self.vbar.set(0.0, 1.0)
+
+    def _box(self, index: int, palette: dict[str, str], focused: bool) -> tuple[str, str, float]:
+        """The fill, outline and outline width of a tile."""
+        over = index == self._hovered
+        ring = look.px(self, 2)
+        if index in self._selected:
+            return palette["accent_soft"], palette["accent"], ring if index == self._cursor and focused else look.px(self, 3) / 2
+        fill = palette["hover"] if over else palette["tile"] if self.shadow else ""
+        if index == self._cursor and focused:
+            return fill, palette["text_muted"], look.px(self, 1)
+        return fill, palette["border"] if self.shadow else "", look.px(self, 1)
+
+    def _draw_tile(self, index: int, palette: dict[str, str], focused: bool) -> None:
+        canvas, tag = self.canvas, f"tile{index}"
+        width, height = self.tile_size
+        row, column = divmod(index, self._cols)
+        gap, pad, icon = self._gap, look.px(self, 12), look.px(self, self._icon)
+        x, y = self._margin + column * width, row * height - self._top
+        middle = x + width // 2
+        fill, edge, thick = self._box(index, palette, focused)
+        if fill or edge:
+            shadow = look.px(self, 6) if self.shadow else 0
+            drop = paint.shadow_pad(shadow)
+            box = paint.box(self, width - 2 * gap, height - 2 * gap, look.px(self, 8), fill, edge, thick, shadow, 0.14)
+            self._shown.append(box)
+            canvas.create_image(x + gap - drop, y + gap - drop, image=box, anchor="nw", tags=tag)
+        picture = self._picture(index)
+        if picture is None:
+            plate = paint.box(self, icon, icon, look.px(self, 8), palette["surface_alt"])
+            sign = icons.image(self, "image", max(12, icon // 2), palette["text_disabled"])
+            self._shown.append(plate)
+            canvas.create_image(middle, y + gap + pad + icon // 2, image=plate, tags=tag)
+            picture = sign
+        canvas.create_image(middle, y + gap + pad + icon // 2, image=picture, tags=tag)
+        if not self.enabled:
+            veil = paint.polygon(self, icon, icon, [(0, 0), (icon, 0), (icon, icon), (0, icon)], fill=palette["tile"], opacity=0.6)
+            self._shown.append(veil)
+            canvas.create_image(middle, y + gap + pad + icon // 2, image=veil, tags=tag)
+        room = width - 2 * gap - look.px(self, 12)
+        text = self._items[index]["text"]
+        caption = self._captions.get((text, room))
+        if caption is None:
+            if len(self._captions) > 5000:
+                self._captions.clear()
+            caption = self._captions[text, room] = wrap_caption(self._font, text, room)
+        canvas.create_text(middle, y + gap + pad + icon + look.px(self, 8), text=caption, anchor="n", justify="center", font=self._font,
+                           fill=palette["text"] if self.enabled else palette["text_disabled"], tags=tag)
+
+    def _hover(self, index: int | None) -> None:
+        """Shade the tile under the pointer; only the two tiles that change are drawn again."""
+        now = -1 if index is None or not self.enabled else index
+        before, self._hovered = self._hovered, now
+        if now == before:
+            return
+        palette, focused = self._colours_now(), self._has_focus()
+        for spot in (before, now):
+            if self.canvas.find_withtag(f"tile{spot}") and spot < len(self._items):
+                self.canvas.delete(f"tile{spot}")
+                self._draw_tile(spot, palette, focused)
+        if len(self._shown) > 1000:
+            self._draw()
 
     # -- scrolling
     def _yview(self, what: str, amount: str, unit: str | None = None) -> None:
@@ -357,6 +454,7 @@ class TileView(look.Watchable, models.ModelClient, tk.Frame):
         top = max(0, min(top, self._max_top()))
         if top != self._top:
             self._top = top
+            self._hovered = -1
             self._draw()
 
     def _wheel(self, event: tk.Event) -> str:
@@ -430,8 +528,8 @@ class TileView(look.Watchable, models.ModelClient, tk.Frame):
 
     def _index_at(self, x: int, y: int) -> int | None:
         width, height = self.tile_size
-        column = x // width
-        if column >= self._cols:
+        column = (x - self._margin) // width
+        if not 0 <= column < self._cols:
             return None
         index = ((y + self._top) // height) * self._cols + column
         return index if 0 <= index < len(self._items) else None

@@ -8,7 +8,8 @@ import tkinter as tk
 
 import pytest
 
-from tkraft import look
+from tkraft import look, theme
+from tkraft.overlay import FlatButton
 from tkraft.toast import Toast
 
 
@@ -25,6 +26,13 @@ def _pump(root: tk.Tk, milliseconds: int) -> None:
     while time.monotonic() < end:
         root.update()
         time.sleep(0.01)
+
+
+def _rest(root: tk.Tk, toast: Toast) -> None:
+    """Wait until the toasts have come to rest, which is when their time starts."""
+    end = time.monotonic() + 5
+    while time.monotonic() < end and not all(item.deadline for item in toast._shown):
+        root.update()
 
 
 def _frames(toast: Toast) -> list[tk.Frame]:
@@ -77,28 +85,27 @@ def test_a_click_dismisses_and_runs_the_callback(window: tk.Tk) -> None:
 
 
 def test_a_toast_stays_while_the_pointer_is_on_it(window: tk.Tk) -> None:
-    toast = Toast(window, duration=120)
+    toast = Toast(window, duration=600)
     toast.info("hold on")
     window.update()
     _frames(toast)[0].event_generate("<Enter>")
-    _pump(window, 400)
+    _pump(window, 900)
     assert len(toast.visible) == 1, "the timer is paused while the pointer rests on the toast"
     _frames(toast)[0].event_generate("<Leave>")
-    _pump(window, 500)
+    _pump(window, 1500)
     assert toast.visible == []
 
 
-def test_each_kind_has_its_own_stripe_and_the_theme_decides_the_rest(window: tk.Tk) -> None:
+def test_each_kind_has_its_own_colour_and_the_theme_decides_the_rest(window: tk.Tk) -> None:
     toast = Toast(window, duration=0, max_visible=4)
     for kind in ("info", "success", "warning", "error"):
         toast.show(kind, kind)
     window.update()
-    stripes = []
-    for item in toast._shown:
-        inner = item.frame.winfo_children()[0]
-        stripes.append(inner.winfo_children()[0].cget("background"))
-    assert len(set(stripes)) == 4
-    assert stripes[0] == look.colours(window)["accent"] and stripes[3] == look.colours(window)["danger"]
+    colours = [item.icon.colour for item in toast._shown]
+    assert len(set(colours)) == 4
+    assert colours[0] == look.colours(window)["accent"] and colours[3] == look.colours(window)["danger"]
+    size = toast._shown[0].icon.across
+    assert {item.icon.winfo_width() for item in toast._shown} == {size}
 
 
 def test_a_worker_thread_can_raise_a_toast(window: tk.Tk) -> None:
@@ -131,3 +138,85 @@ def test_a_toast_after_the_window_is_gone_does_nothing(tk_root: tk.Tk) -> None:
     toast.info("late")
     tk_root.update()
     assert toast.visible == []
+
+
+def _buttons(widget: tk.Misc) -> list[FlatButton]:
+    found = [widget] if isinstance(widget, FlatButton) else []
+    for child in widget.winfo_children():
+        found += _buttons(child)
+    return found
+
+
+def _press(button: tk.Misc) -> None:
+    button.event_generate("<ButtonPress-1>", x=5, y=5)
+    button.event_generate("<ButtonRelease-1>", x=5, y=5)
+
+
+def test_the_cross_dismisses_without_the_callback(window: tk.Tk) -> None:
+    toast, seen = Toast(window, duration=0), []
+    toast.info("hello", on_click=lambda: seen.append(1))
+    window.update()
+    _press(_buttons(_frames(toast)[0])[0])
+    assert toast.visible == [] and seen == []
+
+
+def test_the_action_runs_once_and_closes_the_toast(window: tk.Tk) -> None:
+    toast, seen = Toast(window, duration=0), []
+    toast.show("Archived", action=("Undo", lambda: seen.append("undo")), on_click=lambda: seen.append("body"))
+    window.update()
+    _press(next(button for button in _buttons(_frames(toast)[0]) if button.text == "Undo"))
+    window.update()
+    assert toast.visible == [] and seen == ["undo"]
+    with pytest.raises(ValueError, match="action must be"):
+        toast.show("x", action="Undo")
+
+
+def test_toasts_come_to_rest_at_their_margin(window: tk.Tk) -> None:
+    toast = Toast(window, duration=0, position="top_right", margin=20)
+    toast.info("one")
+    _pump(window, 400)
+    item = toast._shown[0]
+    assert item.offset == item.target and toast._sliding is None
+    assert item.frame.winfo_y() + item.sheet.pad == 20
+    assert item.frame.winfo_x() + item.frame.winfo_width() - item.sheet.pad == 600 - 20
+
+
+def test_the_line_of_the_remaining_time_shrinks_and_waits_with_the_timer(window: tk.Tk) -> None:
+    toast = Toast(window, duration=9000, progress=True)
+    toast.info("one")
+    _rest(window, toast)
+    window.update()
+    line = toast._shown[0].line
+    first = line.winfo_width()
+    _pump(window, 500)
+    assert line.winfo_width() < first
+    _frames(toast)[0].event_generate("<Enter>")
+    window.update()
+    paused = line.winfo_width()
+    _pump(window, 200)
+    assert line.winfo_width() == paused
+
+
+def test_a_change_of_the_appearance_keeps_the_toasts_and_their_time(window: tk.Tk) -> None:
+    attached = theme.attach(window, {"mode": "light"})
+    toast = Toast(window, duration=20000)
+    number = toast.info("one")
+    _rest(window, toast)
+    toast._shown[0].deadline -= 10  # ten of its twenty seconds have passed; a toast that starts again has all of them
+    deadline = toast._shown[0].deadline
+    attached.set_mode("dark")
+    _pump(window, 150)
+    assert toast.visible == [number] and _frames(toast)[0].cget("background") == attached.colour("surface")
+    assert toast._shown[0].deadline == pytest.approx(deadline, abs=5) and toast._shown[0].job is not None
+
+
+def test_the_timers_stop_with_the_window(tk_root: tk.Tk) -> None:
+    host = tk.Toplevel(tk_root)
+    host.geometry("400x300")
+    toast = Toast(host, duration=5000, progress=True)
+    toast.info("one")
+    _rest(tk_root, toast)
+    item = toast._shown[0]
+    assert item.job is not None and item.tick is not None
+    host.destroy()
+    assert item.job is None and item.tick is None and toast._sliding is None and toast.visible == []

@@ -334,11 +334,17 @@ def test_the_dialog_starts_where_the_current_value_is(screen: tk.Tk, monkeypatch
 def test_the_colour_swatch_shows_the_value_and_ignores_text_that_is_no_colour(screen: tk.Tk) -> None:
     field = PickerField(screen, mode="color", value="#336699")
     field.pack()
-    assert str(field.swatch.cget("background")) == "#336699"
+    screen.update()
+
+    def pixel() -> tuple[int, ...]:
+        picture = field._swatch_image
+        return tuple(picture.get(picture.width() // 2, picture.height() // 2)[:3])
+
+    assert field.swatch_colour == "#336699" and pixel() == (0x33, 0x66, 0x99)
     field.value = "not a colour"
-    assert str(field.swatch.cget("background")) != "not a colour"
+    assert field.swatch_colour == "" and pixel() != (0x33, 0x66, 0x99)
     field.value = "red"
-    assert str(field.swatch.cget("background")) == "red"
+    assert field.swatch_colour == "red" and pixel() == (255, 0, 0)
     assert PickerField(screen, mode="file").swatch is None
 
 

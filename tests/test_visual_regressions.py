@@ -5,7 +5,7 @@ from tkinter import ttk
 
 import pytest
 
-from tkraft import codeview, duallist, grid, panes, propgrid, search, sliders, theme
+from tkraft import codeview, duallist, grid, paint, panes, propgrid, search, sliders, theme
 
 
 @pytest.fixture
@@ -45,8 +45,7 @@ def test_rating_stars_are_gold_in_light_mode(shown: tk.Tk) -> None:
     rating = sliders.Rating(shown, value=5)
     rating.pack()
     shown.update()
-    fills = {rating.itemcget(item, "fill") for item in rating.find_all()}
-    assert sliders.GOLD in fills
+    assert rating._pictures[0].get(rating._pictures[0].width() // 2, 15) == (0xE8, 0xA6, 0x00) == paint.rgb(shown, sliders.GOLD)
 
 
 def test_restyling_a_dual_list_does_not_pile_up_bindings(shown: tk.Tk) -> None:

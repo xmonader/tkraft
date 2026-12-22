@@ -9,6 +9,9 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 from tkinter import font as tkfont
 from urllib.parse import quote
 
+from . import icons, look, paint
+from .tooltip import Tooltip
+
 __all__ = [
     "ColorDialog",
     "DataSource",
@@ -1401,24 +1404,27 @@ def bind_field(widget, source, field, variable=None):
 
 
 class DBNavigator(ttk.Frame):
-    """First, prior, next, last, insert, delete, post, cancel and refresh buttons for a
-    DataSource, with a ``record / count`` label. Buttons that do not apply are disabled.
+    """First, prior, next, last, insert, delete, post, cancel and refresh as icon buttons in one bar for
+    a DataSource, with a ``record / count`` label. Buttons that do not apply are disabled.
 
     ``attach(source)`` connects it. Insert adds an unsaved blank record (``append``) that
     Post writes. With ``confirm_delete`` the user is asked before a record is deleted.
     Database errors are shown in a message box.
     """
 
-    ACTIONS = (
-        ("first", "|<"),
-        ("prior", "<"),
-        ("next", ">"),
-        ("last", ">|"),
-        ("insert", "+"),
-        ("delete", "-"),
-        ("post", "Post"),
-        ("cancel", "Cancel"),
-        ("refresh", "Refresh"),
+    ACTIONS = (  # name, icon, tooltip; None leaves a rule between two groups
+        ("first", "first", "First record"),
+        ("prior", "chevron_left", "Previous record"),
+        ("next", "chevron_right", "Next record"),
+        ("last", "last", "Last record"),
+        None,
+        ("insert", "plus", "New record"),
+        ("delete", "trash", "Delete record"),
+        None,
+        ("post", "check", "Save changes"),
+        ("cancel", "close", "Discard changes"),
+        None,
+        ("refresh", "refresh", "Read again"),
     )
 
     def __init__(self, master, confirm_delete=True, **options):
@@ -1427,19 +1433,58 @@ class DBNavigator(ttk.Frame):
         self.source = None
         self._unsubscribe = None
         self.buttons = {}
-        for name, text in self.ACTIONS:
-            button = ttk.Button(
-                self, text=text, width=3 if len(text) < 3 else 7,
-                command=lambda action=name: self._press(action),
-            )
-            button.pack(side="left", padx=1)
+        self._pictures = {}
+        self._rules = []
+        self._backing = look.Backing(self)
+        inset = look.px(self, 4)
+        for action in self.ACTIONS:
+            if action is None:
+                rule = tk.Frame(self, width=look.px(self, 1), borderwidth=0, highlightthickness=0)
+                rule.pack(side="left", fill="y", padx=inset, pady=look.px(self, 9))
+                self._rules.append(rule)
+                continue
+            name, _icon, tip = action
+            button = ttk.Button(self, style="Navigator.Ghost.TButton", command=lambda action=name: self._press(action))
+            button.pack(side="left", padx=(inset if name == "first" else 0, inset if name == "refresh" else 0), pady=inset)
+            Tooltip(button, tip)
             self.buttons[name] = button
-        self.position = ttk.Label(self, anchor="center", width=10)
-        self.position.pack(side="left", padx=6)
-        self.note = ttk.Label(self, foreground="#b45309")
-        self.note.pack(side="left", padx=4)
+            if name == "prior":
+                self.position = ttk.Label(self, anchor="center", width=9, style="Navigator.TLabel")
+                self.position.pack(side="left", padx=look.px(self, 2))
+        self.note = ttk.Label(self, style="NavigatorNote.TLabel")
         self.bind("<Destroy>", self._destroyed, add="+")
         self._update_state()
+        look.follow(self, self._restyle)
+        self._restyle()
+
+    def _restyle(self):
+        palette = look.colours(self)
+        style = ttk.Style(self)
+        surface = palette["surface"]
+        style.configure("Navigator.Ghost.TButton", background=surface, padding=look.px(self, 6))
+        style.configure("Navigator.TLabel", background=surface, foreground=palette["text_muted"])
+        style.configure("NavigatorNote.TLabel", background=surface, foreground=palette["warning"])
+        self._backing.paint(surface, palette["border"], look.px(self, 1))
+        for rule in self._rules:
+            rule.configure(background=palette["border"])
+        for action in self.ACTIONS:
+            if action is None:
+                continue
+            name, icon, _tip = action
+            normal, off = (self._picture(icon, palette[role]) for role in ("text", "text_disabled"))
+            self._pictures[name] = (normal, off)  # Tk blanks an image nobody holds
+            self.buttons[name].configure(image=(normal, "disabled", off))
+
+    def _picture(self, icon, colour):
+        """An icon of the set, or the arrow to the first or last record, which the set does not have."""
+        size = look.px(self, 16)
+        if icon not in ("first", "last"):
+            return icons.image(self, icon, size, colour)
+        unit = size / 24
+        lines = [[(17, 6), (11, 12), (17, 18)], [(7, 6), (7, 18)]]
+        if icon == "last":
+            lines = [[(24 - x, y) for x, y in line] for line in lines]
+        return paint.strokes(self, size, size, [([(x * unit, y * unit) for x, y in line], 1.75 * unit, colour) for line in lines])
 
     def attach(self, source):
         """Control ``source`` (a DataSource); replaces any earlier one."""
@@ -1475,7 +1520,12 @@ class DBNavigator(ttk.Frame):
             for name, button in self.buttons.items():
                 button.state(["!disabled"] if enabled[name] else ["disabled"])
             self.position.configure(text=f"{current + 1} / {count}")
-            self.note.configure(text=source.notice if live else "")
+            notice = source.notice if live else ""
+            self.note.configure(text=notice)
+            if notice:
+                self.note.pack(side="left", padx=(look.px(self, 4), look.px(self, 12)))
+            else:
+                self.note.pack_forget()
         except tk.TclError:
             pass  # being destroyed
 

@@ -22,6 +22,7 @@ from typing import Any
 
 from . import ctl as ctl
 from . import look as look
+from . import paint as paint
 
 LIGHT_STATUS = {"success": "#1b7f3b", "warning": "#a15c00", "danger": "#c62828"}
 DARK_STATUS = {"success": "#4cc57a", "warning": "#f0b429", "danger": "#ff6b6b"}
@@ -96,26 +97,24 @@ class RadialGauge(ctl.Control):
         return "danger" if self._value >= self.danger_at else "warn" if self._value >= self.warn_at else "ok"
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
-        thick = max(self.px(8), min(width, height) // 9)
-        font = self.font(1.0, "bold")
-        small = self.font(0.85)
-        text_h = font.metrics("linespace") + (small.metrics("linespace") if self.label else 0)
-        radius = min(width / 2 - thick, height - thick - text_h - self.px(4))
-        if radius < 8:
+        font, small = self.font(1.5, "bold"), self.font(0.9)
+        label_h = small.metrics("linespace") if self.label else 0
+        size = min(width - 2 * self.px(2), 2 * (height - label_h - self.px(6)))
+        thick = max(self.px(8), round(size / 13))
+        if size < 24:
             return
-        cx, cy = width / 2, radius + thick / 2 + self.px(3)
-        box = (cx - radius, cy - radius, cx + radius, cy + radius)
+        cx, cy = width / 2, self.px(2) + size / 2
         name = {"ok": "success", "warn": "warning", "danger": "danger"}[self.level()]
         colour = status_colour(self, palette, name) if self.enabled else palette["text_disabled"]
-        self.create_arc(*box, start=180, extent=-180, style="arc", width=thick, outline=palette["surface_alt"])
         fraction = (self._value - self.minimum) / (self.maximum - self.minimum)
-        if fraction > 0:
-            self.create_arc(*box, start=180, extent=-180 * fraction, style="arc", width=thick, outline=colour)
+        inset = math.degrees(thick / size)  # the round ends stay above the base line
+        begin, sweep = -90 + inset, 180 - 2 * inset
+        self.stamp(paint.ring(self, round(size), thick, begin, sweep * fraction, colour if fraction else "", palette["surface_alt"], begin, sweep), cx, self.px(2), "n")
         shown = f"{self._value:g}{self.unit}"
-        self.create_text(cx, cy - self.px(2), text=ctl.fit_text(font, shown, int(radius * 1.6)), font=font, fill=self.ink(palette), anchor="s")
+        self.create_text(cx, cy + self.px(2), text=ctl.fit_text(font, shown, int(size * 0.62)), font=font, fill=self.ink(palette), anchor="s")
         if self.label:
-            self.create_text(cx, cy + self.px(1), text=ctl.fit_text(small, self.label, width - 2 * self.px(4)), font=small,
-                             fill=palette["text_muted"] if self.enabled else palette["text_disabled"], anchor="n")
+            self.create_text(cx, cy + self.px(3), text=ctl.fit_text(small, self.label, width - 2 * self.px(4)), font=small,
+                             fill=self.ink(palette, "text_muted"), anchor="n")
 
 
 class Led(ctl.Control):
@@ -148,22 +147,17 @@ class Led(ctl.Control):
         return self._on
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
-        size = min(height - 2 * self.px(3), self.px(16))
-        cx, cy = self.px(3) + size / 2, height / 2
+        size = min(height - 2 * self.px(4), self.px(10))
+        cx, cy = self.px(5) + size / 2, height / 2
         lit = status_colour(self, palette, self.colour)
         if self._on and self.enabled:
-            glow = look.blend(self, palette["window"], lit, 0.3)
-            self.create_oval(cx - size / 2 - self.px(3), cy - size / 2 - self.px(3), cx + size / 2 + self.px(3), cy + size / 2 + self.px(3), fill=glow, outline="")
-            fill, edge = lit, look.blend(self, lit, palette["text"], 0.25)
+            self.disc(cx, cy, size / 2 + self.px(4), fill=look.blend(self, self.backdrop(), lit, 0.22))
+            self.disc(cx, cy, size / 2, fill=lit)
         else:
-            fill = look.blend(self, palette["surface_alt"], lit, 0.12 if self.enabled else 0.0)
-            edge = palette["border"]
-        self.create_oval(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, fill=fill, outline=edge, width=self.px(1))
-        if self._on and self.enabled:
-            self.create_oval(cx - size / 4, cy - size / 3, cx - size / 12, cy - size / 8, fill=look.blend(self, lit, "#ffffff", 0.6), outline="")
+            self.disc(cx, cy, size / 2, fill=look.blend(self, palette["border"], palette["text_disabled"], 0.35 if self.enabled else 0.0))
         if self.text:
             font = self.font()
-            left = cx + size / 2 + self.px(8)
+            left = cx + size / 2 + self.px(10)
             self.create_text(left, cy, text=ctl.fit_text(font, self.text, int(width - left - self.px(2))), anchor="w", font=font, fill=self.ink(palette))
 
 
@@ -217,14 +211,17 @@ class SevenSegment(ctl.Control):
         return [(char, dot) for char, dot in padded]
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
-        pad = self.px(4)
-        self.create_rectangle(0, 0, width, height, fill=palette["surface_alt"] if self.enabled else palette["window"], outline=palette["border"])
+        pad = self.px(8)
+        back = palette["surface"] if self.enabled else palette["surface_alt"]
+        self.round_rect(0, 0, width, height, self.px(8), fill=back, outline=palette["border"], width=self.px(1))
         cell_w = (width - 2 * pad) / self.digits
         cell_h = height - 2 * pad
         digit_w = min(cell_w * 0.78, cell_h * 0.6)
         thick = max(2.0, digit_w / 6)
         lit = status_colour(self, palette, self.colour) if self.enabled else palette["text_disabled"]
-        ghost = look.blend(self, palette["surface_alt"] if self.enabled else palette["window"], palette["border"], 0.6)
+        ghost = look.blend(self, back, palette["border"], 0.45)
+        dark: list[Any] = []
+        bright: list[Any] = []
         for index, (char, dot) in enumerate(self._cells()):
             x0 = pad + cell_w * index + (cell_w - digit_w) / 2
             y0 = pad
@@ -242,9 +239,10 @@ class SevenSegment(ctl.Control):
             }
             for name, (start, end) in shapes.items():
                 shortened = self._shorten(start, end, thick * 0.7)
-                self.create_line(*shortened, width=thick, fill=lit if name in on else ghost, capstyle="round")
-            self.create_oval(x0 + digit_w + thick * 0.4, y0 + cell_h - thick * 0.9, x0 + digit_w + thick * 0.4 + thick * 0.9,
-                             y0 + cell_h, fill=lit if dot else ghost, outline="")
+                (bright if name in on else dark).append(((shortened[:2], shortened[2:]), thick, lit if name in on else ghost))
+            point = (x0 + digit_w + thick * 0.95, y0 + cell_h - thick / 2)
+            (bright if dot else dark).append(((point,), thick * 1.05, lit if dot else ghost))
+        self.stamp(paint.strokes(self, width, height, dark + bright), 0, 0)
 
     @staticmethod
     def _shorten(start: tuple[float, float], end: tuple[float, float], by: float) -> tuple[float, float, float, float]:
@@ -307,16 +305,10 @@ class Avatar(ctl.Control):
         if photo is not None:
             self._photo = photo
             self.create_image(left, top, image=photo, anchor="nw")
-            back = self.backdrop()
-            cx, cy = width / 2, height / 2
-            ring = [(cx + size / 2 * math.cos(math.radians(a)), cy + size / 2 * math.sin(math.radians(a))) for a in range(0, 361, 6)]
-            hole = [(left - 1, cy)] + [(x, y) for x, y in ring[30:]] + ring[:30] + [(left - 1, cy)]
-            corners = [(left - 1, top - 1), (left + size + 1, top - 1), (left + size + 1, top + size + 1), (left - 1, top + size + 1), (left - 1, cy)]
-            self.create_polygon([c for p in corners + hole + [(left - 1, top - 1)] for c in p], fill=back, outline=back)
-            self.create_oval(left, top, left + size, top + size, outline=palette["border"], width=self.px(1))
+            self.stamp(paint.outside_disc(self, size, self.backdrop()), left, top)
             return
         fill = self._background(palette) if self.enabled else palette["surface_alt"]
-        self.create_oval(left, top, left + size, top + size, fill=fill, outline="")
+        self.disc(width / 2, height / 2, size / 2, fill=fill)
         font = self.font(max(0.6, size / (self.px(16) * 2.4)), "bold")
         text = initials(self.person)
         self.create_text(width / 2, height / 2, text=text, font=font, fill="#ffffff" if self.enabled else palette["text_disabled"])
@@ -405,13 +397,13 @@ class Badge(ctl.Control):
         text = self.shown_text()
         if self.dot:
             size = min(width, height) - self.px(2)
-            self.create_oval((width - size) / 2, (height - size) / 2, (width + size) / 2, (height + size) / 2, fill=colour, outline=self.backdrop(), width=self.px(1))
+            self.disc(width / 2, height / 2, size / 2, fill=colour)
             return
         font = self.font(0.85, "bold")
         pill_h = min(height - self.px(2), self.px(18))
         pill_w = min(width - self.px(2), max(pill_h, font.measure(text) + self.px(12)))
         left, top = (width - pill_w) / 2, (height - pill_h) / 2
-        self.round_rect(left, top, left + pill_w, top + pill_h, pill_h / 2, fill=colour, outline=self.backdrop(), width=self.px(1))
+        self.round_rect(left, top, left + pill_w, top + pill_h, pill_h / 2, fill=colour)
         self.create_text(width / 2, height / 2, text=ctl.fit_text(font, text, int(pill_w - self.px(4))), font=font, fill="#ffffff" if self.enabled else palette["surface"])
 
 
@@ -420,8 +412,8 @@ class BusySpinner(ctl.Control):
 
     default_size = (32, 32)
     focusable = False
-    STEP_DEGREES = 30
-    INTERVAL_MS = 80
+    STEP_DEGREES = 15
+    INTERVAL_MS = 40
 
     def __init__(self, master: tk.Misc, active: bool = True, state: str = "normal", **options: Any) -> None:
         self._active = bool(active)
@@ -461,7 +453,7 @@ class BusySpinner(ctl.Control):
 
     def step(self) -> None:
         """Turn one step (the timer calls this)."""
-        self._angle = (self._angle - self.STEP_DEGREES) % 360
+        self._angle = (self._angle + self.STEP_DEGREES) % 360
         self.invalidate()
 
     def _schedule(self) -> None:
@@ -491,12 +483,9 @@ class BusySpinner(ctl.Control):
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         size = min(width, height) - 2 * self.px(3)
-        thick = max(self.px(3), size // 8)
         if size < 8:
             return
-        cx, cy = width / 2, height / 2
-        box = (cx - size / 2 + thick / 2, cy - size / 2 + thick / 2, cx + size / 2 - thick / 2, cy + size / 2 - thick / 2)
-        self.create_oval(*box, outline=palette["surface_alt"] if self.enabled else palette["border"], width=thick)
-        if self._active:
-            colour = palette["accent"] if self.enabled else palette["text_disabled"]
-            self.create_arc(*box, start=self._angle, extent=100, style="arc", outline=colour, width=thick)
+        thick = max(self.px(3), size // 9)
+        colour = self.ink(palette, "accent") if self._active else ""
+        track = palette["surface_alt"] if self.enabled else palette["border"]
+        self.stamp(paint.ring(self, size, thick, self._angle, 90, colour, track), width / 2, height / 2, "center")

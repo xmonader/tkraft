@@ -4,13 +4,14 @@
 ``CheckGroup``     any number of items; ``value`` is the list of selected items, in item order.
 ``PickerField``    an entry plus a button that opens the standard dialog for a file, a folder, a colour
                    or a font; ``value`` is the path, the ``#rrggbb`` colour or the font description.
-``LabeledEntry``   an entry with text before it, text after it and a clear button.
+``LabeledEntry``   an entry with an icon or text before it, text after it and a clear button.
 ``NumberEntry``    a number field: ``value`` is an int or a Decimal, or None when the field is empty.
 ``ShortcutEntry``  records the keys pressed: ``value`` is ``Ctrl+Shift+S`` and ``sequence`` is the Tk
                    sequence ``<Control-Shift-S>`` that a key binding takes.
 
-Every widget has ``value``, ``watch(callback)``, ``unwatch(callback)``, ``set_enabled(flag)`` and an
-``on_change`` attribute that is called with the new value. The ``value``, ``validate`` and
+Every widget has ``value``, ``watch(callback)``, ``unwatch(callback)``, a ``state`` option, ``set_enabled(flag)`` and
+an ``on_change`` attribute that is called with the new value. The entry fields also have ``entry`` (the Tk
+entry inside the rounded box), its ``get``, ``insert`` and ``delete``, and ``invalid`` for a red outline. The ``value``, ``validate`` and
 ``bind`` modules work with them like with any other control.
 """
 
@@ -19,68 +20,33 @@ from __future__ import annotations
 import math
 import re
 import tkinter as tk
-from collections.abc import Callable
 from decimal import Decimal
-from tkinter import colorchooser, filedialog
+from tkinter import colorchooser, filedialog, ttk
 from tkinter import font as tkfont
 from typing import Any
 
+from . import fieldbox as fieldbox
 from . import input
 from . import look as look
-from . import theme as theme_api
+from . import paint as paint
+from . import press as press
 
 ORIENTATIONS = ("vertical", "horizontal")
 PICKER_MODES = ("file", "save", "folder", "color", "font")
-Callback = Callable[[], None]
-
-
-def _theme(widget: tk.Misc) -> Any:
-    return theme_api.get(widget) if theme_api is not None else None
-
-
-def _px(widget: tk.Misc, value: int) -> int:
-    theme = _theme(widget)
-    return theme.px(value) if theme is not None else value
 
 
 def _keep_options(options: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in options.items() if value not in ("", None)}
 
 
-class _Watchable:
-    """The shared part: watchers, the ``on_change`` callback and enabled state."""
-
-    on_change: Callable[[Any], Any] | None = None
-
-    def _init_watch(self) -> None:
-        self._watchers: list[Callback] = []
-        self.on_change = None
-        self._silent = 0
-
-    def watch(self, callback: Callback) -> None:
-        if callback not in self._watchers:
-            self._watchers.append(callback)
-
-    def unwatch(self, callback: Callback) -> None:
-        if callback in self._watchers:
-            self._watchers.remove(callback)
-
-    def _changed(self) -> None:
-        if self._silent:
-            return
-        for callback in list(self._watchers):
-            callback()
-        if self.on_change is not None:
-            self.on_change(self.value)  # type: ignore[attr-defined]
-
-
 # -- groups of choices ---------------------------------------------------------------------------------
 
 
-class _Group(_Watchable, tk.Frame):
-    """A frame of Radiobuttons or Checkbuttons laid out in columns."""
+class _Group(look.StateOption, look.Watchable, tk.Frame):
+    """A frame of radio buttons or check boxes laid out in columns. Tab stops once in it, at the chosen or the last
+    used one; the arrow keys go from there."""
 
-    BUTTON = tk.Radiobutton
+    STYLE = "TRadiobutton"
 
     def __init__(
         self,
@@ -94,20 +60,24 @@ class _Group(_Watchable, tk.Frame):
         if orientation not in ORIENTATIONS:
             raise ValueError(f"orientation must be one of {', '.join(ORIENTATIONS)}, not {orientation!r}")
         if not isinstance(columns, int) or isinstance(columns, bool) or not 1 <= columns <= 50:
-            raise ValueError("columns must be a whole number from 1 to 50")
+            raise ValueError(f"columns must be a whole number from 1 to 50, not {columns!r}")
+        self._check_state(state)
         self._button_options = _keep_options({key: options.pop(key, "") for key in ("foreground", "font")})
-        frame_options = _keep_options({key: options.pop(key, "") for key in ("background", "relief")})
+        self._back = options.pop("background", "")
+        frame_options = _keep_options({"relief": options.pop("relief", "")})
         super().__init__(master, borderwidth=options.pop("borderwidth", 0), **frame_options)
         if options:
             raise TypeError(f"{type(self).__name__} does not take {', '.join(sorted(options))}")
         self._init_watch()
+        self._init_state(state)
         self.orientation = orientation
         self.columns = columns
-        self._buttons: list[tk.Widget] = []
+        self._buttons: list[Any] = []
         self._items: list[str] = []
+        self._at = 0  # the button that Tab goes to
         self._built = False
-        self._state = state if state in {"normal", "disabled"} else "normal"
         self.items = list(items)
+        look.follow(self, self.restyle)
 
     @property
     def items(self) -> list[str]:
@@ -124,6 +94,7 @@ class _Group(_Watchable, tk.Frame):
             button.destroy()
         self._buttons = []
         self._items = texts
+        self._at = 0
         self._build()
         self._silent += 1
         try:
@@ -131,6 +102,7 @@ class _Group(_Watchable, tk.Frame):
         finally:
             self._silent -= 1
         self._layout()
+        self._apply_enabled()
         if before is not None and self.value != before:
             self._changed()  # a choice whose item went away is cleared, and the form is told
         self._built = True
@@ -144,49 +116,75 @@ class _Group(_Watchable, tk.Frame):
     def _select(self, selected: Any) -> None:
         raise NotImplementedError
 
+    def _add(self, button: Any) -> None:
+        index = len(self._buttons)
+        self._buttons.append(button)
+        button.bind("<FocusIn>", lambda _event: self._stop_at(index))
+        for key, step in (("<Up>", -1), ("<Left>", -1), ("<Down>", 1), ("<Right>", 1)):
+            button.bind(key, lambda _event, step=step: self._step_from(index, step))
+
+    def _stop_at(self, index: int) -> None:
+        """Make one button the only one in the Tab order."""
+        self._at = index
+        for number, button in enumerate(self._buttons):
+            button.configure(takefocus="ttk::takefocus" if number == index else 0)
+
+    def _step_from(self, index: int, step: int) -> str:
+        if self.enabled:
+            target = (index + step) % len(self._buttons)
+            self._buttons[target].focus_set()
+            self._stepped_to(target)
+        return "break"
+
+    def _stepped_to(self, index: int) -> None:
+        """The arrow keys went to a button."""
+
     def _layout(self) -> None:
         count = len(self._buttons)
         if not count:
             return
         columns = min(self.columns, count)
         rows = math.ceil(count / columns)
-        for button in self._buttons:
-            button.grid_forget()
         for index, button in enumerate(self._buttons):
             if self.orientation == "vertical":  # fill each column from the top, then the next column
                 row, column = index % rows, index // rows
             else:  # fill each row from the left, then the next row
                 row, column = index // columns, index % columns
-            button.grid(row=row, column=column, sticky="w", padx=(0, _px(self, 12)), pady=(0, _px(self, 2)))
+            last = column == (count - 1) // rows if self.orientation == "vertical" else column == columns - 1
+            button.grid(row=row, column=column, sticky="w", padx=(0, 0 if last else look.px(self, 20)), pady=look.px(self, 1))
 
-    def _decorate(self, button: tk.Widget) -> None:
-        theme = _theme(self)
-        if theme is not None:
-            theme.indicator(button)
-
-    def set_enabled(self, enabled: bool) -> None:
-        self._state = "normal" if enabled else "disabled"
+    def restyle(self) -> None:
+        if not fieldbox.alive(self):
+            return
+        back = str(self._back) or fieldbox.outside(self)
+        tk.Frame.configure(self, background=back)
+        style = fieldbox.style_on(self, self.STYLE, back, **self._button_options)
         for button in self._buttons:
-            button.configure(state=self._state)
+            button.configure(style=style)
 
-    @property
-    def enabled(self) -> bool:
-        return self._state != "disabled"
+    def _apply_enabled(self) -> None:
+        for button in self._buttons:
+            button.configure(state="normal" if self.enabled else "disabled")
+        if self._buttons:
+            self._stop_at(self._at)
+        self.restyle()
 
     def focus_set(self) -> None:
         if self._buttons:
-            self._buttons[0].focus_set()
+            self._buttons[self._at].focus_set()
+
+    focus = focus_set  # type: ignore[assignment]
 
 
 class RadioGroup(_Group):
-    """One choice out of a list of items."""
+    """One choice out of a list of items. The arrow keys choose the next one."""
 
     def __init__(self, master: tk.Misc, value: str = "", **options: Any) -> None:
         self._initial = str(value)
         self._variable = tk.StringVar(master, value="")
         super().__init__(master, **options)
         self.value = self._initial
-        look.trace(self, self._variable, self._changed)
+        look.trace(self, self._variable, self._chosen)
 
     def _selected_for(self, texts: list[str]) -> str:
         if not self._built:  # the first assignment, from the constructor
@@ -196,15 +194,20 @@ class RadioGroup(_Group):
 
     def _build(self) -> None:
         for text in self._items:
-            button = tk.Radiobutton(
-                self, text=text, value=text, variable=self._variable, anchor="w", state=self._state,
-                **self._button_options,
-            )
-            self._decorate(button)
-            self._buttons.append(button)
+            self._add(ttk.Radiobutton(self, text=text, value=text, variable=self._variable))
 
     def _select(self, selected: str) -> None:
         self._variable.set(selected)
+        if selected:
+            self._at = self._items.index(selected)
+
+    def _stepped_to(self, index: int) -> None:
+        self._variable.set(self._items[index])
+
+    def _chosen(self) -> None:
+        if self.value in self._items:
+            self._stop_at(self._items.index(self.value))
+        self._changed()
 
     @property
     def value(self) -> str:
@@ -220,12 +223,13 @@ class RadioGroup(_Group):
 
 
 class CheckGroup(_Group):
-    """Any number of items out of a list."""
+    """Any number of items out of a list. The arrow keys move, Space checks."""
+
+    STYLE = "TCheckbutton"
 
     def __init__(self, master: tk.Misc, value: list[str] | tuple[str, ...] = (), **options: Any) -> None:
         self._initial = [str(item) for item in value]
         self._variables: dict[str, tk.BooleanVar] = {}
-        self._master_for_vars = master
         super().__init__(master, **options)
         self.value = [item for item in self._initial if item in self._items]
 
@@ -236,14 +240,10 @@ class CheckGroup(_Group):
     def _build(self) -> None:
         self._variables = {}
         for text in self._items:
-            variable = tk.BooleanVar(self, value=False)
-            self._variables[text] = variable
-            button = tk.Checkbutton(
-                self, text=text, variable=variable, anchor="w", state=self._state, **self._button_options
-            )
+            variable = self._variables[text] = tk.BooleanVar(self, value=False)
+            button = ttk.Checkbutton(self, text=text, variable=variable)
             look.trace(button, variable, self._changed)  # new items replace the button and its variable
-            self._decorate(button)
-            self._buttons.append(button)
+            self._add(button)
 
     def _select(self, selected: list[str]) -> None:
         for item, variable in self._variables.items():
@@ -262,8 +262,7 @@ class CheckGroup(_Group):
             raise ValueError(f"Not items of this group: {', '.join(map(repr, unknown))}")
         self._silent += 1
         try:
-            for item, variable in self._variables.items():
-                variable.set(item in wanted)
+            self._select(wanted)
         finally:
             self._silent -= 1
         self._changed()
@@ -272,30 +271,8 @@ class CheckGroup(_Group):
 # -- entry based fields -----------------------------------------------------------------------------------
 
 
-class _EntryField(_Watchable, tk.Frame):
-    """A frame that looks like one box: optional pieces around a flat Entry."""
-
-    def _style_box(self) -> None:
-        """One border around the whole field that follows the entry's colours and the focus."""
-        entry = self.entry
-        background = str(entry.cget("background"))
-        self.configure(background=background, highlightthickness=1, borderwidth=0)
-        palette = look.colours(self)
-        ring = palette["accent"] if self._focused else palette["border"]
-        self.configure(highlightbackground=ring, highlightcolor=ring)
-        for piece in self._pieces:
-            piece.configure(background=background)
-        muted = palette["text_muted"]
-        for piece in self._muted:
-            piece.configure(foreground=muted)
-
-    def _on_focus(self, focused: bool) -> None:
-        self._focused = focused
-        self._style_box()
-
-
-class LabeledEntry(_EntryField):
-    """An entry with text before and after it, and a button that clears it."""
+class LabeledEntry(fieldbox.FieldBox):
+    """An entry with an icon and text before it, text after it, and a button that clears it."""
 
     def __init__(
         self,
@@ -309,62 +286,52 @@ class LabeledEntry(_EntryField):
         show: str = "",
         justify: str = "left",
         state: str = "normal",
+        icon: str = "",
         **options: Any,
     ) -> None:
-        entry_options = _keep_options({key: options.pop(key, "") for key in ("foreground", "font")})
-        options.pop("relief", None)  # the box draws its own border
-        super().__init__(master, **_keep_options({"background": options.pop("background", "")}))
-        if options:
-            raise TypeError(f"LabeledEntry does not take {', '.join(sorted(options))}")
-        self._init_watch()
-        self._focused = False
+        icon = press.icon_name(icon, "icon")
+        super().__init__(master, state=state, **options)
         self.variable = tk.StringVar(self, value=text)
-        self.entry = tk.Entry(
-            self, textvariable=self.variable, borderwidth=0, highlightthickness=0, relief="flat",
-            justify=justify, show=show, state=state, **entry_options,
-        )
-        self.prefix_label = tk.Label(self, text=prefix, borderwidth=0, padx=_px(self, 6), **self._label_font(entry_options))
-        self.suffix_label = tk.Label(self, text=suffix, borderwidth=0, padx=_px(self, 6), **self._label_font(entry_options))
-        self.clear_button = tk.Label(self, text="\u00d7", cursor="hand2", borderwidth=0, padx=_px(self, 6), **self._label_font(entry_options))
-        self._pieces = [self.prefix_label, self.suffix_label, self.clear_button]
-        self._muted = [self.prefix_label, self.suffix_label, self.clear_button]
-        self._show_clear = bool(clear_button)
-        self.clear_button.bind("<Button-1>", self._clear)
-        self.entry.bind("<FocusIn>", lambda _e: self._on_focus(True), add="+")
-        self.entry.bind("<FocusOut>", lambda _e: self._on_focus(False), add="+")
+        self._make_entry(self.variable, justify=justify, show=show)
+        self.icon_label = fieldbox.FieldIcon(self, icon) if icon else None
+        self.prefix_label, self.suffix_label = (tk.Label(self, text=part, borderwidth=0, padx=0, pady=0) for part in (prefix, suffix))
+        for label in (self.prefix_label, self.suffix_label):
+            label.bind("<Button-1>", lambda _event: self.entry.focus_set())
+        self.clear_button = fieldbox.FieldIcon(self, "close", self.clear)
+        self._can_clear = bool(clear_button)
         look.trace(self, self.variable, self._text_changed)
-        self._arrange()
         if input_mask:
             input.attach_mask(self.entry, input_mask)
             self.tkrad_incomplete = self.entry.tkrad_incomplete  # the validator asks the field, the mask is on its entry
         if placeholder:
             input.attach_placeholder(self.entry, placeholder)
-        self._style_box()
-        look.follow(self, self._style_box)
+        self._finish()
 
-    @staticmethod
-    def _label_font(entry_options: dict[str, Any]) -> dict[str, Any]:
-        return {"font": entry_options["font"]} if "font" in entry_options else {}
-
-    def _arrange(self) -> None:
-        for piece in (self.prefix_label, self.entry, self.suffix_label, self.clear_button):
-            piece.pack_forget()
+    def _parts(self) -> tuple[list[tk.Widget], list[tk.Widget]]:
+        before = [self.icon_label] if self.icon_label is not None else []
+        after = [self.suffix_label] if self.suffix_label.cget("text") else []
         if self.prefix_label.cget("text"):
-            self.prefix_label.pack(side="left", fill="y")
-        if self._show_clear and self.variable.get() and str(self.entry.cget("state")) == "normal":
-            self.clear_button.pack(side="right", fill="y")  # the right-hand pieces first, so a narrow field squeezes the entry
-        if self.suffix_label.cget("text"):
-            self.suffix_label.pack(side="right", fill="y")
-        self.entry.pack(side="left", fill="both", expand=True, padx=_px(self, 4), pady=_px(self, 3))
+            before.append(self.prefix_label)
+        if self._can_clear and self.variable.get() and self.state == "normal":
+            after.append(self.clear_button)
+        return before, after
+
+    def _dress(self, palette: dict[str, str], field: str, ink: str, muted: str) -> None:
+        super()._dress(palette, field, ink, muted)
+        for label in (self.prefix_label, self.suffix_label):
+            label.configure(background=field, foreground=muted, font=self.entry.cget("font"))
+        for icon in (self.icon_label, self.clear_button):
+            if icon is not None:
+                icon.paint(field, muted, ink)
 
     def _text_changed(self) -> None:
         self._arrange()
         self._changed()
 
-    def _clear(self, _event: object = None) -> str:
+    def clear(self) -> None:
+        """Empty the field and put the cursor in it."""
         self.variable.set("")
         self.entry.focus_set()
-        return "break"
 
     @property
     def value(self) -> str:
@@ -374,20 +341,10 @@ class LabeledEntry(_EntryField):
     def value(self, text: Any) -> None:
         self.variable.set("" if text is None else str(text))
 
-    def set_enabled(self, enabled: bool) -> None:
-        input.values.switch_state(self.entry, enabled)
-        self._arrange()
 
-    @property
-    def enabled(self) -> bool:
-        return str(self.entry.cget("state")) != "disabled"
-
-    def focus_set(self) -> None:
-        self.entry.focus_set()
-
-
-class NumberEntry(_Watchable, tk.Entry):
-    """An Entry that holds a number (see ``input.NumberBehaviour`` for how typing behaves)."""
+class NumberEntry(fieldbox.FieldBox):
+    """A field that holds a number (see ``input.NumberBehaviour`` for how typing behaves). It has the red outline while
+    it is left with text that is no number or a number outside the range."""
 
     def __init__(
         self,
@@ -404,17 +361,29 @@ class NumberEntry(_Watchable, tk.Entry):
         state: str = "normal",
         **options: Any,
     ) -> None:
-        self._variable = tk.StringVar(master)
-        super().__init__(master, textvariable=self._variable, justify=justify, state=state, **_keep_options(options))
-        self._init_watch()
+        super().__init__(master, state=state, **options)
+        self._variable = tk.StringVar(self)
+        self._make_entry(self._variable, justify=justify)
         self._behaviour = input.attach_number(
-            self, mode=mode, minimum=_decimal_or_none(minimum), maximum=_decimal_or_none(maximum),
+            self.entry, mode=mode, minimum=_decimal_or_none(minimum), maximum=_decimal_or_none(maximum),
             decimals=decimals, thousands=bool(thousands), symbol=symbol,
         )
+        self.tkrad_problem = self._behaviour.problem  # the validator asks the field
         self._behaviour.set(value if value != "" else None)
-        look.trace(self, self._variable, self._changed)
+        self._wrong = False
+        look.trace(self, self._variable, self._text_changed)
         if placeholder:
-            input.attach_placeholder(self, placeholder)
+            input.attach_placeholder(self.entry, placeholder)
+        self._finish()
+
+    def _is_invalid(self) -> bool:
+        self._wrong = not self._entry_focus and self._behaviour.problem() != ""
+        return self._wrong or super()._is_invalid()
+
+    def _text_changed(self) -> None:
+        if self._wrong != (not self._entry_focus and self._behaviour.problem() != ""):
+            self.restyle()
+        self._changed()
 
     @property
     def value(self) -> int | Decimal | None:
@@ -424,13 +393,6 @@ class NumberEntry(_Watchable, tk.Entry):
     @value.setter
     def value(self, number: Any) -> None:
         self._behaviour.set(number)
-
-    def set_enabled(self, enabled: bool) -> None:
-        input.values.switch_state(self, enabled)
-
-    @property
-    def enabled(self) -> bool:
-        return str(self.cget("state")) != "disabled"
 
 
 def _decimal_or_none(value: Any) -> Decimal | None:
@@ -457,8 +419,17 @@ def parse_filetypes(text: str) -> list[tuple[str, str]]:
     return found or [("All files", "*.*")]
 
 
-class PickerField(_EntryField):
-    """An entry and a button that opens the standard dialog; ``value`` is what the dialog chose."""
+class _InnerButton(press.Button):
+    """The button at the end of a field. The field has a key for it, so Tab does not stop at it."""
+
+    focusable = False
+
+
+class PickerField(fieldbox.FieldBox):
+    """An entry and a button that opens the standard dialog; ``value`` is what the dialog chose. F4 and Alt+Down open
+    the dialog too."""
+
+    ICONS = {"file": "file", "save": "save", "folder": "folder"}
 
     def __init__(
         self,
@@ -468,72 +439,63 @@ class PickerField(_EntryField):
         placeholder: str = "",
         title: str = "",
         file_types: str = "",
-        button_text: str = "Browse...",
+        button_text: str = "",
         state: str = "normal",
         **options: Any,
     ) -> None:
         if mode not in PICKER_MODES:
             raise ValueError(f"mode must be one of {', '.join(PICKER_MODES)}, not {mode!r}")
         parse_filetypes(file_types)
-        entry_options = _keep_options({key: options.pop(key, "") for key in ("foreground", "font")})
-        options.pop("relief", None)
-        super().__init__(master, **_keep_options({"background": options.pop("background", "")}))
-        if options:
-            raise TypeError(f"PickerField does not take {', '.join(sorted(options))}")
-        self._init_watch()
+        super().__init__(master, state=state, **options)
         self.mode, self.title, self.file_types = mode, title, file_types
-        self._focused = False
         self.variable = tk.StringVar(self, value=value)
-        self.swatch = tk.Label(self, width=2, borderwidth=1, relief="solid") if mode == "color" else None
-        self.entry = tk.Entry(
-            self, textvariable=self.variable, borderwidth=0, highlightthickness=0, relief="flat",
-            state=state, **entry_options,
-        )
-        self.button = tk.Button(self, text=button_text or self._default_button(), command=self.choose, **self._button_font(entry_options))
-        self._pieces = []  # the swatch keeps the colour it shows
-        self._muted = []
-        if self.swatch is not None:
-            self.swatch.pack(side="left", padx=(_px(self, 4), 0), pady=_px(self, 4))
-        self.button.pack(side="right", fill="y", padx=_px(self, 1), pady=_px(self, 1))  # first, so a narrow field squeezes the entry
-        self.entry.pack(side="left", fill="both", expand=True, padx=_px(self, 4), pady=_px(self, 3))
-        self.entry.bind("<FocusIn>", lambda _e: self._on_focus(True), add="+")
-        self.entry.bind("<FocusOut>", lambda _e: self._on_focus(False), add="+")
+        self._make_entry(self.variable)
+        self.icon_label = fieldbox.FieldIcon(self, self.ICONS[mode]) if mode in self.ICONS else None
+        self.sample = tk.Label(self, text="Aa", borderwidth=0, padx=0, pady=0) if mode == "font" else None
+        self.swatch = tk.Label(self, borderwidth=0, padx=0, pady=0) if mode == "color" else None
+        self.swatch_colour = ""  # what the swatch shows; empty while the text is no colour
+        for part in (self.sample, self.swatch):
+            if part is not None:
+                part.bind("<Button-1>", lambda _event: self.entry.focus_set())
+        self.button = _InnerButton(self, button_text or ("Browse" if mode in self.ICONS else "Choose"), self.choose, kind="soft", size="sm")
+        for key in ("<F4>", "<Alt-Down>"):
+            self.entry.bind(key, self._key_choose)
         look.trace(self, self.variable, self._text_changed)
         if placeholder:
             input.attach_placeholder(self.entry, placeholder)
-        self._style_box()
-        self._paint_swatch()
-        look.follow(self, self._after_theme)
+        self._finish()
 
-    @staticmethod
-    def _button_font(entry_options: dict[str, Any]) -> dict[str, Any]:
-        return {"font": entry_options["font"]} if "font" in entry_options else {}
+    def _parts(self) -> tuple[list[tk.Widget], list[tk.Widget]]:
+        return [part for part in (self.icon_label, self.sample, self.swatch) if part is not None], [self.button]
 
-    def _default_button(self) -> str:
-        return {"file": "Browse...", "save": "Browse...", "folder": "Browse...", "color": "Choose...", "font": "Choose..."}[self.mode]
+    def _margin(self, piece: tk.Widget) -> int:
+        return 3 if piece is self.button else fieldbox.EDGE
 
-    def _after_theme(self) -> None:
-        self._style_box()
-        self._paint_swatch()
+    def _apply_enabled(self) -> None:
+        self.button.configure(state="normal" if self.state == "normal" else "disabled")
+        super()._apply_enabled()
+
+    def _dress(self, palette: dict[str, str], field: str, ink: str, muted: str) -> None:
+        super()._dress(palette, field, ink, muted)
+        if self.icon_label is not None:
+            self.icon_label.paint(field, muted, muted)
+        if self.sample is not None:
+            self.sample.configure(background=field, foreground=muted, font=look.font(self, weight="bold"))
+        if self.swatch is not None:
+            self.swatch_colour = self.value if _is_colour(self, self.value) else ""
+            self._swatch_image = paint.box(self, self.px(18), self.px(18), self.px(5), self.swatch_colour or field, palette["border"], self.px(1))
+            self.swatch.configure(background=field, image=self._swatch_image)
+        self.button.invalidate()
 
     def _text_changed(self) -> None:
-        self._paint_swatch()
+        if self.swatch is not None:
+            self.restyle()
         self._changed()
 
-    def _paint_swatch(self) -> None:
-        if self.swatch is None:
-            return
-        text = self.value
-        try:
-            self.winfo_rgb(text)
-            shown = text
-        except tk.TclError:
-            shown = str(self.entry.cget("background"))
-        self.swatch.configure(background=shown)
-
-    def _style_box(self) -> None:
-        super()._style_box()
-        self.configure(background=str(self.entry.cget("background")))
+    def _key_choose(self, _event: tk.Event) -> str:
+        if self.state == "normal":
+            self.choose()
+        return "break"
 
     # -- the dialogs ---------------------------------------------------------------------------
 
@@ -565,11 +527,8 @@ class PickerField(_EntryField):
                 options["initialdir"] = current
             return str(filedialog.askdirectory(**options) or "")
         if self.mode == "color":
-            try:
-                self.winfo_rgb(current)
+            if _is_colour(self, current):
                 options["color"] = current
-            except tk.TclError:
-                pass
             return str(colorchooser.askcolor(**options)[1] or "")
         return ask_font(self, current, self.title)
 
@@ -581,16 +540,13 @@ class PickerField(_EntryField):
     def value(self, text: Any) -> None:
         self.variable.set("" if text is None else str(text))
 
-    def set_enabled(self, enabled: bool) -> None:
-        input.values.switch_state(self.entry, enabled)
-        self.button.configure(state="normal" if enabled else "disabled")
 
-    @property
-    def enabled(self) -> bool:
-        return str(self.entry.cget("state")) != "disabled"
-
-    def focus_set(self) -> None:
-        self.entry.focus_set()
+def _is_colour(widget: tk.Misc, text: str) -> bool:
+    try:
+        widget.winfo_rgb(text)
+    except tk.TclError:
+        return False
+    return bool(text)
 
 
 def font_description(family: str, size: int, *styles: str) -> str:
@@ -638,25 +594,37 @@ def _font_list_dialog(widget: tk.Misc, current: str, title: str) -> str:
     window = tk.Toplevel(widget)
     window.title(title or "Choose font")
     window.transient(widget.winfo_toplevel())
+    window.configure(background=look.colours(widget)["window"])
     families = sorted(set(tkfont.families(widget)))
-    box = tk.Listbox(window, exportselection=False, height=12)
-    for family in families:
-        box.insert("end", family)
-    box.pack(fill="both", expand=True, padx=8, pady=8)
-    size = tk.Spinbox(window, from_=6, to=72, width=5)
-    size.delete(0, "end")
-    size.insert(0, "12")
-    size.pack(padx=8)
+    space = look.px(widget, 16)
+    panel = fieldbox.ListPanel(window, rows=families, width=look.px(widget, 300), height=look.px(widget, 10 * fieldbox.ROW))
+    panel.pack(fill="both", expand=True, padx=space, pady=(space, space // 2))
+    foot = tk.Frame(window, background=window.cget("background"))
+    foot.pack(fill="x", padx=space, pady=(0, space))
+    size = NumberEntry(foot, mode="integer", value=12, minimum=6, maximum=72, width=4)
+    size.pack(side="left")
+    if current:
+        parts = widget.tk.splitlist(current)
+        if parts[0] in families:
+            panel.rows.chosen = [families.index(parts[0])]
+            panel.rows.current = families.index(parts[0])
+            panel.rows.see(panel.rows.current)
+        if len(parts) > 1 and parts[1].isdigit():
+            size.value = parts[1]
     answer: list[str] = []
     finished = tk.BooleanVar(window, value=False)
 
     def accept() -> None:
-        if box.curselection():
-            answer.append(font_description(families[box.curselection()[0]], int(size.get() or 12)))
+        if panel.rows.chosen:
+            answer.append(font_description(families[panel.rows.chosen[0]], int(size.value or 12)))
         finished.set(True)
 
-    tk.Button(window, text="OK", command=accept).pack(pady=8)
+    press.Button(foot, "Choose", accept, kind="accent").pack(side="right")
+    press.Button(foot, "Cancel", lambda: finished.set(True)).pack(side="right", padx=(0, space // 2))
+    window.bind("<Return>", lambda _event: accept())
+    window.bind("<Escape>", lambda _event: finished.set(True))
     window.protocol("WM_DELETE_WINDOW", lambda: finished.set(True))
+    panel.rows.focus_set()
     window.wait_variable(finished)
     window.destroy()
     return answer[0] if answer else ""
@@ -741,35 +709,47 @@ def shortcut_of(sequence: str) -> str:
     return "+".join([*ordered, key])
 
 
-class ShortcutEntry(_Watchable, tk.Entry):
+class ShortcutEntry(fieldbox.FieldBox):
     """Press the keys of a shortcut; the field shows them. Backspace or Delete alone clears it."""
 
     def __init__(self, master: tk.Misc, value: str = "", placeholder: str = "Press the keys", state: str = "normal", **options: Any) -> None:
-        self._variable = tk.StringVar(master)
-        super().__init__(master, textvariable=self._variable, state="normal", **_keep_options(options))
-        self._init_watch()
-        self._hint = placeholder
-        self._enabled = state != "disabled"
+        super().__init__(master, state=state, **options)
+        self._variable = tk.StringVar(self)
+        self._make_entry(self._variable)
+        self.clear_button = fieldbox.FieldIcon(self, "close", self.clear)
         self.value = value
-        self.bind("<KeyPress>", self._record)
-        self.bind("<<Paste>>", lambda _e: "break")
-        self.bind("<<Cut>>", lambda _e: "break")
-        self.bind("<Button-3>", lambda _e: "break")
-        if not self._enabled:
-            self.configure(state="disabled")
+        self.entry.bind("<KeyPress>", self._record)
+        for sequence in ("<<Paste>>", "<<Cut>>", "<Button-3>"):
+            self.entry.bind(sequence, lambda _event: "break")
         if placeholder:
-            input.attach_placeholder(self, placeholder)
-        look.trace(self, self._variable, self._changed)
+            input.attach_placeholder(self.entry, placeholder)
+        look.trace(self, self._variable, self._text_changed)
+        self._finish()
+
+    def _parts(self) -> tuple[list[tk.Widget], list[tk.Widget]]:
+        return [], [self.clear_button] if self.value and self.state == "normal" else []
+
+    def _dress(self, palette: dict[str, str], field: str, ink: str, muted: str) -> None:
+        super()._dress(palette, field, ink, muted)
+        self.clear_button.paint(field, muted, ink)
+
+    def _text_changed(self) -> None:
+        self._arrange()
+        self._changed()
+
+    def clear(self) -> None:
+        """Take the shortcut away and wait for a new one."""
+        self._variable.set("")
+        self.entry.focus_set()
 
     def _record(self, event: tk.Event) -> str | None:
-        if not self._enabled:
-            return None
-        found = shortcut_from_event(event.state, str(event.keysym), str(self.tk.call("tk", "windowingsystem")))
-        if found is None:
-            # Tab still moves to the next control; every other key that is no shortcut is swallowed, so nothing is typed.
-            return None if str(event.keysym) in {"Tab", "ISO_Left_Tab"} else "break"
-        self._variable.set(found)
-        return "break"
+        if self.state == "normal":
+            found = shortcut_from_event(int(event.state), str(event.keysym), str(self.tk.call("tk", "windowingsystem")))
+            if found is not None:
+                self._variable.set(found)
+                return "break"
+        # Tab still moves to the next control; every other key that is no shortcut is swallowed, so nothing is typed.
+        return None if str(event.keysym) in {"Tab", "ISO_Left_Tab"} else "break"
 
     @property
     def value(self) -> str:
@@ -788,11 +768,3 @@ class ShortcutEntry(_Watchable, tk.Entry):
     def sequence(self) -> str:
         """The Tk key sequence for ``bind`` and for key binding properties, such as ``<Control-Shift-S>``."""
         return sequence_of(self.value)
-
-    def set_enabled(self, enabled: bool) -> None:
-        self._enabled = enabled
-        input.values.switch_state(self, enabled)
-
-    @property
-    def enabled(self) -> bool:
-        return self._enabled

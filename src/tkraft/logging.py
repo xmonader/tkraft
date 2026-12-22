@@ -24,6 +24,7 @@ import tkinter as tk
 from pathlib import Path
 from typing import Any
 
+from . import look
 from . import theme as theme_api
 from .errors import log_path
 from .thread import Dispatcher
@@ -189,6 +190,8 @@ class LogViewer(tk.Text):
         number = level_number(level)
         if isinstance(max_lines, bool) or not isinstance(max_lines, int) or not MIN_LINES <= max_lines <= MAX_LINES:
             raise ValueError(f"max_lines must be a whole number from {MIN_LINES} to {MAX_LINES}: {max_lines!r}")
+        for side, space in (("padx", 10), ("pady", 8)):
+            options.setdefault(side, look.px(master, space))
         super().__init__(master, wrap=wrap, state="disabled", **options)
         self.max_lines = max_lines
         self.theme = theme_api.get(self) if theme_api is not None else None

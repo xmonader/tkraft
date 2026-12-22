@@ -26,8 +26,10 @@ from tkinter import ttk
 from typing import Any
 from urllib.parse import unquote
 
+from . import look as look
 from . import markdown
 from . import theme as theme_api
+from .tooltip import bubble, keep_on_screen, put
 
 TOPIC = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
 FORMATS = ("html", "md")
@@ -263,23 +265,9 @@ class ContextHelp:
     def show_popup(self, widget: tk.Misc, text: str, x: int, y: int) -> None:
         """The small box with a widget's help text, near the pointer; any key or click closes it."""
         self.hide_popup()
-        theme = theme_api.get(self.window) if theme_api is not None else None
-        px = theme.px if theme is not None else (lambda value: value)
-        box = tk.Toplevel(self.window)
-        box.withdraw()
-        box.overrideredirect(True)
-        background = theme.colour("surface_alt") if theme is not None else "#ffffe0"
-        foreground = theme.colour("text") if theme is not None else "#000000"
-        border = theme.colour("border") if theme is not None else "#888888"
-        box.configure(background=border)
-        label = tk.Label(box, text=text, justify="left", wraplength=px(300), background=background, foreground=foreground,
-                         padx=px(10), pady=px(8), borderwidth=0)
-        label.pack(padx=1, pady=1)
+        box = bubble(self.window, text, 300)
         box.update_idletasks()
-        x = max(0, min(x + px(12), box.winfo_screenwidth() - box.winfo_reqwidth()))
-        y = max(0, min(y + px(16), box.winfo_screenheight() - box.winfo_reqheight()))
-        box.geometry(f"+{x}+{y}")
-        box.deiconify()
+        put(box, self.window, *keep_on_screen(box, x + look.px(self.window, 12), y + look.px(self.window, 16)))
         self._popup = box
         for sequence in ("<ButtonPress>", "<Key>"):
             box.bind(sequence, lambda _e: self.hide_popup())

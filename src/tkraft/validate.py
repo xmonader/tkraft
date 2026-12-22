@@ -22,6 +22,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
+from . import fieldbox
 from . import look as look
 from . import theme as theme_api
 from . import value as value_module
@@ -143,6 +144,8 @@ class Field:
             look.unbind(target, sequence, identifier)
         self._bindings = []
         value_module.unwatch(self.widget, self._changed)
+        if self.shown:
+            self._outline(False)
         self._remove_label()
 
     def _remove_label(self) -> None:
@@ -212,6 +215,7 @@ class Field:
 
     def _show(self, text: str) -> None:
         self.shown = text
+        self._outline(bool(text))
         if not text:
             if self._label is not None:
                 self._label.place_forget()
@@ -220,6 +224,11 @@ class Field:
         label.configure(text=text)
         self._place(label)
         label.lift()
+
+    def _outline(self, wrong: bool) -> None:
+        """A field of this library shows a red outline; other widgets have the message alone."""
+        if isinstance(self.widget, fieldbox.FieldBox) and self.widget.winfo_exists():
+            self.widget.invalid = wrong
 
     def _ensure_label(self) -> tk.Label:
         if self._label is None or not self._label.winfo_exists():

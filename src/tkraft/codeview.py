@@ -24,6 +24,7 @@ from collections.abc import Callable
 from tkinter import ttk
 from typing import Any
 
+from . import fieldbox as fieldbox
 from . import look as look
 
 PAIRS = {"(": ")", "[": "]", "{": "}"}
@@ -151,15 +152,25 @@ class CodeEditor(tk.Frame):
         self._job: str | None = None
         self._source_version = ""
         self._skip: list[tuple[int, int]] = []
-        self.gutter = tk.Text(self, width=4, padx=6, pady=0, borderwidth=0, highlightthickness=0, state="disabled", takefocus=0, cursor="arrow", wrap="none")
-        self.text = tk.Text(self, undo=True, borderwidth=0, highlightthickness=0, wrap=text_options.pop("wrap", "none"), padx=6, pady=0, **text_options)
+        self.backing = fieldbox.Edge(self)
+        self._focused = False
+        side, gap, line = look.px(self, 10), look.px(self, 4), look.px(self, 2)
+        shared: dict[str, Any] = {"borderwidth": 0, "highlightthickness": 0, "pady": gap, "spacing1": line, "spacing3": line}  # the same line height
+        self.gutter = tk.Text(self, width=4, padx=side, state="disabled", takefocus=0, cursor="arrow", wrap="none", **shared)
+        self.text = tk.Text(self, undo=True, wrap=text_options.pop("wrap", "none"), padx=look.px(self, 6), **shared, **text_options)
         self.scroll = ttk.Scrollbar(self, orient="vertical", command=self._scroll_both)
+        self._show_bar = look.hide_when_not_needed(self.scroll)
         self.text.configure(yscrollcommand=self._on_scroll)
         self.gutter.configure(yscrollcommand=lambda *_: None)
-        self.scroll.pack(side="right", fill="y")
+        self.columnconfigure(1, weight=1)
+        self.rowconfigure(0, weight=1)
+        self.scroll.grid(row=0, column=2, sticky="ns", padx=(0, gap), pady=gap)
         if line_numbers:
-            self.gutter.pack(side="left", fill="y")
-        self.text.pack(side="left", fill="both", expand=True)
+            self.gutter.grid(row=0, column=0, sticky="ns", padx=(gap, 0), pady=gap)
+        self.text.grid(row=0, column=1, sticky="nsew", padx=(0 if line_numbers else gap, gap), pady=gap)
+        for sequence in ("<FocusIn>", "<FocusOut>"):
+            self.text.bind(sequence, lambda event: self._focus_changed(event.type == tk.EventType.FocusIn), add="+")
+        self.gutter.bind("<Button-1>", lambda _event: self.text.focus_set())
         for sequence, handler in (("<Tab>", self._tab), ("<ISO_Left_Tab>", self._dedent_key), ("<Shift-Tab>", self._dedent_key),
                                   ("<Return>", self._return), ("<KP_Enter>", self._return), ("<Control-bracketright>", self._indent_key),
                                   ("<Control-bracketleft>", self._dedent_key)):
@@ -227,13 +238,15 @@ class CodeEditor(tk.Frame):
         font = look.font(self, "TkFixedFont")
         self.text.configure(background=colours["surface"], foreground=colours["text"], insertbackground=colours["text"], font=font,
                             selectbackground=colours["accent"], selectforeground=colours["accent_text"])
-        self.gutter.configure(background=colours["window"], foreground=colours["text_muted"], font=font)
+        self.gutter.configure(background=colours["surface"], foreground=colours["text_disabled"], font=font)
         self.gutter.tag_configure("right", justify="right")
         self.gutter.tag_configure("current", foreground=colours["text"])
-        self.configure(background=colours["border"])
+        self.configure(background=colours["surface"])
+        fieldbox.paint_bar(self.scroll, colours["surface"])
+        self._edge()
         for tag, colour in syntax.items():
             self.text.tag_configure(tag, foreground=colour)
-        self.text.tag_configure("currentline", background=look.blend(self, colours["surface"], colours["accent"], 0.12))
+        self.text.tag_configure("currentline", background=look.blend(self, colours["surface"], colours["accent"], 0.08))
         self.text.tag_configure("bracket", background=look.blend(self, colours["surface"], colours["accent"], 0.35))
         self.text.tag_configure("badbracket", background=colours["danger"], foreground=colours["accent_text"])
         self.text.tag_lower("bracket")
@@ -242,6 +255,14 @@ class CodeEditor(tk.Frame):
         self.text.tag_raise("sel")
         unit = font.measure(" " * self.tab_width)
         self.text.configure(tabs=(unit,))
+
+    def _focus_changed(self, focused: bool) -> None:
+        self._focused = focused
+        self._edge()
+
+    def _edge(self) -> None:
+        colours = look.colours(self, self._override)
+        self.backing.paint(colours["surface"], *look.field_edge(self, colours, self._focused))
 
     def use_design_size(self) -> None:
         """Draw text at the size the stored box assumes (the IDE's designer calls this on a HiDPI display)."""
@@ -308,7 +329,7 @@ class CodeEditor(tk.Frame):
         self.gutter.yview(*args)
 
     def _on_scroll(self, first: str, last: str) -> None:
-        self.scroll.set(first, last)
+        self._show_bar(first, last)
         self.gutter.yview_moveto(first)
 
     # -- the cursor ------------------------------------------------------------------------

@@ -25,12 +25,12 @@ def test_the_buttons_move_the_chosen_items_and_the_selected_list_keeps_the_order
     dual.move(["c"])
     dual.move(["a"])
     assert dual.value == ["a", "c"] and dual.available == ["b", "d"]
-    dual.available_box.selection_set(0)
+    dual.available_box.chosen = [0]
     dual.buttons["add"].invoke()
     assert dual.value == ["a", "b", "c"]
     dual.buttons["add_all"].invoke()
     assert dual.value == ["a", "b", "c", "d"] and dual.available == []
-    dual.selected_box.selection_set(1, 2)
+    dual.selected_box.chosen = [1, 2]
     dual.buttons["remove"].invoke()
     assert dual.value == ["a", "d"]
     dual.buttons["remove_all"].invoke()
@@ -47,17 +47,16 @@ def test_without_keep_order_the_selected_list_keeps_the_order_of_moving(tk_root:
 def test_a_double_click_moves_one_item_and_enter_moves_the_chosen(tk_root: tk.Tk) -> None:
     dual = make_dual(tk_root)
     dual.available_box.update()
-    x, y, _w, h = dual.available_box.bbox(1)
+    x, y, _w, h = dual.available_box.row_box(1)
     for _ in range(2):  # Tk turns two quick clicks into a double click
         dual.available_box.event_generate("<ButtonPress-1>", x=x + 4, y=y + h // 2)
         dual.available_box.event_generate("<ButtonRelease-1>", x=x + 4, y=y + h // 2)
     assert dual.value == ["b"]
-    dual.available_box.selection_clear(0, "end")
-    dual.available_box.selection_set(0)
+    dual.available_box.chosen = [0]
     dual.available_box.focus_force()
     dual.available_box.event_generate("<Return>")
     assert dual.value == ["a", "b"]
-    dual.selected_box.selection_set(0)
+    dual.selected_box.chosen = [0]
     dual.selected_box.focus_force()
     dual.selected_box.event_generate("<Delete>")
     assert dual.value == ["b"]
@@ -83,13 +82,13 @@ def test_a_dual_list_refuses_items_it_cannot_show(tk_root: tk.Tk, items: list[st
 
 def test_a_disabled_dual_list_ignores_buttons_and_keys_but_still_lists_its_items(tk_root: tk.Tk) -> None:
     dual = make_dual(tk_root, state="disabled")
-    assert list(dual.available_box.get(0, "end")) == ["a", "b", "c", "d"]
+    assert dual.available_box.rows == ["a", "b", "c", "d"]
     assert all(str(button.cget("state")) == "disabled" for button in dual.buttons.values())
-    dual.available_box.selection_set(0)
+    dual.available_box.chosen = [0]
     dual.available_box.event_generate("<Return>")
     assert dual.value == []
     dual.value = ["b"]  # the program may still change it
-    assert list(dual.selected_box.get(0, "end")) == ["b"]
+    assert dual.selected_box.rows == ["b"]
 
 
 def test_a_dual_list_follows_a_table_model(tk_root: tk.Tk) -> None:

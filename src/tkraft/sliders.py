@@ -20,6 +20,7 @@ from typing import Any
 
 from . import ctl as ctl
 from . import look as look
+from . import paint as paint
 from . import theme as theme_api
 
 ORIENTS = ("horizontal", "vertical")
@@ -158,7 +159,7 @@ class RangeSlider(ctl.Control):
         width, height = self.winfo_width(), self.winfo_height()
         if width < 4 or height < 4:
             width, height = int(self.cget("width")), int(self.cget("height"))
-        reach = self.px(9) + self.px(3)
+        reach = self.px(9) + self.px(4)
         if self.orient == "horizontal":
             return reach, width - reach, height / 2
         return height - reach, reach, width / 2  # vertical: the minimum is at the bottom
@@ -200,23 +201,34 @@ class RangeSlider(ctl.Control):
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         start, end, cross = self._extent()
-        thick = self.px(5)
-        accent = palette["accent"] if self.enabled else look.blend(self, palette["accent"], palette["window"], 0.55)
+        accent = self.faded(palette["accent"], palette)
         a, b = self._coordinate(self._low), self._coordinate(self._high)
-        # a thick line with round ends stays smooth at 1x, where a smoothed polygon only 5 pixels high bulges
-        if self.orient == "horizontal":
-            self.create_line(start, cross, end, cross, width=thick, capstyle="round", fill=palette["surface_alt"])
-            self.create_line(a, cross, max(a, b), cross, width=thick, capstyle="round", fill=accent)
-        else:
-            self.create_line(cross, end, cross, start, width=thick, capstyle="round", fill=palette["surface_alt"])
-            self.create_line(cross, min(a, b), cross, max(a, b), width=thick, capstyle="round", fill=accent)
-        radius = self.px(8)
+        for first, last, colour in ((start, end, palette["border"]), (a, b, accent)):
+            draw_track(self, first, last, cross, self.orient, colour)
         for which, along in (("low", a), ("high", b)):
             x, y = (along, cross) if self.orient == "horizontal" else (cross, along)
-            self.create_oval(x - radius, y - radius, x + radius, y + radius, fill=palette["surface"], outline=accent, width=self.px(2))
-            if self._focused and self.enabled and which == self._active:
-                grow = self.px(3)
-                self.create_oval(x - radius - grow, y - radius - grow, x + radius + grow, y + radius + grow, outline=palette["accent"], width=self.px(2), tags="ring")
+            draw_handle(self, x, y, accent, palette, focused=self._focused and which == self._active, held=self._drag == which)
+
+
+def draw_track(control: ctl.Control, first: float, last: float, cross: float, orient: str, colour: str) -> None:
+    """The rounded line of a slider from ``first`` to ``last`` along its axis."""
+    half = control.px(4) / 2
+    low, high = min(first, last), max(first, last)
+    if high - low < 1:
+        return
+    if orient == "horizontal":
+        control.round_rect(low, cross - half, high, cross + half, half, fill=colour)
+    else:
+        control.round_rect(cross - half, low, cross + half, high, half, fill=colour)
+
+
+def draw_handle(control: ctl.Control, x: float, y: float, accent: str, palette: dict[str, str], focused: bool = False, held: bool = False) -> None:
+    """The knob of a slider, with a halo while it is held or has the keyboard."""
+    radius = control.px(9)
+    if control.enabled and (focused or held):
+        control.disc(x, y, radius + control.px(3), fill=look.blend(control, control.backdrop(), palette["accent"], 0.28), tags="ring" if focused else "")
+    knob = "#ffffff" if control.enabled else look.blend(control, "#ffffff", palette["window"], 0.3)
+    control.disc(x, y, radius, fill=knob, outline=accent, width=control.px(2), shadow=control.px(2) if control.enabled else 0)
 
 
 class Dial(ctl.Control):
@@ -294,31 +306,28 @@ class Dial(ctl.Control):
         self._set(self.scale.minimum + turned / self.SWEEP * (self.scale.maximum - self.scale.minimum))
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
-        cx, cy = width / 2, height / 2
-        thick = max(self.px(4), round(min(width, height) / 11))
-        radius = min(width, height) / 2 - self.px(4) - thick / 2
-        if radius < 6:
+        size = min(width, height) - 2 * self.px(3)
+        thick = max(self.px(5), round(size / 13))
+        if size < 20:
             return
-        box = (cx - radius, cy - radius, cx + radius, cy + radius)
+        cx, cy = width / 2, height / 2
         fraction = self.scale.fraction(self._value)
-        accent = palette["accent"] if self.enabled else look.blend(self, palette["accent"], palette["window"], 0.55)
-        self.create_arc(*box, start=self.START, extent=-self.SWEEP, style="arc", width=thick, outline=palette["surface_alt"])
-        if fraction > 0:
-            self.create_arc(*box, start=self.START, extent=-self.SWEEP * fraction, style="arc", width=thick, outline=accent)
-        knob = radius - thick / 2 - self.px(3)
+        accent = self.faded(palette["accent"], palette)
+        begin = 90 - self.START  # paint counts clockwise from twelve o'clock
+        self.stamp(paint.ring(self, size, thick, begin, self.SWEEP * fraction, accent if fraction else "", palette["border"], begin, self.SWEEP), cx, cy, "center")
+        knob = size / 2 - thick - self.px(6)
         if knob > 4:
-            self.create_oval(cx - knob, cy - knob, cx + knob, cy + knob, fill=palette["surface"], outline=palette["border"], width=self.px(1))
+            self.disc(cx, cy, knob, fill=palette["surface"] if self.enabled else palette["surface_alt"], outline=palette["border"],
+                      width=self.px(1), shadow=self.px(5) if self.enabled else 0)
             theta = math.radians(self.START - self.SWEEP * fraction)
-            self.create_line(cx + knob * 0.35 * math.cos(theta), cy - knob * 0.35 * math.sin(theta),
-                             cx + knob * 0.9 * math.cos(theta), cy - knob * 0.9 * math.sin(theta),
-                             fill=accent, width=self.px(3), capstyle="round")
+            reach = knob - self.px(7)
+            self.disc(cx + reach * math.cos(theta), cy - reach * math.sin(theta), self.px(3), fill=accent)
         if self.show_value and knob > 14:
             text = f"{self._value:g}" if isinstance(self._value, float) else str(self._value)
-            font = self.font(0.9, "bold")
-            self.create_text(cx, cy + knob * 0.38, text=ctl.fit_text(font, text, int(knob * 1.6)), font=font, fill=self.ink(palette))
+            font = self.font(1.05, "bold")
+            self.create_text(cx, cy, text=ctl.fit_text(font, text, int(knob * 1.3)), font=font, fill=self.ink(palette))
         if self._focused and self.enabled:
-            ring = radius + thick / 2 + self.px(1)
-            self.create_oval(cx - ring, cy - ring, cx + ring, cy + ring, outline=palette["accent"], width=self.px(1), tags="ring")
+            self.disc(cx, cy, min(width, height) / 2, outline=palette["accent"], width=self.px(2), tags="ring")
 
 
 def _star(cx: float, cy: float, outer: float) -> list[tuple[float, float]]:
@@ -347,7 +356,7 @@ class Rating(ctl.Control):
     """A row of stars. ``value`` is 0 to ``maximum`` (in halves when ``allow_half``). Clicking the star
     that is already the value clears it."""
 
-    default_size = (130, 28)
+    default_size = (140, 30)
 
     def __init__(self, master: tk.Misc, maximum: int = 5, value: Any = 0, allow_half: bool = False, state: str = "normal", **options: Any) -> None:
         self.maximum = ctl.whole(maximum, "maximum", 1, 20)
@@ -446,16 +455,14 @@ class Rating(ctl.Control):
         # The built-in warning colour is a brown made for text; a theme's own one is used as it is.
         gold = GOLD if palette["warning"] in theme_api.BUILTIN_COLORS["warning"].values() else palette["warning"]
         fill = gold if self.enabled else look.blend(self, gold, palette["window"], 0.6)
-        line = palette["text_muted"] if self.enabled else palette["text_disabled"]
+        empty = look.blend(self, palette["border"], palette["surface_alt"], 0.25)
         for index in range(self.maximum):
-            cx, cy = cell * index + cell / 2, height / 2
-            points = _star(cx, cy, outer)
-            self.create_polygon(points, fill=palette["surface_alt"] if self.enabled else "", outline=line, width=self.px(1))
+            left, side = round(cell * index), math.ceil(cell)
+            points = tuple(_star(cell / 2, height / 2, outer))
             part = min(1.0, max(0.0, shown - index))
-            if part >= 1.0:
-                self.create_polygon(points, fill=fill, outline=fill, width=self.px(1))
-            elif part > 0:
-                clipped = _clip_left(points, cx)
-                if len(clipped) >= 3:
-                    self.create_polygon(clipped, fill=fill, outline=fill, width=self.px(1))
-        self.ring(1, 1, min(width - 1, cell * self.maximum), height - 1, palette, 4)
+            if part < 1.0:
+                self.stamp(paint.polygon(self, side, height, points, empty, empty, self.px(2)), left, 0)
+            if part > 0:
+                chosen = points if part >= 1.0 else tuple(_clip_left(list(points), cell / 2))
+                self.stamp(paint.polygon(self, side, height, chosen, fill, fill if part >= 1.0 else "", self.px(2)), left, 0)
+        self.ring(0, 0, min(width, cell * self.maximum), height, palette, self.px(6))

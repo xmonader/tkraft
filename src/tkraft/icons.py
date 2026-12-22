@@ -156,6 +156,7 @@ ICONS: dict[str, tuple[str, list[Op]]] = {
     "filter": ("funnel narrow", [P(4, 5, 20, 5, 14, 12, 14, 19, 10, 17, 10, 12)]),
     "sort": ("order arrange", [L(8, 5, 8, 19), L(5, 16, 8, 19, 11, 16), L(16, 19, 16, 5), L(13, 8, 16, 5, 19, 8)]),
     "menu": ("hamburger list navigation", [L(4, 6, 20, 6), L(4, 12, 20, 12), L(4, 18, 20, 18)]),
+    "more": ("dots options overflow menu", [D(5, 12, 1.6), D(12, 12, 1.6), D(19, 12, 1.6)]),
     "link": ("chain url attach", [R(3, 9, 10, 6, 3), R(11, 9, 10, 6, 3), L(9, 12, 15, 12)]),
     "image": ("picture photo", [R(3, 5, 18, 14, 2), C(9, 10, 1.8), L(4, 18, 10, 13, 14, 16, 16, 14, 20, 18)]),
     "camera": ("photo snapshot", [R(3, 7, 18, 13, 2), L(8, 7, 9.5, 4, 14.5, 4, 16, 7), C(12, 13, 3.5)]),

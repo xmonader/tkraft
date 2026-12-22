@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import tkinter as tk
+from tkinter import ttk
 
 import pytest
 
@@ -30,7 +31,7 @@ def test_document_tabs_follow_the_attached_theme_without_a_theme_argument(screen
     screen.update()
     tab = docs._tabs[page]
     assert str(tab.cget("background")).lower() != "#d9d9d9"
-    assert str(tab.cget("background")).lower() == attached.colour("surface").lower()
+    assert tab.cget("background") == page.cget("background") == attached.colour("window"), "a tab and its page are one surface"
     close = tab.close_button
     assert str(close.cget("cursor")) == "hand2"
 
@@ -41,9 +42,9 @@ def test_wizard_buttons_take_theme_colours(screen: tk.Tk) -> None:
     page = tk.Frame(wizard)
     wizard.add(page, "Start")
     screen.update()
-    background = str(wizard.next_button.cget("background")).lower()
-    assert background != "#d9d9d9"
-    assert background in {attached.colour("surface_alt").lower(), attached.colour("accent").lower(), attached.colour("surface").lower()}
+    assert wizard.next_button.cget("style") == wizard.finish_button.cget("style") == "Accent.TButton"
+    assert str(ttk.Style(screen).lookup("Accent.TButton", "foreground")) == attached.colour("accent_text")
+    assert wizard.step.cget("foreground") == attached.colour("text_muted")
 
 
 def test_tooltip_uses_theme_surface_in_dark_mode(screen: tk.Tk) -> None:
@@ -54,7 +55,7 @@ def test_tooltip_uses_theme_surface_in_dark_mode(screen: tk.Tk) -> None:
     tip.show()
     screen.update()
     assert tip._tip is not None
-    label = tip._tip.winfo_children()[0]
+    label = next(child for child in tip._tip.winfo_children() if isinstance(child, tk.Label))
     assert str(label.cget("background")).lower() == attached.colour("surface").lower()
     assert str(label.cget("foreground")).lower() == attached.colour("text").lower()
     tip.hide()

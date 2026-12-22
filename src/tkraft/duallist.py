@@ -4,92 +4,106 @@
     dual.on_change = lambda chosen: print(chosen)      # the selected items
     dual.model = TableModel(rows=[...])                 # or feed the items from a model table
 
-Choose items and press the arrow buttons, double-click an item, or press Enter or the Right and Left
-keys in a list. ``keep_order`` (the default) keeps both lists in the order of ``items``; without it
-the selected list is in the order the items were added. ``value`` is the list of selected items.
+Choose items and press a button between the lists, double-click an item, or press Enter or the Right and
+Left keys in a list. In a list the arrow keys move, Shift and Ctrl choose more than one item, and a letter
+goes to the next item that starts with it. ``keep_order`` (the default) keeps both lists in the order of
+``items``; without it the selected list is in the order the items were added. ``searchable`` puts a search
+field over each list; "add all" and "remove all" then move the items that the search left. ``value`` is the
+list of selected items.
 """
 
 from __future__ import annotations
 
 import tkinter as tk
-from collections.abc import Callable, Iterable
-from tkinter import ttk
+from collections.abc import Iterable
 from typing import Any
 
-from . import ctl as ctl
+from . import fieldbox as fieldbox
+from . import fields as fields
 from . import look as look
 from . import model as models
-from . import tooltip as tooltip
+from . import press as press
 
 
-class DualList(look.Watchable, models.ModelClient, tk.Frame):
+class _Side:
+    """One of the two lists with its title, its count and its search field."""
+
+    def __init__(self, dual: DualList, column: int, title: str, searchable: bool, empty_text: str) -> None:
+        self.dual, self.names, self.shown = dual, [], []  # type: ignore[var-annotated]
+        gap = look.px(dual, 8)
+        self.head = tk.Frame(dual, borderwidth=0)
+        self.head.grid(row=0, column=column, sticky="ew", pady=(0, gap))
+        self.title = tk.Label(self.head, text=title, anchor="w", borderwidth=0, padx=0, pady=0)
+        self.count = tk.Label(self.head, anchor="e", borderwidth=0, padx=0, pady=0)
+        self.count.pack(side="right", padx=(gap, 0))
+        self.title.pack(side="left", fill="x", expand=True)
+        self.search: fields.LabeledEntry | None = None
+        if searchable:
+            self.search = fields.LabeledEntry(dual, icon="search", placeholder="Search", width=8)
+            self.search.grid(row=1, column=column, sticky="ew", pady=(0, gap))
+            self.search.watch(self.filter)
+        self.panel = fieldbox.ListPanel(dual, mode="extended", empty_text=empty_text, width=look.px(dual, 170), height=look.px(dual, 6 * fieldbox.ROW))
+        self.panel.grid(row=2, column=column, sticky="nsew")
+        self.rows = self.panel.rows
+
+    def fill(self, names: list[str]) -> None:
+        self.names = names
+        self.filter()
+
+    def filter(self) -> None:
+        wanted = self.search.value.strip().casefold() if self.search is not None else ""
+        self.shown = [name for name in self.names if wanted in name.casefold()] if wanted else list(self.names)
+        self.rows.rows = self.shown
+        total = len(self.names)
+        self.count.configure(text=str(total) if len(self.shown) == total else f"{len(self.shown)} of {total}")
+        self.dual._update_buttons()
+
+    def chosen(self) -> list[str]:
+        return [self.shown[row] for row in self.rows.chosen]
+
+
+class DualList(look.StateOption, look.Watchable, models.ModelClient, tk.Frame):
     """Two lists and the buttons that move items between them."""
 
     def __init__(self, master: tk.Misc, items: Iterable[str] = (), selected: Iterable[str] = (), available_title: str = "Available",
-                 selected_title: str = "Selected", keep_order: bool = True, column: str = "", state: str = "normal", **options: Any) -> None:
+                 selected_title: str = "Selected", keep_order: bool = True, column: str = "", state: str = "normal",
+                 searchable: bool = False, **options: Any) -> None:
+        self._check_state(state)
         super().__init__(master, borderwidth=0, takefocus=0, **options)
         self._init_watch()
-        self._state = ctl.check_state(state)
+        self._init_state(state)
         self.keep_order = bool(keep_order)
         self.column = str(column)
         self._items: list[str] = []
         self._selected: list[str] = []
         self._override: dict[str, str] | None = None
         self.design_size = False
+        self.buttons: dict[str, press.IconButton] = {}
         self.columnconfigure(0, weight=1, uniform="lists")
         self.columnconfigure(2, weight=1, uniform="lists")
-        self.rowconfigure(1, weight=1)
-        self.left_title = tk.Label(self, text=available_title, anchor="w")
-        self.right_title = tk.Label(self, text=selected_title, anchor="w")
-        self.left_title.grid(row=0, column=0, sticky="ew")
-        self.right_title.grid(row=0, column=2, sticky="ew")
-        self.available_box = self._make_box(0)
-        self.selected_box = self._make_box(2)
-        middle = tk.Frame(self, borderwidth=0)
-        middle.grid(row=1, column=1, padx=look.px(self, 6))
-        self.buttons = {
-            "add": self._button(middle, "\u203a", self.add_selected, "Add the chosen items"),
-            "add_all": self._button(middle, "\u00bb", self.add_all, "Add all items"),
-            "remove": self._button(middle, "\u2039", self.remove_selected, "Remove the chosen items"),
-            "remove_all": self._button(middle, "\u00ab", self.remove_all, "Remove all items"),
-        }
-        for button in self.buttons.values():
-            button.pack(fill="x", pady=look.px(self, 2))
+        self.rowconfigure(2, weight=1)
+        self._left = _Side(self, 0, available_title, searchable, "Nothing left")
+        middle = self._middle = tk.Frame(self, borderwidth=0)
+        middle.grid(row=2, column=1, padx=look.px(self, 12))
+        self._right = _Side(self, 2, selected_title, searchable, "Nothing selected")
+        self.left_title, self.right_title = self._left.title, self._right.title
+        self.available_box, self.selected_box = self._left.rows, self._right.rows
+        for name, icon, command, tip in (
+            ("add", "chevron_right", self.add_selected, "Add the chosen items"),
+            ("add_all", "arrow_right", self.add_all, "Add all items"),
+            ("remove", "chevron_left", self.remove_selected, "Remove the chosen items"),
+            ("remove_all", "arrow_left", self.remove_all, "Remove all items"),
+        ):
+            button = self.buttons[name] = press.IconButton(middle, icon, command, tip, kind="default")
+            button.pack(pady=(look.px(self, 12 if name == "remove" else 4 if name != "add" else 0), 0))
+        for side, move, keys in ((self._left, self.add_selected, ("Right",)), (self._right, self.remove_selected, ("Left", "Delete"))):
+            side.rows.listen("<Double-Button-1>", lambda event, side=side: self._double(side, event))
+            for key in ("Return", "KP_Enter", *keys):
+                side.rows.listen(f"<{key}>", lambda _event, move=move: move() or "break")
         self.bind("<Destroy>", self._model_widget_destroyed, add="+")
         self.set_items(items, selected)
         look.follow(self, self.restyle)
-        self.restyle()
-
-    # -- construction ------------------------------------------------------------------------------
-
-    def _make_box(self, column: int) -> tk.Listbox:
-        frame = tk.Frame(self, borderwidth=0)
-        frame.grid(row=1, column=column, sticky="nsew")
-        frame.columnconfigure(0, weight=1)
-        frame.rowconfigure(0, weight=1)
-        box = tk.Listbox(frame, selectmode="extended", exportselection=False, activestyle="none", borderwidth=1, relief="flat",
-                         highlightthickness=look.px(self, 2))
-        bar = ttk.Scrollbar(frame, orient="vertical", command=box.yview)
-        box.configure(yscrollcommand=look.hide_when_not_needed(bar))
-        box.grid(row=0, column=0, sticky="nsew")
-        bar.grid(row=0, column=1, sticky="ns")
-        bar.grid_remove()
-        side = "available" if column == 0 else "selected"
-        box.bind("<Double-Button-1>", lambda event, s=side: self._double(s, event))
-        for key in ("<Return>", "<KP_Enter>"):
-            box.bind(key, lambda _e, s=side: self._key_move(s))
-        box.bind("<Right>" if column == 0 else "<Left>", lambda _e, s=side: self._key_move(s))
-        if column:
-            box.bind("<Delete>", lambda _e: self._key_move("selected"))
-        return box
-
-    def _button(self, parent: tk.Misc, text: str, command: Callable[[], None], tip: str) -> tk.Button:
-        button = tk.Button(parent, text=text, command=command, width=3, takefocus=1)
-        # Tk lights a button under the pointer on X11 only
-        button.bind("<Enter>", lambda _e: button.configure(background=button.cget("activebackground")) if button.cget("state") != "disabled" else None)
-        button.bind("<Leave>", lambda _e: button.configure(background=self._button_colour))
-        tooltip.Tooltip(button, tip)
-        return button
+        self._apply_enabled()
 
     def _model_host(self) -> tk.Misc:
         return self
@@ -145,30 +159,17 @@ class DualList(look.Watchable, models.ModelClient, tk.Frame):
             self._changed()
 
     def _fill(self) -> None:
-        for box, contents in ((self.available_box, self.available), (self.selected_box, self._selected)):
-            top, active = box.nearest(0), box.index("active")
-            box.configure(state="normal")  # a disabled list cannot be filled
-            box.delete(0, "end")
-            for item in contents:
-                box.insert("end", item)
-            if contents:
-                box.yview(max(0, top))
-                box.activate(max(0, min(active, len(contents) - 1)))
-            box.configure(state=self._state)
-        self._update_buttons()
+        self._left.fill(self.available)
+        self._right.fill(list(self._selected))
 
     def _update_buttons(self) -> None:
-        on = self._state == "normal"
         for name, button in self.buttons.items():
-            empty = not (self.available if name.startswith("add") else self._selected)
-            button.configure(state="normal" if on and not empty else "disabled")
-
-    def _chosen(self, box: tk.Listbox) -> list[str]:
-        return [box.get(index) for index in box.curselection()]
+            side = self._left if name.startswith("add") else self._right
+            button.configure(state="normal" if self.enabled and side.shown else "disabled")
 
     def move(self, names: Iterable[str]) -> None:
         """Select the given available items."""
-        if self._state != "normal":
+        if not self.enabled:
             return
         free = set(self.available)
         wanted = [name for name in names if name in free]
@@ -184,7 +185,7 @@ class DualList(look.Watchable, models.ModelClient, tk.Frame):
 
     def unmove(self, names: Iterable[str]) -> None:
         """Take the given items out of the selected list."""
-        if self._state != "normal":
+        if not self.enabled:
             return
         gone = set(names) & set(self._selected)
         if gone:
@@ -193,57 +194,31 @@ class DualList(look.Watchable, models.ModelClient, tk.Frame):
             self._changed()
 
     def add_selected(self) -> None:
-        self.move(self._chosen(self.available_box))
+        self.move(self._left.chosen())
 
     def add_all(self) -> None:
-        self.move(self.available)
+        self.move(self._left.shown)
 
     def remove_selected(self) -> None:
-        self.unmove(self._chosen(self.selected_box))
+        self.unmove(self._right.chosen())
 
     def remove_all(self) -> None:
-        self.unmove(self._selected)
+        self.unmove(self._right.shown)
 
-    def _double(self, side: str, event: tk.Event) -> None:
-        box = self.available_box if side == "available" else self.selected_box
-        index = box.nearest(event.y)
-        if index < 0 or index >= box.size() or not box.bbox(index):
-            return
-        name = box.get(index)
-        self.move([name]) if side == "available" else self.unmove([name])
-
-    def _key_move(self, side: str) -> str:
-        self.add_selected() if side == "available" else self.remove_selected()
-        return "break"
+    def _double(self, side: _Side, event: tk.Event) -> None:
+        row = side.rows.row_at(event.y)
+        if row >= 0:
+            self.move([side.shown[row]]) if side is self._left else self.unmove([side.shown[row]])
 
     # -- state and look --------------------------------------------------------------------------------
 
-    @property
-    def state(self) -> str:
-        return self._state
-
-    @property
-    def enabled(self) -> bool:
-        return self._state == "normal"
-
-    def set_enabled(self, enabled: bool) -> None:
-        self.configure(state="normal" if enabled else "disabled")
-
-    def configure(self, cnf: Any = None, **options: Any) -> Any:  # type: ignore[override]
-        if isinstance(cnf, dict):
-            options, cnf = {**cnf, **options}, None
-        changed = "state" in options
-        if changed:
-            self._state = ctl.check_state(options.pop("state"))
-        result = super().configure(**options) if options else (None if changed else super().configure())
-        if changed and hasattr(self, "buttons"):
-            self.restyle()
-        return result
-
-    config = configure  # type: ignore[assignment]
-
-    def cget(self, key: str) -> Any:
-        return self._state if key == "state" else super().cget(key)
+    def _apply_enabled(self) -> None:
+        for side in (self._left, self._right):
+            side.rows.configure(state=self.state)
+            if side.search is not None:
+                side.search.configure(state=self.state)
+        self._update_buttons()
+        self.restyle()
 
     def apply_palette(self, colours: dict[str, str]) -> None:
         self._override = dict(colours)
@@ -254,31 +229,18 @@ class DualList(look.Watchable, models.ModelClient, tk.Frame):
         self.restyle()
 
     def restyle(self) -> None:
-        try:
-            if not self.winfo_exists():
-                return
-        except tk.TclError:
+        if not fieldbox.alive(self):
             return
         palette = look.colours(self, self._override)
-        on = self._state == "normal"
-        font = look.font(self, "TkDefaultFont")
-        super().configure(background=palette["window"])
-        for title in (self.left_title, self.right_title):
-            title.configure(background=palette["window"], foreground=palette["text"] if on else palette["text_disabled"], font=look.font(self, "TkDefaultFont", 1.0, "bold"))
-        for box in (self.available_box, self.selected_box):
-            box.configure(
-                background=palette["surface"] if on else palette["surface_alt"], foreground=palette["text"] if on else palette["text_disabled"],
-                selectbackground=palette["accent"], selectforeground=palette["accent_text"], font=font,
-                highlightbackground=palette["border"], highlightcolor=palette["accent"], disabledforeground=palette["text_disabled"],
-                state="normal" if on else "disabled",
-            )
-            box.master.configure(background=palette["window"])
-        for child in self.grid_slaves(row=1, column=1):
-            child.configure(background=palette["window"])
-        hover = look.blend(self, palette["surface_alt"], palette["accent"], 0.18)
-        self._button_colour = palette["surface_alt"]
+        back = palette["window"] if self._override else fieldbox.outside(self)
+        tk.Frame.configure(self, background=back)
+        self._middle.configure(background=back)
+        for side in (self._left, self._right):
+            side.head.configure(background=back)
+            side.title.configure(background=back, foreground=palette["text" if self.enabled else "text_disabled"], font=look.font(self, weight="bold"))
+            side.count.configure(background=back, foreground=palette["text_muted" if self.enabled else "text_disabled"], font=look.font(self))
+            side.panel.apply_palette(self._override)
+            if side.search is not None:
+                side.search.apply_palette(self._override)
         for button in self.buttons.values():
-            button.configure(background=palette["surface_alt"], foreground=palette["text"], activebackground=hover,
-                             activeforeground=palette["text"], disabledforeground=palette["text_disabled"], highlightbackground=palette["border"],
-                             highlightcolor=palette["accent"], font=font, relief="flat", borderwidth=1, cursor="hand2")
-        self._update_buttons()
+            button.apply_palette(self._override or {})

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from tkraft import dialogs
+from tkraft import dialogs, theme
 from tkraft.tasks import BackgroundTask
 
 
@@ -297,3 +297,100 @@ def test_update_from_a_worker_thread_reaches_the_window(tk_root: tk.Tk) -> None:
     window = dialog_window(tk_root)
     pump(tk_root, lambda: float(find(window, ttk.Progressbar)[0].cget("value")) == 77)
     dialog.close()
+
+
+# -- messages --------------------------------------------------------------------------------------
+
+
+def test_confirm_is_true_only_for_its_ok_button(tk_root: tk.Tk) -> None:
+    class Ask:
+        def __init__(self, **options: Any) -> None:
+            self.options = options
+
+        def execute(self) -> bool:
+            return dialogs.confirm(tk_root, "Delete 3 files?", detail="They cannot be restored.", ok="Delete", **self.options)
+
+    assert run_dialog(tk_root, Ask(), lambda window: button(window, "Delete").invoke()) is True
+    assert run_dialog(tk_root, Ask(), lambda window: button(window, "Cancel").invoke()) is False
+    assert run_dialog(tk_root, Ask(), lambda window: window.event_generate("<Escape>")) is False
+    assert run_dialog(tk_root, Ask(), lambda window: window.tk.call(window.protocol("WM_DELETE_WINDOW"))) is False
+
+
+def press_enter(window: tk.Toplevel) -> None:
+    window.focus_get().event_generate("<Return>")
+
+
+def test_enter_presses_the_main_button_and_cancels_a_dangerous_question(tk_root: tk.Tk) -> None:
+    make = dialogs.MessageDialog
+    options = {"buttons": ("Discard", "Cancel", "Save"), "cancel": "Cancel"}
+    assert run_dialog(tk_root, make(tk_root, "Save?", **options), press_enter) == "Save"
+    assert run_dialog(tk_root, make(tk_root, "Save?", danger=True, **options), press_enter) == "Cancel"
+
+
+def test_arrow_keys_walk_the_buttons_and_there_is_one_main_button(tk_root: tk.Tk) -> None:
+    dialog = dialogs.MessageDialog(tk_root, "Save?", buttons=("Discard", "Cancel", "Save"))
+    styles: list[str] = []
+
+    def script(window: Any) -> None:
+        styles.extend(str(item.cget("style")) for item in window.buttons.values())
+        for expected in ("Cancel", "Discard", "Save", "Cancel"):
+            window.focus_get().event_generate("<Left>")
+            window.update()
+            assert window.focus_get().cget("text") == expected
+        xs = [window.buttons[text].winfo_x() for text in dialog.buttons]
+        assert xs == sorted(xs), "the buttons stand in the order given"
+        press_enter(window)
+
+    assert run_dialog(tk_root, dialog, script) == "Cancel"
+    assert styles.count("Accent.TButton") == 1
+
+
+def test_alert_closes_with_escape_and_the_window_can_follow_the_mode(tk_root: tk.Tk) -> None:
+    attached = theme.attach(tk_root, {"mode": "light"})
+    seen: list[str] = []
+
+    class Tell:
+        def execute(self) -> None:
+            return dialogs.alert(tk_root, "Saved", detail="All 3 files", kind="success")
+
+    def script(window: Any) -> None:
+        attached.set_mode("dark")
+        window.update()
+        window.update()
+        detail = next(item for item in find(window, ttk.Label) if item.cget("text") == "All 3 files")
+        seen.append(str(detail.cget("foreground")))
+        window.event_generate("<Escape>")
+
+    assert run_dialog(tk_root, Tell(), script) is None
+    assert seen == [attached.colour("text_muted")]
+
+
+def test_a_message_dialog_whose_owner_goes_returns_the_cancel_value(tk_root: tk.Tk) -> None:
+    owner = tk.Toplevel(tk_root)
+    tk_root.after(80, owner.destroy)
+    assert dialogs.MessageDialog(owner, "Save?", buttons=("No", "Yes"), cancel="No").execute() == "No"
+
+
+def test_bad_message_settings_are_named(tk_root: tk.Tk) -> None:
+    for options, word in (({"kind": "loud"}, "kind"), ({"buttons": ()}, "buttons"), ({"buttons": "OK"}, "buttons"),
+                          ({"buttons": ("A", "A")}, "buttons"), ({"default": "Maybe"}, "default")):
+        with pytest.raises(ValueError, match=word):
+            dialogs.MessageDialog(tk_root, "x", **options)
+
+
+def test_an_empty_required_field_is_not_scolded_before_typing(tk_root: tk.Tk) -> None:
+    dialog = dialogs.InputDialog(tk_root, required=True)
+    seen: list[tuple] = []
+
+    def script(window: Any) -> None:
+        def look_at() -> None:
+            seen.append((window.message.cget("text"), window.ok.instate(["disabled"]), window.field.instate(["invalid"])))
+
+        look_at()
+        window.variable.set("a")
+        window.variable.set("")
+        look_at()
+        window.cancel()
+
+    assert run_dialog(tk_root, dialog, script) is None
+    assert seen == [("", True, False), ("A value is required.", True, True)]

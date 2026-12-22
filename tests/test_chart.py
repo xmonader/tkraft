@@ -7,7 +7,7 @@ import tkinter as tk
 import pytest
 
 from tkraft import look
-from tkraft.chart import SERIES_DARK, SERIES_LIGHT, Chart, nice_ticks, shown
+from tkraft.chart import SERIES_DARK, SERIES_LIGHT, Chart, area_png, nice_ticks, shown, wheel_png
 from tkraft.model import TableModel
 
 
@@ -39,7 +39,7 @@ def test_a_line_chart_draws_one_line_per_series_with_a_point_per_value(tk_root: 
     chart = Chart(tk_root, kind="line", title="Sales", x_label="Month", y_label="Units")
     chart.set_data(["Jan", "Feb", "Mar", "Apr"], {"North": [4, 6, 5, 8], "South": [3, 2, 7, 1]})
     _show(tk_root, chart)
-    assert _count(chart, "line") >= 2 and _count(chart, "oval") == 8
+    assert len(chart.find_withtag("line")) == 1 and len(chart.find_withtag("dot")) == 8  # both lines are in one picture
     texts = [chart.itemcget(item, "text") for item in chart.find_all() if chart.type(item) == "text"]
     for wanted in ("Sales", "Month", "Units", "Jan", "Apr", "North", "South", "0", "8"):
         assert wanted in texts, wanted
@@ -60,14 +60,14 @@ def test_a_pie_chart_wedges_add_up_to_the_whole_circle_and_name_their_share(tk_r
     chart.set_data(["a", "b", "c"], {"s": [1, 1, 2]})
     _show(tk_root, chart)
     wedges = [geometry for shape, geometry, _ in chart.hits if shape == "wedge"]
-    assert [round(extent) for *_, extent in wedges] == [-90, -90, -180]
+    assert [round(wedge[4]) for wedge in wedges] == [-90, -90, -180]
     assert chart.tooltip_at(*self_point(wedges[2], 0.5)) == "c: 2 (50%)"
 
 
 def self_point(wedge: tuple[float, ...], fraction: float) -> tuple[float, float]:
     import math
 
-    cx, cy, radius, start, extent = wedge
+    cx, cy, radius, start, extent, _hole = wedge
     angle = math.radians(start + extent / 2)
     return cx + radius * fraction * math.cos(angle), cy - radius * fraction * math.sin(angle)
 
@@ -150,6 +150,7 @@ def test_series_colours_differ_and_follow_a_dark_background(tk_root: tk.Tk) -> N
     chart.set_data(["a"], {"x": [1], "y": [2]})
     _show(tk_root, chart)
     assert {chart.itemcget(i, "fill") for i in chart.find_all() if chart.type(i) == "rectangle"} >= set(SERIES_LIGHT[:2])
+    tk_root.configure(background="#101010")
     chart._palette = lambda: ({**look.colours(chart), "window": "#101010", "text": "#eeeeee"}, SERIES_DARK)  # type: ignore[method-assign]
     chart.redraw()
     assert {chart.itemcget(i, "fill") for i in chart.find_all() if chart.type(i) == "rectangle"} >= set(SERIES_DARK[:2])
@@ -161,3 +162,126 @@ def test_a_tiny_chart_draws_nothing_and_does_not_fail(tk_root: tk.Tk) -> None:
     chart.set_data(["a"], {"s": [1]})
     _show(tk_root, chart, 30, 30)
     assert not chart.hits
+
+
+def _pixel(root: tk.Tk, data: bytes, x: int, y: int) -> tuple[tuple[int, int, int], bool]:
+    image = tk.PhotoImage(master=root, data=data, format="png")
+    return image.get(x, y), image.transparency_get(x, y)
+
+
+def test_a_wheel_has_its_colours_clockwise_from_the_top_and_a_clear_hole(tk_root: tk.Tk) -> None:
+    import math
+
+    red, green, blue = (255, 0, 0), (0, 255, 0), (0, 0, 255)
+    wedges = [(0.0, math.pi / 2, red), (math.pi / 2, math.pi, green), (math.pi, 2 * math.pi, blue)]
+    pie = wheel_png(100, 0, wedges, 2)
+    assert [_pixel(tk_root, pie, *spot)[0] for spot in ((70, 30), (70, 70), (30, 70), (30, 30))] == [red, green, blue, blue]
+    assert _pixel(tk_root, pie, 1, 1)[1] and not _pixel(tk_root, pie, 48, 30)[1]
+    ring = wheel_png(100, 30, wedges, 2)
+    assert _pixel(tk_root, ring, 55, 55)[1] and _pixel(tk_root, ring, 78, 22)[0] == red
+    whole = wheel_png(60, 0, [(0.0, 2 * math.pi, green)], 2)
+    assert _pixel(tk_root, whole, 30, 30)[0] == green and _pixel(tk_root, whole, 30, 5)[0] == green
+
+
+def test_the_area_lies_between_the_line_and_the_base(tk_root: tk.Tk) -> None:
+    data = area_png(100, 80, [[(10, 20), (90, 20)]], 60, (0, 0, 255), 1.0)
+    clear = {spot: _pixel(tk_root, data, *spot)[1] for spot in ((50, 10), (50, 30), (5, 30), (95, 30), (50, 70))}
+    assert clear == {(50, 10): True, (50, 30): False, (5, 30): True, (95, 30): True, (50, 70): True}
+    below = area_png(100, 80, [[(10, 70), (90, 70)]], 40, (0, 0, 255), 1.0)  # values under zero
+    assert not _pixel(tk_root, below, 50, 60)[1] and _pixel(tk_root, below, 50, 30)[1]
+
+
+def test_the_tooltip_lists_every_series_at_the_label_under_the_pointer(tk_root: tk.Tk) -> None:
+    chart = Chart(tk_root, kind="line")
+    chart.set_data(["a", "b", "c"], {"One": [5, 10, 2], "Two": [1, None, 4]})
+    _show(tk_root, chart)
+    x, y = next(hit[1] for hit in chart.hits if hit[2] == "One, b: 10")
+    assert chart.values_at(x, y + 60) == ("b", [("One", 10.0, SERIES_LIGHT[0])])
+    first = next(hit[1] for hit in chart.hits if hit[2] == "Two, a: 1")
+    assert [name for name, *_ in chart.values_at(*first)[1]] == ["One", "Two"]
+    assert chart.values_at(1, 1) is None
+    chart.event_generate("<Motion>", x=int(first[0]), y=int(first[1]))
+    texts = [chart.itemcget(item, "text") for item in chart.find_withtag("tiptext")]
+    assert texts == ["a", "One", "5", "Two", "1"]
+    left, top, right, bottom = chart.bbox("tip")
+    assert left >= -12 and top >= -12 and right <= 412 and bottom <= 312  # the shadow may be cut, the card is not
+
+
+def test_a_wedge_of_a_donut_is_named_past_an_empty_value_and_the_hole_is_not_one(tk_root: tk.Tk) -> None:
+    chart = Chart(tk_root, kind="donut")
+    chart.set_data(["a", "none", "c"], {"Share": [1, 0, 3]})
+    _show(tk_root, chart)
+    wedges = [hit[1] for hit in chart.hits]
+    assert len(wedges) == 2 and chart.values_at(*self_point(wedges[1], 0.8))[0] == "c"
+    assert chart.values_at(wedges[0][0], wedges[0][1]) is None
+    assert chart.itemcget(chart.find_withtag("total")[0], "text") == "4"
+
+
+def test_resizing_draws_quickly_and_smoothly_once_it_stops(tk_root: tk.Tk) -> None:
+    import time
+
+    chart = Chart(tk_root, kind="line")
+    chart.set_data(["a", "b"], {"One": [5, 10]})
+    _show(tk_root, chart)
+    assert chart.type(chart.find_withtag("line")[0]) == "image"
+    chart._drawn = (300, 200)  # as if it had another size a moment ago
+    chart._resized()
+    chart._run()
+    assert chart.type(chart.find_withtag("line")[0]) == "line"
+    deadline = time.time() + 3
+    while chart.type(chart.find_withtag("line")[0]) == "line" and time.time() < deadline:
+        tk_root.update()
+        time.sleep(0.01)
+    assert chart.type(chart.find_withtag("line")[0]) == "image"
+
+
+def test_only_a_single_series_is_shaded_unless_asked(tk_root: tk.Tk) -> None:
+    def shaded(series: dict[str, list[int]], **options: bool) -> int:
+        chart = Chart(tk_root, kind="line", **options)
+        chart.set_data(["a", "b"], series)
+        _show(tk_root, chart)
+        return len(chart.find_withtag("area"))
+
+    one, two = {"x": [1, 2]}, {"x": [1, 2], "y": [2, 3]}
+    assert [shaded(one), shaded(two), shaded(two, area=True), shaded(one, area=False)] == [1, 0, 2, 0]
+
+
+@pytest.mark.parametrize("kind", ["pie", "donut"])
+def test_wheels_of_every_size_and_split_draw_without_an_error(tk_root: tk.Tk, kind: str) -> None:
+    errors: list[str] = []
+    tk_root.report_callback_exception = lambda _kind, error, _trace: errors.append(str(error))
+    chart = Chart(tk_root, kind=kind)
+    for values in ([5], [5, 3], [52, 31, 17], [9, 8, 7, 6, 5, 4, 3], [1000, 1, 1], [1, 1, 1, 1]):
+        chart.set_data([f"n{number}" for number in range(len(values))], {"s": values})
+        for width, height in ((300, 240), (383, 331)):
+            _show(tk_root, chart, width, height)
+            chart.redraw()
+            assert len(chart.find_withtag("wheel")) == 1 and len(chart.hits) == len(values)
+    assert errors == []
+
+
+def test_every_row_of_a_wheel_is_as_wide_as_the_picture(tk_root: tk.Tk) -> None:
+    import math
+
+    for size in (40, 97):
+        for tenth in range(1, 360, 7):  # rays at all slopes, also nearly flat ones
+            split = math.radians(tenth)
+            data = wheel_png(size, 0, [(0.0, split, (255, 0, 0)), (split, 2 * math.pi, (0, 0, 255))], 2)
+            assert tk.PhotoImage(master=tk_root, data=data, format="png").width() == size
+
+
+def test_a_chart_in_a_card_has_the_colour_of_the_card(tk_root: tk.Tk) -> None:
+    from tkraft import theme
+    from tkraft.cards import Card
+
+    attached = theme.attach(tk_root, {"mode": "light"})
+    card = Card(tk_root, "Sales")
+    card.pack()
+    chart = Chart(card.body, kind="bar", width=300, height=200)
+    chart.set_data(["a"], {"x": [1]})
+    chart.pack()
+    tk_root.update()
+    assert chart.cget("background") == attached.colour("surface")
+    attached.set_mode("dark")
+    tk_root.update()
+    assert chart.cget("background") == attached.colour("surface")

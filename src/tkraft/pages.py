@@ -1,28 +1,39 @@
-"""Stacked pages, a wizard and closable document tabs (standard library only).
+"""Stacked pages, a wizard and closable document tabs (standard library only). The colours come from
+the attached theme; a ``theme`` argument is kept on the widget for the program's own use.
 
 ``PageStack`` shows one of its pages at a time, without tabs; switch from code with ``show``,
 ``next`` and ``back``. Pages are frames created with the stack as their master and added with
 ``add``.
 
-``Wizard`` is a ``PageStack`` with a bar of Back, Next and Finish buttons. A page may have a check
+``Wizard`` is a ``PageStack`` with the numbered steps above the page and Back and Next below it; on the last
+page Finish takes the place of Next. A click on a finished step goes back to it. A page may have a check
 (``page.on_check = function``) that runs before Next or Finish: return False, or a message to
 show, to stay on the page.
 
-``DocumentTabs`` is a tab strip with a close button on each tab. Middle-click closes a tab, a drag
-moves it, arrows scroll the strip when there are too many tabs, Left, Right and Delete work when the
+``DocumentTabs`` is a tab strip; the selected tab and the one under the pointer show a close button. Middle-click
+closes a tab, a drag moves it. With too many tabs arrows scroll the strip and a menu lists every document. Left, Right and Delete work when the
 strip has the keyboard focus (Tab reaches it), and ``on_close(page)`` may return
 False to keep a tab. ``open_document`` adds a page made by a frame class at run time.
 """
 
 from __future__ import annotations
 
+import time
 import tkinter as tk
 from collections.abc import Callable
+from tkinter import ttk
 from typing import Any
 
+from . import ctl as ctl
+from . import icons as icons
 from . import look as look
+from . import overlay as overlay
+from . import paint as paint
+from .navigation import MenuItem, PopupMenu, Stepper
+from .tooltip import Tooltip
 
 DRAG_DISTANCE = 4
+TAB_WIDTH = 200  # a longer title is cut, and shown whole in a tooltip
 
 
 class PageStack(tk.Frame):
@@ -30,12 +41,18 @@ class PageStack(tk.Frame):
 
     def __init__(self, master: tk.Misc, theme: Any = None, **options: Any) -> None:
         super().__init__(master, **options)
+        self._ground = overlay.Ground(self, chosen="background" in options or "bg" in options, repaint=self._restyle)
         self.theme = theme
         self.pages: list[tk.Widget] = []
         self.titles: dict[tk.Widget, str] = {}
         self.current: tk.Widget | None = None
         self.on_changed: Callable[[PageStack, int], None] | None = None
         self.area: tk.Misc = self  # where pages are placed; a wizard puts them above its button bar
+        look.follow(self, self._restyle)
+        self._restyle()
+
+    def _restyle(self) -> None:
+        self._ground.paint()
 
     def add(self, page: tk.Widget, text: str = "") -> None:
         self.insert(len(self.pages), page, text)
@@ -47,6 +64,7 @@ class PageStack(tk.Frame):
             raise ValueError("a page must be created with its stack as its master")
         self.pages.insert(index, page)
         self.titles[page] = text
+        self._ground.add(page)
         page.place_forget()
         if self.current is None:
             self.show(page)
@@ -121,7 +139,9 @@ class PageStack(tk.Frame):
 
 
 class Wizard(PageStack):
-    """A page stack with Back, Next and Finish buttons and a check per page."""
+    """A page stack with numbered steps, Back, Next and Finish buttons and a check per page."""
+
+    STEP_ROOM = 44  # the least width of one step, in design pixels, for the row of steps to show
 
     def __init__(
         self,
@@ -129,35 +149,34 @@ class Wizard(PageStack):
         back_text: str = "Back",
         next_text: str = "Next",
         finish_text: str = "Finish",
-        bar_height: int = 44,
+        bar_height: int = 58,
         theme: Any = None,
+        show_steps: bool = True,
         **options: Any,
     ) -> None:
         super().__init__(master, theme=theme, **options)
         self.on_finish: Callable[[Wizard], None] | None = None
-        self.bar = tk.Frame(self, height=bar_height)
+        self.show_steps = bool(show_steps)
+        self.stepper = Stepper(self, interactive=True)
+        self.stepper.on_select = self._go_back_to
+        self.bar = tk.Frame(self, height=look.px(self, bar_height), borderwidth=0)
         self.bar.pack_propagate(False)
         self.bar.pack(side="bottom", fill="x")
+        self.rule = tk.Frame(self, height=look.px(self, 1), borderwidth=0)
+        self.rule.pack(side="bottom", fill="x")
+        self.message = tk.Label(self, anchor="w", justify="left", borderwidth=0, padx=look.px(self, 16), pady=look.px(self, 8))
         self.area = tk.Frame(self)
         self.area.pack(side="top", fill="both", expand=True)
+        self._ground.add(self.area)
         self.pack_propagate(False)  # the wizard keeps the size it was given, not its buttons
-        self.step = tk.Label(self.bar, anchor="w")
-        self.finish_button = tk.Button(self.bar, text=finish_text, command=self.finish)
-        self.next_button = tk.Button(self.bar, text=next_text, command=self.go_next)
-        self.back_button = tk.Button(self.bar, text=back_text, command=self.back)
-        self.message = tk.Label(self.bar, anchor="e")
-        # Buttons are packed first: a narrow wizard shortens its labels, never its buttons.
-        for button in (self.finish_button, self.next_button, self.back_button):
-            button.pack(side="right", padx=4, pady=6)
-        self.step.pack(side="left", padx=8)
-        self.message.pack(side="right", padx=8, fill="x", expand=True)
-        self._step_wording = ""
+        self.step = tk.Label(self.bar, anchor="w", borderwidth=0, padx=0)
+        self.finish_button = ttk.Button(self.bar, text=finish_text, command=self._finish_pressed, style="Accent.TButton")
+        self.next_button = ttk.Button(self.bar, text=next_text, command=self.go_next, style="Accent.TButton")
+        self.back_button = ttk.Button(self.bar, text=back_text, command=self.back)
+        self._step_wording: Any = ""
         self.bar.bind("<Configure>", lambda _event: self._fit_step(), add="+")
-        if theme is not None:
-            theme.bind(self.bar, background="surface_alt")
-            theme.bind(self.step, background="surface_alt", foreground="text_muted")
-            theme.bind(self.message, background="surface_alt", foreground="danger")
-        look.follow(self, self._restyle_bar)
+        self.bind("<Configure>", self._resized, add="+")
+        self._restyle()
         self.refresh()
 
     def check(self) -> bool:
@@ -165,16 +184,33 @@ class Wizard(PageStack):
         page = self.current
         verdict = getattr(page, "on_check", None)() if callable(getattr(page, "on_check", None)) else True
         if verdict is None or verdict is True:
-            self.message.configure(text="")
+            self._say("")
             return True
-        self.message.configure(text=verdict if isinstance(verdict, str) else "")
+        self._say(verdict if isinstance(verdict, str) else "")
         return False
+
+    def _say(self, text: str) -> None:
+        """Show what stopped the wizard on a line of its own above the buttons; an empty text removes the line."""
+        self.message.configure(text=text)
+        if text:
+            self.message.pack(side="bottom", fill="x", after=self.rule)
+        else:
+            self.message.pack_forget()
 
     def go_next(self) -> bool:
         """Next: check the page, then move on. False when the check stopped it or this is the last page."""
         if self.index() >= len(self.pages) - 1 or not self.check():
             return False
+        self._moved_at = time.monotonic()
         return self.next()
+
+    FINISH_AFTER_MS = 400
+    _moved_at = float("-inf")
+
+    def _finish_pressed(self) -> None:
+        """Finish stands where Next was: the second press of a double click on Next is not meant for it."""
+        if (time.monotonic() - self._moved_at) * 1000 >= self.FINISH_AFTER_MS:
+            self.finish()
 
     def finish(self) -> bool:
         """Finish: only from the last page, and only when its check passes."""
@@ -185,36 +221,71 @@ class Wizard(PageStack):
         return True
 
     def back(self) -> bool:
-        self.message.configure(text="")
+        self._say("")
         return super().back()
 
+    def _go_back_to(self, index: int) -> None:
+        self._say("")
+        self.show(index)
+
+    def _resized(self, event: tk.Event) -> None:
+        if event.widget is self:
+            self.message.configure(wraplength=max(1, event.width - 2 * look.px(self, 16)))
+            self._place_steps(event.width)
+
+    def _place_steps(self, width: int) -> None:
+        """The row of steps is there when there are several and they have room."""
+        count = len(self.pages)
+        if self.show_steps and count > 1 and width >= count * look.px(self, self.STEP_ROOM) + look.px(self, 32):
+            self.stepper.pack(side="top", fill="x", padx=look.px(self, 16), pady=look.px(self, 12), before=self.area)
+        else:
+            self.stepper.pack_forget()
+
+    def _restyle(self) -> None:
+        super()._restyle()
+        if hasattr(self, "bar"):
+            self._restyle_bar()
+
     def _restyle_bar(self) -> None:
-        if not hasattr(self, "bar"):
-            return
         palette = look.colours(self)
-        self.bar.configure(background=palette["surface_alt"])
-        self.step.configure(background=palette["surface_alt"], foreground=palette["text_muted"])
-        self.message.configure(background=palette["surface_alt"], foreground=palette["danger"])
-        for button in (self.back_button, self.next_button, self.finish_button):
-            button.configure(
-                background=palette["surface"], foreground=palette["text"],
-                activebackground=palette["surface_alt"], activeforeground=palette["text"],
-                disabledforeground=palette["text_disabled"], highlightbackground=palette["border"],
-                highlightcolor=palette["accent"], relief="flat", borderwidth=1, padx=8,
-            )
+        back = overlay.fill_of(self)
+        self.bar.configure(background=back)
+        self.rule.configure(background=palette["border"])
+        self.step.configure(background=back, foreground=palette["text_muted"])
+        self.message.configure(background=look.blend(self, back, palette["danger"], 0.1), foreground=palette["danger"])
+        self.stepper.invalidate()
 
     def refresh(self) -> None:
         if not hasattr(self, "bar"):
             return
-        self._restyle_bar()
         index, count = self.index(), len(self.pages)
         last = count > 0 and index == count - 1
         self.back_button.configure(state="normal" if index > 0 else "disabled")
         self.next_button.configure(state="normal" if 0 <= index < count - 1 else "disabled")
         self.finish_button.configure(state="normal" if last else "disabled")
-        shown = self.titles.get(self.current, "") if self.current is not None else ""
-        self._step_wording = (index + 1, count, shown) if count else ""
+        shown, other = (self.finish_button, self.next_button) if last else (self.next_button, self.finish_button)
+        try:
+            focused = self.focus_get() is other
+        except KeyError:
+            focused = False
+        self.back_button.pack_forget()
+        other.pack_forget()
+        # Buttons are packed first: a narrow wizard shortens its label, never its buttons.
+        shown.pack(side="right", padx=(look.px(self, 8), look.px(self, 16)), before=self.step if self.step.winfo_manager() else None)
+        self.back_button.pack(side="right", after=shown)
+        if focused:
+            shown.focus_set()  # the button under the user's fingers changed its name
+        if count:
+            self.stepper.steps = [self.titles.get(page) or f"Step {number}" for number, page in enumerate(self.pages, 1)]
+            self.stepper.value = max(0, index)
+        self._place_steps(self.winfo_width())
+        title = self.titles.get(self.current, "") if self.current is not None else ""
+        self._step_wording = (index + 1, count, title) if count else ""
         self._fit_step()
+
+    def _buttons_width(self) -> int:
+        shown = self.finish_button if self.finish_button.winfo_manager() else self.next_button
+        return shown.winfo_reqwidth() + self.back_button.winfo_reqwidth() + look.px(self, 24)
 
     def _fit_step(self) -> None:
         """Show the step label whole: the longest of three wordings that fits, or none at all."""
@@ -224,8 +295,7 @@ class Wizard(PageStack):
             return
         number, count, title = self._step_wording
         wordings = [f"Step {number} of {count}" + (f": {title}" if title else ""), f"Step {number} of {count}", f"{number}/{count}"]
-        taken = sum(button.winfo_reqwidth() + 8 for button in (self.finish_button, self.next_button, self.back_button))
-        room = self.bar.winfo_width() - taken - 16  # the label's own padx
+        room = self.bar.winfo_width() - self._buttons_width() - 2 * look.px(self, 16)  # the label's own padx
         if self.bar.winfo_width() <= 1:  # not laid out yet: show the long form, the first resize refits
             room = 10 ** 6
         font = str(self.step.cget("font"))
@@ -236,16 +306,18 @@ class Wizard(PageStack):
             return
         self.step.configure(text=fits)
         if not self.step.winfo_manager():
-            self.step.pack(side="left", padx=8, before=self.message)
+            self.step.pack(side="left", padx=look.px(self, 16))
 
 
 class DocumentTabs(tk.Frame):
-    """Document tabs with close buttons, drag to reorder and a scrolling strip."""
+    """Document tabs with close buttons, drag to reorder and a scrolling strip. The selected tab has the colour of its
+    page, so the two are one surface."""
 
-    ARROW_WIDTH = 22
+    ARROW_WIDTH = 26
 
-    def __init__(self, master: tk.Misc, tab_height: int = 28, theme: Any = None, **options: Any) -> None:
+    def __init__(self, master: tk.Misc, tab_height: int = 38, theme: Any = None, **options: Any) -> None:
         super().__init__(master, **options)
+        self._ground = overlay.Ground(self, chosen="background" in options or "bg" in options, repaint=self._restyle)
         self.theme = theme
         self.pages: list[tk.Widget] = []
         self.current: tk.Widget | None = None
@@ -258,17 +330,24 @@ class DocumentTabs(tk.Frame):
         self._drag: dict[str, Any] | None = None
         self._queued = False
         self.pack_propagate(False)
-        self.strip = tk.Frame(self, height=tab_height)
+        self.strip = tk.Frame(self, height=look.px(self, tab_height), borderwidth=0)
         self.strip.pack_propagate(False)
         self.strip.pack(side="top", fill="x")
-        self.left = tk.Label(self.strip, text="\u2039", width=2)
-        self.right = tk.Label(self.strip, text="\u203a", width=2)
-        self.tabs = tk.Frame(self.strip)
+        self.rule = tk.Frame(self.strip, borderwidth=0)
+        self.rule.place(x=0, rely=1, anchor="sw", relwidth=1, height=look.px(self, 1))
+        self.left, self.right, self.more = (tk.Label(self.strip, borderwidth=0, padx=0, cursor="hand2") for _ in range(3))
+        self.menu = PopupMenu(self.more)
+        self.tabs = tk.Frame(self.strip, borderwidth=0)
+        self.base = tk.Frame(self.tabs, borderwidth=0)  # the same line, behind the tabs: the selected one covers it
+        self.base.place(x=0, rely=1, anchor="sw", relwidth=1, height=look.px(self, 1))
         self.tabs.pack(side="left", fill="both", expand=True)
         self.body = tk.Frame(self)
         self.body.pack(side="top", fill="both", expand=True)
+        self._ground.add(self.body)
         self.left.bind("<Button-1>", lambda _event: self._scroll(-1))
         self.right.bind("<Button-1>", lambda _event: self._scroll(1))
+        self.more.bind("<Button-1>", lambda _event: self._list_documents())
+        self._over: tk.Widget | None = None
         self.strip.bind("<Configure>", lambda _event: self._layout_later())
         self.tabs.configure(takefocus=1)
         self._focused = False
@@ -290,6 +369,8 @@ class DocumentTabs(tk.Frame):
             raise ValueError("a document must be created with its tabs as its master")
         self.pages.append(page)
         self._text[page], self._closable[page] = text, closable
+        self._ground.add(page)
+        page.bind("<Map>", lambda event: self._paint_tab(page) if event.widget is page else None, add="+")
         page.place_forget()
         self._tabs[page] = self._make_tab(page)
         self.select(page)
@@ -307,8 +388,11 @@ class DocumentTabs(tk.Frame):
 
     def set_text(self, page: tk.Widget, text: str) -> None:
         self._text[page] = text
-        self._label_of(page).configure(text=text)
+        self._label_of(page).configure(text=self._short(text))
         self._layout_later()
+
+    def _short(self, text: str) -> str:
+        return ctl.fit_text(look.font(self), text, look.px(self, TAB_WIDTH))
 
     def index(self, page: tk.Widget | None = None) -> int:
         target = self.current if page is None else page
@@ -375,66 +459,135 @@ class DocumentTabs(tk.Frame):
 
     # -- tabs ------------------------------------------------------------------------------
 
-    def _colours(self) -> dict[str, str]:
-        palette = look.colours(self)
-        return {
-            "strip": palette["surface_alt"], "tab": palette["surface_alt"], "selected": palette["surface"],
-            "text": palette["text"], "muted": palette["text_muted"],
-            "focus": palette["accent"],
-        }
-
     def _make_tab(self, page: tk.Widget) -> tk.Frame:
+        def px(value: int) -> int:
+            return look.px(self, value)
+
         tab = tk.Frame(self.tabs, borderwidth=0)
-        label = tk.Label(tab, text=self._text[page], padx=8)
-        label.pack(side="left", fill="y")
-        if self._closable[page]:
-            button = tk.Label(tab, text="\u00d7", padx=4, cursor="hand2")
-            button.pack(side="left", fill="y")
-            button.bind("<Button-1>", lambda _event, item=page: self.close(item))
+        canvas = tk.Canvas(tab, highlightthickness=0, borderwidth=0, takefocus=0)
+        canvas.place(x=0, y=0, relwidth=1, relheight=1)
+        canvas.bind("<Configure>", lambda _event: self._paint_tab(page))
+        label = tk.Label(tab, text=self._short(self._text[page]), font=look.font(self), padx=0, pady=0, borderwidth=0)
+        closable = self._closable[page]
+        label.pack(side="left", padx=(px(14), px(4) if closable else px(14)), pady=(px(4), px(2)))
+        parts: list[tk.Misc] = [tab, canvas, label]
+        tab.canvas, tab.label = canvas, label  # type: ignore[attr-defined]
+        if closable:
+            button = tk.Label(tab, padx=0, pady=0, borderwidth=0, cursor="hand2")
+            button.pack(side="left", padx=(0, px(8)), pady=(px(4), px(2)))
+            button.bind("<Button-1>", lambda _event: self.close(page))
+            button.bind("<Enter>", lambda _event: self._light_cross(page, True), add="+")
+            button.bind("<Leave>", lambda _event: self._light_cross(page, False), add="+")
             tab.close_button = button  # type: ignore[attr-defined]
-        for part in (tab, label):
-            part.bind("<ButtonPress-1>", lambda event, item=page: self._press(event, item))
-            part.bind("<B1-Motion>", lambda event, item=page: self._motion(event, item))
+        tab.cross = False  # type: ignore[attr-defined]  # whether the pointer is on the close button
+        for part in parts:
+            part.bind("<ButtonPress-1>", lambda event: self._press(event, page))
+            part.bind("<B1-Motion>", lambda event: self._motion(event, page))
             part.bind("<ButtonRelease-1>", lambda _event: self._release())
-            if self._closable[page]:
-                part.bind(f"<Button-{self._middle}>", lambda _event, item=page: self.close(item))
-        tab.label = label  # type: ignore[attr-defined]
+            if closable:
+                part.bind(f"<Button-{self._middle}>", lambda _event: self.close(page))
+        tab.bind("<Enter>", lambda _event: self._set_over(page), add="+")
+        tab.bind("<Leave>", lambda event: self._left_tab(event, page), add="+")
+        Tooltip(label, lambda: self._text.get(page, "") if label.cget("text") != self._text.get(page) else "")
         return tab
 
     def _label_of(self, page: tk.Widget) -> tk.Label:
         return self._tabs[page].label  # type: ignore[attr-defined,no-any-return]
 
-    def _restyle(self) -> None:
-        marked = "accent" if self._focused else "text"  # the selected tab shows the keyboard focus
-        for page, tab in self._tabs.items():
-            selected = page is self.current
-            parts = [tab, tab.label]  # type: ignore[attr-defined]
-            if hasattr(tab, "close_button"):
-                parts.append(tab.close_button)
-            for part in parts:
-                if self.theme is not None:
-                    colours = {"background": "surface" if selected else "surface_alt"}
-                    if part is not tab:
-                        colours["foreground"] = marked if selected else "text_muted"
-                    self.theme.bind(part, **colours)
-                else:
-                    plain = self._colours()
-                    part.configure(background=plain["selected" if selected else "tab"])
-                    if part is not tab:
-                        part.configure(foreground=plain[("focus" if self._focused else "text") if selected else "muted"])
-        for part in (self.strip, self.tabs, self.left, self.right):
-            if self.theme is not None:
-                self.theme.bind(part, background="surface_alt")
+    def _set_over(self, page: tk.Widget | None) -> None:
+        before, self._over = self._over, page
+        for changed in {before, page}:
+            if changed is not None and changed in self._tabs:
+                self._paint_tab(changed)
+
+    def _left_tab(self, event: tk.Event, page: tk.Widget) -> None:
+        """Moving onto the title or the cross also leaves the frame, but the pointer is still over the tab."""
+        tab = self._tabs.get(page)
+        if tab is None or not (0 <= event.x < tab.winfo_width() and 0 <= event.y < tab.winfo_height()):
+            self._set_over(None)
+
+    def _light_cross(self, page: tk.Widget, lit: bool) -> None:
+        if page in self._tabs:
+            self._tabs[page].cross = lit  # type: ignore[attr-defined]
+            self._paint_tab(page)
+
+    def _paint_tab(self, page: tk.Widget) -> None:
+        """A tab with rounded upper corners in the colour of its page, or a lit box under the pointer."""
+        tab = self._tabs.get(page)
+        if tab is None or not tab.winfo_exists():
+            return
+        palette = look.colours(self)
+        canvas, width, height, line = tab.canvas, tab.winfo_width(), tab.winfo_height(), look.px(self, 1)  # type: ignore[attr-defined]
+        selected, over, strip = page is self.current, page is self._over, palette["surface_alt"]
+        fill = overlay.fill_of(page) if selected else look.blend(self, strip, palette["text"], 0.07) if over else strip
+        ink = palette["accent" if self._focused else "text"] if selected else palette["text" if over else "text_muted"]
+        canvas.delete("all")
+        canvas.configure(background=strip)
+        pictures = []
+        if width > 8 and height > 8:
+            gap = look.px(self, 4)
+            if selected:
+                edge = palette["accent" if self._focused else "border"]
+                pictures.append(paint.box(self, width, height - gap, look.px(self, 8), fill, edge, line, corners="top"))
+                canvas.create_image(0, gap, image=pictures[0], anchor="nw")
+                canvas.create_rectangle(line, height - line, width - line, height, fill=fill, width=0)  # open to the page
             else:
-                part.configure(background=self._colours()["strip"])
-        for part in (self.left, self.right):
-            if self.theme is not None:
-                self.theme.bind(part, foreground="text")
+                canvas.create_rectangle(0, height - line, width, height, fill=palette["border"], width=0)
+                if over:
+                    pictures.append(paint.box(self, width - line, height - 2 * gap, look.px(self, 6), fill))
+                    canvas.create_image(0, gap, image=pictures[0], anchor="nw")
+        for part in (tab, tab.label):  # type: ignore[attr-defined]
+            part.configure(background=fill)
+        tab.label.configure(foreground=ink)  # type: ignore[attr-defined]
+        button = getattr(tab, "close_button", None)
+        if button is not None:
+            size, lit = look.px(self, 20), tab.cross and over  # type: ignore[attr-defined]
+            glyph = look.px(self, 12)
+            points = [(size - glyph * 0.7) / 2, (size + glyph * 0.7) / 2]
+            colour = palette["text" if lit else "text_muted"] if selected or over else ""
+            thick = max(1.3, 1.4 * look.px(self, 100) / 100)
+            back = look.blend(self, fill, palette["text"], 0.12) if lit else fill
+            pictures.append(self._cross(size, points, thick, colour, back, fill))
+            button.configure(background=fill, image=pictures[-1])
+        tab.pictures = pictures  # type: ignore[attr-defined]
+
+    def _cross(self, size: int, points: list[float], thick: float, colour: str, back: str, fill: str) -> tk.PhotoImage:
+        """The close mark on its box; without a colour the same room, empty."""
+        if not colour:
+            return paint.box(self, size, size, 0, fill)
+        near, far = points
+        lines = [([(near, near), (far, far)], thick, colour), ([(near, far), (far, near)], thick, colour)]
+        if back != fill:
+            middle = size / 2
+            lines.insert(0, ([(middle, middle)], size - 1, back))
+        return paint.strokes(self, size, size, lines)
+
+    def _restyle(self) -> None:
+        self._ground.paint()
+        palette = look.colours(self)
+        strip = palette["surface_alt"]
+        for part in (self.strip, self.tabs):
+            part.configure(background=strip)
+        for line in (self.rule, self.base):
+            line.configure(background=palette["border"])
+        for part, name in ((self.left, "chevron_left"), (self.right, "chevron_right"), (self.more, "chevron_down")):
+            part.configure(background=strip, image=icons.image(self, name, look.px(self, 16), palette["text_muted"]))
+        for page in self._tabs:
+            self._paint_tab(page)
+
+    def _list_documents(self) -> None:
+        """The menu of every document, also of those whose tab is out of sight."""
+        if self.menu.is_open:
+            self.menu.close()
+            return
+        self.menu.items = [MenuItem(self._short(self._text[page]) or "Untitled", lambda page=page: self.select(page), checked=page is self.current)
+                           for page in self.pages]
+        self.menu.open(align="right")
 
     def _layout_later(self) -> None:
         if not self._queued:
             self._queued = True
-            self._root().after_idle(self._layout)  # on the root: a job of a destroyed widget is an error in Tk
+            look.later(self, self._layout)
 
     def _layout(self) -> None:
         self._queued = False
@@ -446,12 +599,15 @@ class DocumentTabs(tk.Frame):
         available = self.strip.winfo_width()
         widths = {page: self._tabs[page].winfo_reqwidth() for page in self.pages}
         overflow = sum(widths.values()) > available > 1
-        for arrow in (self.left, self.right):
+        for arrow in (self.left, self.right, self.more):
             arrow.pack_forget()
         if overflow:
-            self.left.pack(side="left", fill="y", before=self.tabs)
-            self.right.pack(side="right", fill="y")
-            available -= 2 * self.ARROW_WIDTH
+            wide = look.px(self, self.ARROW_WIDTH)
+            room = {"ipadx": (wide - look.px(self, 16)) // 2, "pady": (0, look.px(self, 1)), "fill": "y"}
+            self.left.pack(side="left", before=self.tabs, **room)
+            self.more.pack(side="right", before=self.tabs, **room)
+            self.right.pack(side="right", before=self.tabs, **room)
+            available -= 3 * wide
         self._first = max(0, min(self._first, max(0, len(self.pages) - 1)))
         if not overflow:
             self._first = 0

@@ -1,9 +1,11 @@
 """Split panes, collapsible panels and accordions with real Tk geometry."""
 
+import time
 import tkinter as tk
 
 import pytest
 
+from tkraft import look
 from tkraft.panes import Accordion, Collapsible, Panes, distribute
 
 
@@ -238,6 +240,83 @@ def check_splitter(window: tk.Tk, theme, BUILTIN_COLORS) -> None:
     panes.add_pane(tk.Frame(panes), size=100)
     dark, light = BUILTIN_COLORS["border"]["dark"], BUILTIN_COLORS["border"]["light"]
     assert dark != light
-    assert panes.cget("background") == dark
+    panes.place(x=0, y=0, width=300, height=100)
+    settle(window)
+    window.event_generate("<Motion>", warp=True, x=490, y=390)  # the pointer lights the line under it
+    settle(window)
+    panes.event_generate("<Leave>")
+    (line,) = panes._lines
+    assert line.cget("background") == dark and panes.cget("background") == BUILTIN_COLORS["window"]["dark"]
     theme.set_mode("light")
-    assert panes.cget("background") == light
+    settle(window)
+    assert line.cget("background") == light and panes.cget("background") == BUILTIN_COLORS["window"]["light"]
+
+
+def two_panes(window: tk.Tk) -> Panes:
+    panes = Panes(window)
+    panes.place(x=0, y=0, width=309, height=100)
+    for _ in range(2):
+        panes.add_pane(tk.Frame(panes), size=150, minsize=40)
+    settle(window)
+    return panes
+
+
+def test_the_line_of_a_splitter_lights_up_and_can_be_dragged(window: tk.Tk) -> None:
+    panes = two_panes(window)
+    (line,) = panes._lines
+    sash, middle = panes.sash_coord(0)[0], line.winfo_x() + line.winfo_width() // 2
+    assert abs(middle - (sash + int(panes.cget("sashwidth")) // 2)) <= 1
+    plain = line.cget("background")
+    panes.event_generate("<Motion>", x=sash + 1, y=50)
+    assert line.cget("background") != plain
+    before, x = panes.sizes(), line.winfo_rootx() - panes.winfo_rootx()
+    settle(window)
+    left = panes.winfo_rootx() + x
+    for sequence, at in (("<ButtonPress-1>", 1), ("<B1-Motion>", 41), ("<ButtonRelease-1>", 41)):
+        line.event_generate(sequence, x=at, y=50, rootx=left + at, rooty=panes.winfo_rooty() + 50)
+        window.update()  # as between the events of a real mouse
+    settle(window)
+    assert panes.sizes()[0] == before[0] + 40
+    panes.event_generate("<Leave>")
+    assert line.cget("background") == plain and abs(line.winfo_x() - panes.sash_coord(0)[0]) < 9
+
+
+def test_a_destroyed_pane_takes_its_line_with_it(window: tk.Tk) -> None:
+    panes = two_panes(window)
+    panes._rows[0]["pane"].destroy()
+    settle(window)
+    assert panes._lines == []
+
+
+def test_the_chevron_turns_in_steps_and_stops_with_the_panel(window: tk.Tk) -> None:
+    _, sections = collapsible_column(window, 1)
+    panel = sections[0]
+    assert panel._angle == 90
+    panel.collapse()
+    assert 0 < panel._angle < 90 and panel._turning is not None
+    deadline = time.monotonic() + 3
+    while panel._turning is not None and time.monotonic() < deadline:
+        window.update()
+    assert panel._angle == 0
+    panel.expand()
+    panel.destroy()
+    assert panel._turning is None
+
+
+def test_the_header_works_from_the_keyboard_and_shows_the_focus(window: tk.Tk) -> None:
+    _, sections = collapsible_column(window, 1)
+    header, accent = sections[0].header, look.colours(window)["accent"]
+    assert sections[0].backing._look[1] != accent
+    header.focus_force()
+    window.update()
+    assert sections[0].backing._look[1] == accent
+    header.event_generate("<space>")
+    assert not sections[0].expanded
+    header.event_generate("<Return>")
+    assert sections[0].expanded
+
+
+def test_only_an_accordion_has_lines_between_its_sections(window: tk.Tk) -> None:
+    _, inside = collapsible_column(window, 2, accordion=True)
+    alone = Collapsible(window, "alone")
+    assert inside[0].rule.winfo_ismapped() and not alone.rule.winfo_manager()

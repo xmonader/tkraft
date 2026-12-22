@@ -33,7 +33,7 @@ class Switch(ctl.Control):
     """An on/off switch with an optional caption. ``value`` is a bool; ``variable`` (a BooleanVar, IntVar or
     StringVar) is kept in step with it in both directions."""
 
-    default_size = (150, 28)
+    default_size = (150, 30)
 
     def __init__(self, master: tk.Misc, checked: bool = False, text: str = "", animated: bool = True,
                  variable: tk.Variable | None = None, state: str = "normal", **options: Any) -> None:
@@ -44,6 +44,8 @@ class Switch(ctl.Control):
         self._variable: tk.Variable | None = None
         self._trace: str | None = None
         self._hover = False
+        if self.text and "width" not in options:  # the track, the gap and the whole caption
+            options["width"] = look.px(master, 60) + look.font(master, "TkDefaultFont").measure(self.text)
         super().__init__(master, state=state, **options)
         self.listen("<space>", self._key)
         self.listen("<ButtonRelease-1>", self._click)
@@ -181,33 +183,24 @@ class Switch(ctl.Control):
         margin = self.px(3)
         track_h = max(8, min(height - 2 * margin, self.px(22)))
         track_w = round(track_h * 1.8)
-        top = (height - track_h) / 2
-        left = margin
-        t = self._position
-        if self.enabled:
-            track = look.blend(self, palette["surface_alt"], palette["accent"], t)
-            knob = look.blend(self, palette["text_muted"], palette["accent_text"], t)
-            edge = look.blend(self, palette["border"], palette["accent"], t)
-            if self._hover:
-                track = look.blend(self, track, palette["accent"], 0.25)
-                edge = palette["accent"]
-        else:
-            track = look.blend(self, palette["surface_alt"], look.blend(self, palette["accent"], palette["window"], 0.55), t)
-            knob = palette["text_disabled"] if t < 0.5 else palette["surface"]
-            edge = palette["border"]
-        self.round_rect(left, top, left + track_w, top + track_h, track_h / 2, fill=track, outline=edge, width=self.px(1))
-        pad = max(2, track_h // 6)
-        diameter = track_h - 2 * pad
-        x = left + pad + (track_w - 2 * pad - diameter) * t
-        self.create_oval(x, top + pad, x + diameter, top + pad + diameter, fill=knob, outline="")
+        top, left, t = (height - track_h) // 2, margin, self._position
+        rest = look.blend(self, palette["border"], palette["text_muted"], 0.45 if self._hover else 0.25)
+        track = look.blend(self, rest, palette["accent_hover" if self._hover else "accent"], t) if self.enabled else self.faded(
+            look.blend(self, palette["border"], palette["accent"], t), palette)
+        self.round_rect(left, top, left + track_w, top + track_h, track_h / 2, fill=track)
+        pad = max(2, self.px(2))
+        radius = track_h / 2 - pad
+        x = left + pad + radius + (track_w - 2 * pad - 2 * radius) * t
+        knob = "#ffffff" if self.enabled else look.blend(self, "#ffffff", palette["window"], 0.35)
+        self.disc(x, top + track_h / 2, radius, fill=knob, shadow=self.px(2) if self.enabled else 0)
         end = left + track_w
         if self.text:
             font = self.font()
-            gap = self.px(8)
+            gap = self.px(10)
             shown = ctl.fit_text(font, self.text, max(0, width - end - gap - margin))
             self.create_text(end + gap, height / 2, text=shown, anchor="w", font=font, fill=self.ink(palette))
-            end += gap + font.measure(shown)
-        self.ring(1, top - self.px(2), min(width - 1, end + margin), top + track_h + self.px(2), palette, radius=track_h / 2 + 2)
+        grow = self.px(3)
+        self.ring(left - grow, top - grow, left + track_w + grow, top + track_h + grow, palette, radius=track_h / 2 + grow)
 
 
 class SplitButton(ctl.Control):
@@ -215,7 +208,7 @@ class SplitButton(ctl.Control):
     action, Down (or Alt+Down, F4) opens the menu. ``on_click()`` and ``on_select(item)`` are the handlers;
     an item of "-" is a separator."""
 
-    default_size = (140, 32)
+    default_size = (140, 34)
     on_click: Callable[[], Any] | None = None
     on_select: Callable[[str], Any] | None = None
 
@@ -276,7 +269,7 @@ class SplitButton(ctl.Control):
             self.menu.grab_release()
 
     def _arrow_width(self) -> int:
-        return min(self.px(28), max(self.px(18), self.winfo_width() // 3))
+        return min(self.px(34), max(self.px(18), self.winfo_width() // 3))
 
     def _part(self, x: int) -> str:
         return "arrow" if x >= self.winfo_width() - self._arrow_width() else "main"
@@ -318,28 +311,21 @@ class SplitButton(ctl.Control):
         return "break"
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
-        margin = self.px(2)
-        left, top, right, bottom = margin, margin, width - margin, height - margin
-        radius = self.px(5)
-        divider = right - self._arrow_width()
-        fill = palette["surface_alt"]
-        self.round_rect(left, top, right, bottom, radius, fill=fill, outline=palette["border"], width=self.px(1))
-        for part, (x0, x1) in {"main": (left, divider), "arrow": (divider, right)}.items():
-            shade = ""
-            if self.enabled and self._pressed == part:
-                shade = look.blend(self, fill, palette["text"], 0.18)
-            elif self.enabled and self._hover == part:
-                shade = look.blend(self, fill, palette["text"], 0.08)
-            if shade:
-                inset = self.px(1)
-                self.create_rectangle(x0 + (inset if part == "main" else 1), top + inset, x1 - (inset if part == "arrow" else 0), bottom - inset, fill=shade, outline="")
-        self.create_line(divider, top + self.px(5), divider, bottom - self.px(5), fill=palette["border"], width=self.px(1))
+        radius = self.px(8)
+        divider = width - self._arrow_width()
+        fill = palette["surface"] if self.enabled else palette["surface_alt"]
+        self.round_rect(0, 0, width, height, radius, fill=fill, outline=palette["border"], width=self.px(1))
+        edge = self.px(1)
+        for part, x0, x1, side in (("main", edge, divider, "left"), ("arrow", divider + edge, width - edge, "right")):
+            shade = palette["surface_alt"] if self._pressed == part else palette["hover"] if self._hover == part else ""
+            if self.enabled and shade:
+                self.round_rect(x0, edge, x1, height - edge, radius - edge, fill=shade, corners=side)
+        self.create_line(divider, edge, divider, height - edge, fill=palette["border"], width=edge)
         font = self.font()
-        shown = ctl.fit_text(font, self.text, max(0, divider - left - 2 * self.px(8)))
-        self.create_text((left + divider) / 2, height / 2, text=shown, font=font, fill=self.ink(palette))
-        cx, cy, size = (divider + right) / 2, height / 2, self.px(4)
-        self.create_polygon(cx - size, cy - size / 2, cx + size, cy - size / 2, cx, cy + size / 2 + 1, fill=self.ink(palette), outline="")
-        self.ring(1, 1, width - 1, height - 1, palette, radius + 2)
+        shown = ctl.fit_text(font, self.text, max(0, divider - 2 * self.px(10)))
+        self.create_text(divider / 2, height / 2, text=shown, font=font, fill=self.ink(palette))
+        self.chevron((divider + width) / 2, height / 2, self.ink(palette, "text_muted"))
+        self.ring(0, 0, width, height, palette, radius)
 
 
 class ButtonGroup(ctl.Control):
@@ -347,7 +333,7 @@ class ButtonGroup(ctl.Control):
     is its text. ``mode="multi"``: each button flips on its own and the value is the list of chosen texts, in the
     order of ``items``. Left and Right move between buttons, Space or Enter chooses."""
 
-    default_size = (240, 32)
+    default_size = (240, 34)
 
     def __init__(self, master: tk.Misc, items: Iterable[str] = ("One", "Two", "Three"), mode: str = "single",
                  value: Any = None, state: str = "normal", **options: Any) -> None:
@@ -455,39 +441,33 @@ class ButtonGroup(ctl.Control):
         return "break"
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
+        """A trough with the chosen buttons raised out of it (single), or tinted in the accent colour (multi)."""
         count = len(self._items)
         if not count:
             return
-        margin = self.px(2)
-        left, top, right, bottom = margin, margin, width - margin, height - margin
-        radius = self.px(5)
-        self.round_rect(left, top, right, bottom, radius, fill=palette["surface"], outline=palette["border"], width=self.px(1))
-        font = self.font()
-        span = (right - left) / count
+        radius, gap = self.px(8), self.px(3)
+        self.round_rect(0, 0, width, height, radius, fill=palette["surface_alt"])
+        font, inner = self.font(), radius - self.px(2)
+        span = (width - 2 * gap) / count
+        raised = palette["border"] if self.dark else palette["surface"]
         for index, item in enumerate(self._items):
-            x0, x1 = left + span * index, left + span * (index + 1)
+            x0, x1 = gap + span * index, gap + span * (index + 1)
             on = item in self._chosen
-            if on:
-                fill = palette["accent"] if self.enabled else look.blend(self, palette["accent"], palette["window"], 0.55)
-                inset = self.px(1)
-                if count == 1:
-                    self.round_rect(x0 + inset, top + inset, x1 - inset, bottom - inset, radius - 1, fill=fill)
-                else:
-                    self.create_rectangle(x0 + (radius if index == 0 else 0), top + inset, x1 - (radius if index == count - 1 else 0), bottom - inset, fill=fill, outline="")
-                    if index == 0:
-                        self.round_rect(x0 + inset, top + inset, x0 + 2 * radius + inset, bottom - inset, radius - 1, fill=fill)
-                    if index == count - 1:
-                        self.round_rect(x1 - 2 * radius - inset, top + inset, x1 - inset, bottom - inset, radius - 1, fill=fill)
-            elif self.enabled and self._hover == index:
-                self.create_rectangle(x0 + self.px(1), top + self.px(1), x1 - self.px(1), bottom - self.px(1), fill=palette["surface_alt"], outline="")
-            if index:
-                self.create_line(x0, top + self.px(4), x0, bottom - self.px(4), fill=palette["border"], width=self.px(1))
-            colour = (palette["accent_text"] if self.enabled else palette["surface"]) if on else self.ink(palette)
+            colour = self.ink(palette, "text" if on or self._hover == index else "text_muted")
+            if on and self.mode == "multi":
+                self.round_rect(x0 + 1, gap, x1 - 1, height - gap, inner, fill=self.faded(palette["accent"], palette))
+                colour = palette["accent_text"]
+            elif on:
+                self.round_rect(x0, gap, x1, height - gap, inner, fill=raised if self.enabled else palette["window"], shadow=self.px(2) if self.enabled else 0)
+            elif self._hover == index and self.enabled:
+                self.round_rect(x0, gap, x1, height - gap, inner, fill=look.blend(self, palette["surface_alt"], palette["text"], 0.05))
+            elif index and self._items[index - 1] not in self._chosen and self._hover not in (index, index - 1):
+                self.create_line(x0, height * 0.32, x0, height * 0.68, fill=look.blend(self, palette["border"], palette["text_muted"], 0.2))
             shown = ctl.fit_text(font, item, int(span - 2 * self.px(6)))
             self.create_text((x0 + x1) / 2, height / 2, text=shown, font=font, fill=colour)
         if self._focused and self.enabled:
-            x0, x1 = left + span * self._cursor, left + span * (self._cursor + 1)
-            self.ring(x0 + self.px(1), top + self.px(1), x1 - self.px(1), bottom - self.px(1), palette, radius)
+            x0 = gap + span * self._cursor
+            self.ring(x0, gap, x0 + span, height - gap, palette, inner)
 
 
 class LinkLabel(ctl.Control):
@@ -500,6 +480,7 @@ class LinkLabel(ctl.Control):
 
     def __init__(self, master: tk.Misc, text: str = "Link", url: str = "", state: str = "normal", **options: Any) -> None:
         self.text = str(text)
+        options.setdefault("width", look.font(master, "TkDefaultFont").measure(self.text) + 2 * look.px(master, 3))
         self._url = ""
         self._hover = False
         self.url = url

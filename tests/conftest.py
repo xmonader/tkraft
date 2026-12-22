@@ -22,8 +22,10 @@ def tk_root() -> Iterator[tk.Tk]:
     root.withdraw()
     scaling = root.tk.call("tk", "scaling")
     yield root
-    with contextlib.suppress(tk.TclError):
+    open_still = False
+    with contextlib.suppress(tk.TclError):  # the test closed it
+        open_still = bool(root.winfo_exists())
+    if open_still:
         root.tk.call("tk", "scaling", scaling)
-    with contextlib.suppress(tk.TclError):
-        root.destroy()
+        root.destroy()  # an error here is a defect: the application could not close
     gc.collect()

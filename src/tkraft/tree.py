@@ -9,6 +9,9 @@
 ``CheckedList``     a list of items with a check box each; ``value`` is the list of checked items.
 ``MultiCombobox``   a box that lists the checked items of a ``CheckedList`` in a drop-down; ``value`` is a list.
 
+The row under the pointer is shaded and the selected one is a soft box. ``CheckedList(row_toggles=True)`` checks
+an item by a click anywhere in its row, as the drop-down of ``MultiCombobox`` does.
+
 Each has ``value``, ``watch``, ``unwatch``, ``set_enabled`` and an ``on_change`` attribute, like the
 widgets of ``fields``.
 """
@@ -25,9 +28,9 @@ from typing import Any
 from . import cells as cells
 from . import look as look
 from . import model as models
+from . import paint as paint
 
 SELECT_MODES = ("browse", "extended", "none")
-_STYLES = itertools.count(1)
 
 
 def _node_id(value: Any) -> str:
@@ -35,8 +38,143 @@ def _node_id(value: Any) -> str:
     return "" if value is None else str(value)
 
 
-class DataTree(look.Watchable, models.ModelClient, tk.Frame):
+class _Rows(cells.Panel):
+    """A Treeview with its scroll bars on a rounded panel: what the tree and the list have in common."""
+
+    vbar: ttk.Scrollbar
+    hbar: ttk.Scrollbar | None = None
+    _images: dict[str, tk.PhotoImage]
+
+    def _build_rows(self, sideways: bool, **options: Any) -> None:
+        # Never shown. Tk drops a font that nothing uses, and then loads it again for every measurement.
+        self._font_user = tk.Label(self, font="TkDefaultFont")
+        edge, cap = look.px(self, cells.EDGE), look.px(self, cells.CAP)
+        self.columnconfigure(0, weight=1)
+        self.columnconfigure(2, minsize=edge)
+        self.rowconfigure(1, weight=1)
+        for row in (0, 3):
+            self.rowconfigure(row, minsize=cap)
+        self.tree = self.body = ttk.Treeview(self, **options)
+        self._cuts = cells.Cuts(self)
+        self._cut_now: dict[tuple[str, str], str] = {}  # (row, column): the shortened text it shows
+        self.vbar = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
+        show = look.hide_when_not_needed(self.vbar)
+
+        def scrolled(first: str, last: str) -> None:
+            show(first, last)
+            self._rows_soon()
+
+        self.tree.configure(yscrollcommand=scrolled)
+        self.tree.grid(row=1, column=0, sticky="nsew", padx=(edge, 0))
+        self.vbar.grid(row=1, column=1, sticky="ns")
+        self.vbar.grid_remove()
+        if sideways:
+            self.hbar = ttk.Scrollbar(self, orient="horizontal", command=self.tree.xview)
+            hide = look.hide_when_not_needed(self.hbar)
+
+            def shifted(first: str, last: str) -> None:
+                hide(first, last)
+                self._rows_moved()
+
+            self.tree.configure(xscrollcommand=shifted)
+            self.hbar.grid(row=2, column=0, sticky="ew", padx=(cap + 2 * edge, 0))
+            self.hbar.grid_remove()
+        self._hover = cells.Hover(self.tree, lambda: self.enabled, self._row_lit)  # type: ignore[attr-defined]
+        self._watch_focus(self.tree)
+        self.tree.bind("<Configure>", lambda _e: self._rows_soon(), add="+")
+
+    _rows_job = False
+
+    def _rows_soon(self) -> None:
+        """Call ``_rows_moved`` once Tk is idle, however many rows change until then."""
+        if not self._rows_job:
+            self._rows_job = True
+            look.later(self, self._rows_moved)
+
+    def _row_lit(self) -> None:
+        """Another row is under the pointer."""
+
+    def _is_empty(self) -> bool:
+        raise NotImplementedError
+
+    def _texts(self, iid: str) -> tuple[str, dict[str, str]]:
+        """The text of a row, and of its cells by column, in full."""
+        raise NotImplementedError
+
+    def _cut_rows(self) -> None:
+        """End the texts in view that are wider than their column with an ellipsis."""
+        tree, call, path = self.tree, self.tree.tk.call, self.tree._w  # type: ignore[attr-defined]
+        shown = tree.tk.splitlist(tree.cget("columns"))
+        widths = {column: int(call(path, "column", column, "-width")) for column in ("#0", *shown)}
+        gap = look.px(self, 24)
+        picture = next(iter(self._images.values())).width() if self._images else 0
+        for iid in cells.rows_in_view(tree, tree.winfo_height()):
+            text, values = self._texts(iid)
+            depth, above = 0, str(call(path, "parent", iid))
+            while above:
+                depth, above = depth + 1, str(call(path, "parent", above))
+            arrow = look.px(self, 20) * (depth + 1) if self.hbar is not None else 0  # a list has no arrows
+            self._set_text(iid, "text", text, self._cuts.cut(text, max(1, widths["#0"] - arrow - picture - look.px(self, 18))))
+            for key, value in values.items():
+                self._set_text(iid, key, value, self._cuts.cut(value, max(1, widths[key] - gap)))
+
+    def _set_text(self, iid: str, part: str, full: str, fitted: str) -> None:
+        now = self._cut_now.get((iid, part), full)
+        if fitted != now:
+            if part == "text":
+                self.tree.item(iid, text=fitted)
+            else:
+                self.tree.set(iid, part, fitted)
+        if fitted != full:
+            self._cut_now[iid, part] = fitted
+        else:
+            self._cut_now.pop((iid, part), None)
+
+    def _put_check(self, iid: str, state: str) -> None:
+        """Show a picture of the box; named for the disabled state too, or Tk draws it through a grid of dots."""
+        if self._images:
+            self.tree.item(iid, image=(self._images[state], "disabled", self._images[state]))
+
+    def _rows_moved(self) -> None:
+        """The rows, or the colour of one, changed on screen."""
+        self._rows_job = False
+        self._show_empty(self.empty_text if self._is_empty() else "")
+        self._cut_rows()
+        if self._hover.row and not self.tree.exists(self._hover.row):
+            self._hover.row = ""
+        self._hover.refresh()
+
+    def _repaint_boxes(self, images: dict[str, tk.PhotoImage]) -> None:
+        """Give the pictures that the rows show already their new pixels; rows are only touched when the size changed."""
+        old = self._images
+        self._new_boxes = not old or not images or old["on"].width() != images["on"].width() or old["on"].height() != images["on"].height()
+        if self._new_boxes:
+            self._images = images
+            return
+        for state, image in images.items():
+            self.tk.call(old[state], "copy", image, "-compositingrule", "set")
+
+    def _restyle_rows(self, boxes: bool, rows: str = "rounded") -> dict[str, str]:
+        palette = self.palette()
+        enabled = self.enabled  # type: ignore[attr-defined]
+        self._repaint_boxes(look.check_images(self, palette, look.px(self, 10), enabled) if boxes else {})
+        picture = next(iter(self._images.values())).height() if boxes else 0
+        name = look.tree_style(self, palette, look.row_height(self, picture), rows)
+        self.tree.configure(style=name)
+        self.tree.tag_configure("hover", background=palette["hover"])
+        prefix = name.partition(".")[0]
+        self.vbar.configure(style=f"{prefix}.Vertical.TScrollbar")
+        if self.hbar is not None:
+            self.hbar.configure(style=f"{prefix}.Horizontal.TScrollbar")
+        self._cuts.reset()
+        self._paint_panel(self.winfo_ismapped() and self.focus_displayof() is self.tree)
+        return palette
+
+
+class DataTree(look.Watchable, models.ModelClient, _Rows):
     """A tree with columns, check boxes and editable cells."""
+
+    empty_text = "No items"
 
     def __init__(
         self,
@@ -55,7 +193,8 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         state: str = "normal",
         **options: Any,
     ) -> None:
-        super().__init__(master, borderwidth=0, highlightthickness=0, **{k: v for k, v in options.items() if k in {"background"} and v})
+        super().__init__(master, borderwidth=0, highlightthickness=0)
+        self._init_panel(options.get("background") or "")
         for name in ("background", "foreground", "font"):
             options.pop(name, None)
         if options:
@@ -71,30 +210,21 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         self.first_weekday = 0
         self._columns = [models.Column.of(spec) for spec in columns]
         self._state = state if state in {"normal", "disabled"} else "normal"
-        self._override: dict[str, str] | None = None
         self._data: dict[str, dict[str, Any]] = {}
         self._counter = itertools.count(1)
         self._images: dict[str, tk.PhotoImage] = {}
         self._editor: cells.CellEditor | None = None
         self._edit_at = ("", "")  # the node and column of the editor
         self._source_iids: list[str] = []
-        self._style_name = f"TkRadTree{next(_STYLES)}"
         self.on_check: Callable[[str, str], Any] | None = None
         self.on_select: Callable[[list[str]], Any] | None = None
         self.on_edit: Callable[[str, str, Any], Any] | None = None
         self.on_validate: Callable[[str, str, Any], Any] | None = None
         self.on_activate: Callable[[str], Any] | None = None
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(0, weight=1)
-        self.tree = ttk.Treeview(self, show="tree headings" if self._columns or heading else "tree", selectmode=selectmode)
-        self.vbar = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
-        self.hbar = ttk.Scrollbar(self, orient="horizontal", command=self.tree.xview)
-        self.tree.configure(yscrollcommand=look.hide_when_not_needed(self.vbar), xscrollcommand=look.hide_when_not_needed(self.hbar))
-        self.tree.grid(row=0, column=0, sticky="nsew")
-        self.vbar.grid(row=0, column=1, sticky="ns")
-        self.vbar.grid_remove()
-        self.hbar.grid(row=1, column=0, sticky="ew")
-        self.hbar.grid_remove()
+        self._build_rows(True, show="tree headings" if self._columns or heading else "tree", selectmode=selectmode)
+        self._checks = cells.CheckCells(self.tree, self._cell_state, self._row_colour, {
+            "<Button-1>": self._click_cell, "<Double-1>": self._double, "<Motion>": lambda event: self._hover.at(event.y),
+            **dict.fromkeys(cells.WHEEL, self._wheel)})
         self._configure_columns()
         self.tree.bind("<Button-1>", self._click, add="+")
         self.tree.bind("<space>", self._space)
@@ -103,7 +233,10 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         self.tree.bind("<Double-1>", self._double, add="+")
         self.tree.bind("<<TreeviewSelect>>", self._selected, add="+")
         self.tree.bind("<Configure>", lambda _e: self._close_editor(), add="+")
-        self.tree.bind("<MouseWheel>", lambda _e: self._close_editor(), add="+")
+        for sequence in cells.WHEEL:
+            self.tree.bind(sequence, lambda _e: self._close_editor(), add="+")
+        for sequence in ("<<TreeviewOpen>>", "<<TreeviewClose>>", "<<TreeviewSelect>>", "<FocusIn>", "<FocusOut>", "<B1-Motion>"):
+            self.tree.bind(sequence, lambda _e: self._rows_soon(), add="+")
         self._restyle()
         look.follow(self, self._restyle)
         self._silent += 1
@@ -126,29 +259,86 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
     def _restyle(self) -> None:
         if not self.winfo_exists():
             return
-        palette = look.colours(self, self._override)
-        themed = look.themed(self, self._override)
-        self._images = look.check_images(self, palette) if self.checkboxes else {}
-        picture = next(iter(self._images.values())).height() if self._images else 0
-        name = look.tree_style(self, palette if themed else None, self._style_name + ("c" if themed else "r"), look.row_height(self, picture))
-        self.tree.configure(style=name)
+        self._colours = self._restyle_rows(self.checkboxes, "ruled" if self._columns else "rounded")
+        self._checks.restyle(self._colours, self.enabled)
         self._measure_columns()
-        for iid in self._data:
+        for iid in self._data if self._new_boxes else ():
             self._show_check(iid)
 
+    def _is_empty(self) -> bool:
+        return not self._data
+
+    def _texts(self, iid: str) -> tuple[str, dict[str, str]]:
+        node = self._data[iid]
+        return node["text"], {c.key: c.display(node["values"].get(c.key)) for c in self._columns if c.type != "bool"}
+
+    def _rows_moved(self) -> None:
+        super()._rows_moved()
+        self._checks.soon()
+
+    def _row_lit(self) -> None:
+        self._checks.tint()
+
+    def _cell_state(self, iid: str, key: str) -> str:
+        """The picture for a cell of a yes-or-no column; "" for one without a value."""
+        return {models.CHECKED: "on", models.UNCHECKED: "off"}.get(self.tree.set(iid, key), "")
+
+    def _row_colour(self, iid: str) -> str:
+        if iid in self.tree.selection():
+            return self._colours["accent_soft"]
+        focused = iid == self.tree.focus() and self.focus_displayof() is self.tree
+        return self._colours["hover" if focused or iid == self._hover.row else "surface"]
+
+    def _wheel(self, event: tk.Event) -> str:
+        """The wheel over a check box in a cell scrolls the tree."""
+        self._close_editor()
+        up = event.num == 4 or getattr(event, "delta", 0) > 0
+        self.tree.yview_scroll(-3 if up else 3, "units")
+        return "break"
+
+    def _click_cell(self, event: tk.Event) -> str:
+        """A press on a check box in a cell: it selects the row, and flips the box when the tree is editable."""
+        self._close_editor()
+        self.tree.focus_set()
+        iid = self.tree.identify_row(event.y)
+        if iid and self.enabled:
+            if str(self.tree.cget("selectmode")) != "none":
+                self.select(iid)
+            spot = self.tree.identify_column(event.x)
+            if self.editable and spot not in ("", "#0"):
+                self.edit(iid, self._columns[int(spot[1:]) - 1].key)
+        return "break"
+
     def _configure_columns(self) -> None:
+        self._checks.keys = [column.key for column in self._columns if column.type == "bool"]
         ids = [column.key for column in self._columns]
         self.tree.configure(columns=ids, displaycolumns=ids)
         self.tree.heading("#0", text=self.heading, anchor="w")
         for column in self._columns:
-            self.tree.heading(column.key, text=column.heading, anchor=column.anchor)
-            self.tree.column(column.key, anchor=column.anchor, stretch=True)
+            self.tree.heading(column.key, text=column.heading)
+            self.tree.column(column.key, stretch=True)
+        self._align_columns()
         self._measure_columns()
 
+    def _align_columns(self) -> None:
+        """Numbers to the right, also in a column without a type when its first values are all numbers."""
+        first = list(itertools.islice(self._data.values(), 20))
+        for column in self._columns:
+            anchor = cells.anchor_for(column, (node["values"].get(column.key) for node in first))
+            self.tree.heading(column.key, anchor=anchor)
+            self.tree.column(column.key, anchor=anchor)
+
     def _measure_columns(self) -> None:
-        font = tkfont.nametofont("TkHeadingFont")
-        pad = look.px(self, 24)
-        self.tree.column("#0", minwidth=font.measure(self.heading) + pad, width=max(look.px(self, 160), font.measure(self.heading) + pad + 40))
+        font = look.heading_font(self)
+        pad = look.px(self, 44)
+        body, wide = tkfont.nametofont("TkDefaultFont", root=self._root()), 0
+        for iid in itertools.islice(self._data, 50):
+            depth, above = 1, self.parent(iid)
+            while above:
+                depth, above = depth + 1, self.parent(above)
+            wide = max(wide, body.measure(self._data[iid]["text"]) + look.px(self, 20 * depth + 50))
+        least = font.measure(self.heading) + pad
+        self.tree.column("#0", minwidth=least, width=max(look.px(self, 160), least + 40, min(wide, look.px(self, 260)) if self._columns else 0))
         for column in self._columns:
             wanted = font.measure(column.heading) + pad
             self.tree.column(column.key, minwidth=wanted, width=max(wanted, look.px(self, column.width) if column.width else wanted + look.px(self, 40)))
@@ -190,6 +380,8 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
             pending = rest
             if len(pending) == before:
                 raise ValueError(f"The nodes {', '.join(repr(n.get('id')) for n in pending)} are in a cycle of parents")
+        self._align_columns()
+        self._measure_columns()
         for iid in done:
             if self.tree.get_children(iid):
                 self._show_check(iid)  # once all its children are there, not at each of them
@@ -228,7 +420,10 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         parent = self.tree.parent(iid)
         for gone in [iid, *self._descendants(iid)]:
             self._data.pop(gone, None)
+            for part in ("text", *(column.key for column in self._columns)):
+                self._cut_now.pop((gone, part), None)  # its id can be used again
         self.tree.delete(iid)
+        self._rows_soon()
         if parent:
             self._show_check_chain(parent)
         self._changed()
@@ -240,6 +435,8 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
     def _empty(self) -> None:
         self.tree.delete(*self.tree.get_children(""))
         self._data.clear()
+        self._cut_now.clear()
+        self._rows_soon()
 
     def child_ids(self, iid: str = "") -> list[str]:
         return list(self.tree.get_children(iid))
@@ -285,7 +482,10 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         node = self._data[iid]
         shown = [column.display(node["values"].get(column.key)) for column in self._columns]
         self.tree.item(iid, text=node["text"], values=shown)
+        for part in ("text", *(column.key for column in self._columns)):
+            self._cut_now.pop((iid, part), None)
         self._show_check(iid)
+        self._rows_soon()
 
     # -- check boxes
     def state(self, iid: str) -> str:
@@ -303,7 +503,7 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
 
     def _show_check(self, iid: str) -> None:
         if self.checkboxes and self._images and self.tree.exists(iid):
-            self.tree.item(iid, image=self._images[self.state(iid)])
+            self._put_check(iid, self.state(iid))
 
     def _show_check_chain(self, iid: str) -> None:
         """Refresh a node's picture and its ancestors' (their state follows their children)."""
@@ -376,6 +576,7 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
     def _apply_enabled(self) -> None:
         self._state = "normal" if self.enabled else "disabled"
         self.tree.state(["!disabled"] if self.enabled else ["disabled"])
+        self._restyle()
 
     def _selected(self, _event: tk.Event) -> None:
         if self.on_select is not None:
@@ -424,10 +625,11 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
             return None
         column = self.tree.identify_column(event.x)
         if self.editable and column != "#0":
-            key = self._columns[int(column[1:]) - 1].key
-            self.edit(iid, key)
+            target = self._columns[int(column[1:]) - 1]
+            if target.editor_kind != "check":  # the first press has changed that one already
+                self.edit(iid, target.key)
             return "break"
-        if self.on_activate is not None and self.tree.identify_element(event.x, event.y) != "Treeitem.indicator":
+        if self.on_activate is not None and not str(self.tree.identify_element(event.x, event.y)).endswith("indicator"):
             self.on_activate(iid)
         return None
 
@@ -484,7 +686,7 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         self._edit_at = (iid, key)
         self._editor = cells.CellEditor(
             self.tree, box, column, value, self._accept_edit, lambda: None,
-            lambda step: self._move_edit(*self._edit_at, step), self._override, self.first_weekday,
+            lambda step: self._move_edit(*self._edit_at, step), self._colours, self.first_weekday,
         )
         return True
 
@@ -523,7 +725,7 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         spot = rows.index(iid) * len(keys) + (keys.index(key) if key in keys else 0) + step
         if not 0 <= spot < len(rows) * len(keys):
             return
-        self.after_idle(lambda: self.edit(rows[spot // len(keys)], keys[spot % len(keys)]) if self.winfo_exists() else None)
+        look.later(self, lambda: self.edit(rows[spot // len(keys)], keys[spot % len(keys)]))
 
     def _close_editor(self) -> None:
         if self._editor is not None and not self._editor.closed:
@@ -636,6 +838,7 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         for name in names:
             make(name, set())
         self._source_iids = names
+        self._align_columns()
         for iid, (checked, opened) in kept.items():  # a change to the model keeps what the person did to the tree
             if iid in self._data:
                 self._data[iid]["checked"] = checked
@@ -669,8 +872,11 @@ class CheckedTree(DataTree):
         super().__init__(master, checkboxes=checkboxes, **options)
 
 
-class CheckedList(look.Watchable, models.ModelClient, tk.Frame):
-    """Items with a check box each. ``value`` is the list of the checked items, in list order."""
+class CheckedList(look.Watchable, models.ModelClient, _Rows):
+    """Items with a check box each. ``value`` is the list of the checked items, in list order. With
+    ``row_toggles`` a click anywhere in a row checks it; ``outlined`` is off inside a pop-up that has its own edge."""
+
+    empty_text = "No items"
 
     def __init__(
         self,
@@ -681,9 +887,13 @@ class CheckedList(look.Watchable, models.ModelClient, tk.Frame):
         column: str = "",
         state: str = "normal",
         height: int = 0,
+        row_toggles: bool = False,
+        outlined: bool = True,
         **options: Any,
     ) -> None:
-        super().__init__(master, borderwidth=0, highlightthickness=0, **{k: v for k, v in options.items() if k == "background" and v})
+        super().__init__(master, borderwidth=0, highlightthickness=0)
+        self._init_panel(options.get("background") or "", radius=8, outlined=outlined)
+        self.row_toggles = bool(row_toggles)
         for name in ("background", "foreground", "font"):
             options.pop(name, None)
         if options:
@@ -695,19 +905,10 @@ class CheckedList(look.Watchable, models.ModelClient, tk.Frame):
         self._iids: list[str] = []
         self._counter = itertools.count(1)
         self._images: dict[str, tk.PhotoImage] = {}
-        self._override: dict[str, str] | None = None
         self._state = state if state in {"normal", "disabled"} else "normal"
-        self._style_name = f"TkRadList{next(_STYLES)}"
         self.on_check: Callable[[int, bool], Any] | None = None
         self.on_select: Callable[[list[int]], Any] | None = None
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(0, weight=1)
-        self.tree = ttk.Treeview(self, show="tree", selectmode="browse", **({"height": height} if height else {}))
-        self.vbar = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=look.hide_when_not_needed(self.vbar))
-        self.tree.grid(row=0, column=0, sticky="nsew")
-        self.vbar.grid(row=0, column=1, sticky="ns")
-        self.vbar.grid_remove()
+        self._build_rows(False, show="tree", selectmode="browse", **({"height": height} if height else {}))
         self.tree.column("#0", stretch=True, width=look.px(self, 160))
         self.tree.bind("<Button-1>", self._click, add="+")
         self.tree.bind("<space>", self._space)
@@ -735,14 +936,15 @@ class CheckedList(look.Watchable, models.ModelClient, tk.Frame):
     def _restyle(self) -> None:
         if not self.winfo_exists():
             return
-        palette = look.colours(self, self._override)
-        themed = look.themed(self, self._override)
-        self._images = look.check_images(self, palette)
-        picture = next(iter(self._images.values())).height()
-        name = look.tree_style(self, palette if themed else None, self._style_name + ("c" if themed else "r"), look.row_height(self, picture))
-        self.tree.configure(style=name)
-        for index in range(len(self._iids)):
+        self._restyle_rows(True, "list")
+        for index in range(len(self._iids)) if self._new_boxes else ():
             self._show_flag(index)
+
+    def _is_empty(self) -> bool:
+        return not self._items
+
+    def _texts(self, iid: str) -> tuple[str, dict[str, str]]:
+        return self._items[self.tree.index(iid)], {}
 
     # -- items
     @property
@@ -757,6 +959,8 @@ class CheckedList(look.Watchable, models.ModelClient, tk.Frame):
         before = self.value
         keep = set(before)
         self.tree.delete(*self.tree.get_children(""))
+        self._cut_now.clear()
+        self._rows_soon()
         self._items = texts
         self._flags = [text in keep for text in texts]
         self._iids = []
@@ -769,12 +973,14 @@ class CheckedList(look.Watchable, models.ModelClient, tk.Frame):
 
     def _insert_line(self, index: int, text: str) -> str:
         iid = f"i{next(self._counter)}"
-        self.tree.insert("", index, iid=iid, text=text, image=self._images["on" if index < len(self._flags) and self._flags[index] else "off"] if self._images else "")
+        self._rows_soon()
+        self.tree.insert("", index, iid=iid, text=text)
+        self._put_check(iid, "on" if index < len(self._flags) and self._flags[index] else "off")
         return iid
 
     def _show_flag(self, index: int) -> None:
         if self._images and index < len(self._iids):
-            self.tree.item(self._iids[index], image=self._images["on" if self._flags[index] else "off"])
+            self._put_check(self._iids[index], "on" if self._flags[index] else "off")
 
     @property
     def value(self) -> list[str]:
@@ -832,6 +1038,7 @@ class CheckedList(look.Watchable, models.ModelClient, tk.Frame):
     def _apply_enabled(self) -> None:
         self._state = "normal" if self.enabled else "disabled"
         self.tree.state(["!disabled"] if self.enabled else ["disabled"])
+        self._restyle()
 
     def _selected(self, _event: tk.Event) -> None:
         if self.on_select is not None:
@@ -846,7 +1053,8 @@ class CheckedList(look.Watchable, models.ModelClient, tk.Frame):
         index = self._index_at(event.y)
         if index is None or not self.enabled:
             return None
-        if self._on_box(self._iids[index], event.x):
+        if self.row_toggles or self._on_box(self._iids[index], event.x):
+            self.tree.focus_set()
             self.select(index)
             self.toggle(index)
             return "break"
@@ -891,18 +1099,23 @@ class CheckedList(look.Watchable, models.ModelClient, tk.Frame):
             del self._flags[change.index:change.index + change.count]
             del self._iids[change.index:change.index + change.count]
             self.tree.delete(*doomed)
+            self._rows_soon()
             if lost:
                 self._changed()
         elif change.keys is None or key in change.keys:
             text = source.text(change.index, key)
             self._items[change.index] = text
             self.tree.item(self._iids[change.index], text=text)
+            self._cut_now.pop((self._iids[change.index], "text"), None)
+            self._rows_soon()
             if self._flags[change.index]:
                 self._changed()
 
     def _reset_from(self, source: models.Model, key: str) -> None:
         keep = set(self.value)
         self.tree.delete(*self.tree.get_children(""))
+        self._cut_now.clear()
+        self._rows_soon()
         self._items = [source.text(i, key) for i in range(source.count())]
         self._flags = [text in keep for text in self._items]
         self._iids = [self._insert_line(i, text) for i, text in enumerate(self._items)]
@@ -931,7 +1144,7 @@ class MultiCombobox(look.Watchable, models.ModelClient, tk.Frame):
         font = options.pop("font", "")
         foreground = options.pop("foreground", "")
         background = options.pop("background", "")
-        super().__init__(master, highlightthickness=1, borderwidth=0, **({"background": background} if background else {}))
+        super().__init__(master, highlightthickness=0, borderwidth=0)
         if options:
             raise TypeError(f"MultiCombobox does not take {', '.join(sorted(options))}")
         if not isinstance(max_rows, int) or isinstance(max_rows, bool) or not 1 <= max_rows <= 50:
@@ -943,21 +1156,26 @@ class MultiCombobox(look.Watchable, models.ModelClient, tk.Frame):
         self.column = column
         self._items: list[str] = []
         self._value: list[str] = []
-        self._focused = False
+        self._focused = self._over = False
+        self._background = background
         self._popup: look.Popup | None = None
         self.checks: CheckedList | None = None
         self._state = state if state in {"normal", "disabled"} else "normal"
         self._override: dict[str, str] | None = None
-        entry_options: dict[str, Any] = {"relief": "flat", "borderwidth": 0, "highlightthickness": 0, "state": "readonly", "cursor": "arrow"}
+        entry_options: dict[str, Any] = {"relief": "flat", "borderwidth": 0, "highlightthickness": 0, "state": "readonly", "cursor": "hand2", "width": 24}
         if font:
             entry_options["font"] = font
-        if foreground:
-            entry_options["foreground"] = foreground
+        self._foreground = foreground
         self._text = tk.StringVar(self)
         self.entry = tk.Entry(self, textvariable=self._text, **entry_options)
-        self.button = tk.Label(self, text="\u25be", padx=look.px(self, 6), cursor="hand2")
-        self.button.pack(side="right", fill="y")
-        self.entry.pack(side="left", fill="both", expand=True, padx=(look.px(self, 4), 0), pady=look.px(self, 2))
+        self._backing = look.Backing(self)
+        self.button = tk.Label(self, borderwidth=0, padx=0, pady=0, cursor="hand2")
+        inset = look.px(self, look.Backing.INSET)
+        self.button.pack(side="right", fill="y", padx=(look.px(self, 4), look.px(self, 10)), pady=inset)
+        line = tkfont.nametofont("TkDefaultFont", root=self._root()).metrics("linespace")
+        self.entry.pack(side="left", fill="both", expand=True, padx=(look.px(self, 10), 0), pady=max(inset, (look.px(self, 34) - line - 2) // 2))
+        self.bind("<Enter>", lambda _e: self._hovered(True), add="+")
+        self.bind("<Leave>", lambda _e: self._hovered(False), add="+")
         for widget in (self.button, self.entry):
             widget.bind("<Button-1>", lambda _e: self._toggle())
         self.entry.bind("<FocusIn>", lambda _e: self._focus(True))
@@ -1028,10 +1246,13 @@ class MultiCombobox(look.Watchable, models.ModelClient, tk.Frame):
         else:
             shown = self.separator.join(self.value)
             width = self.entry.winfo_width()
-            font = tkfont.Font(root=self, font=self.entry.cget("font"))  # the option may be a tuple or a name
-            if width > 1 and font.measure(shown) > width - look.px(self, 8):
+            if width > 1 and self._measure(shown) > width - look.px(self, 4):
                 shown = f"{len(self._value)} selected"
         self._text.set(shown)
+        self._style()
+
+    def _measure(self, text: str) -> int:
+        return int(self.tk.call("font", "measure", self.entry.cget("font"), "-displayof", self.entry._w, text))  # type: ignore[attr-defined]
 
     @property
     def is_open(self) -> bool:
@@ -1050,16 +1271,16 @@ class MultiCombobox(look.Watchable, models.ModelClient, tk.Frame):
             return
         popup = look.Popup(self, on_close=self._closed)
         self._popup = popup
-        frame = tk.Frame(popup, borderwidth=1, relief="solid")
-        frame.pack(fill="both", expand=True)
         rows = max(1, min(self.max_rows, len(self._items)))
-        self.checks = CheckedList(frame, items=self._items, value=self._value, height=rows)
-        if look.themed(self, self._override):
-            self.checks.apply_palette(look.colours(self, self._override))
-        palette = look.colours(self, self._override)
-        popup.configure(background=palette["border"])
-        frame.configure(background=palette["surface"])
-        self.checks.pack(fill="both", expand=True)
+        palette = self._palette()
+        popup.configure(background=palette["surface"])
+        backing = look.Backing(popup)
+        backing.paint(palette["surface"], palette["border"], look.px(self, 1))
+        self.checks = CheckedList(popup, items=self._items, value=self._value, height=rows, row_toggles=True, outlined=False)
+        if self._override:
+            self.checks.apply_palette(palette)
+        inset = look.px(self, 2)
+        self.checks.pack(fill="both", expand=True, padx=inset, pady=inset)
         self.checks.on_check = lambda _index, _flag: self._from_list()
         self.checks.tree.bind("<Escape>", lambda _e: self.close_list())
         self.checks.tree.bind("<Return>", lambda _e: self.close_list(), add="+")
@@ -1068,6 +1289,7 @@ class MultiCombobox(look.Watchable, models.ModelClient, tk.Frame):
         if self._items:
             self.checks.select(0)
         self.checks.tree.focus_force()
+        self._style()
 
     def _from_list(self) -> None:
         if self.checks is None:
@@ -1087,10 +1309,21 @@ class MultiCombobox(look.Watchable, models.ModelClient, tk.Frame):
         self.checks = None
         if self.winfo_exists():
             self.entry.focus_set()
+            self._style()
 
     def _focus(self, focused: bool) -> None:
         self._focused = focused
         self._style()
+
+    def _hovered(self, over: bool) -> None:
+        self._over = over
+        self._style()
+
+    def _palette(self) -> dict[str, str]:
+        palette = look.colours(self, self._override)
+        if self._background:
+            palette["surface"] = self._background
+        return palette
 
     def apply_palette(self, palette: dict[str, str] | None) -> None:
         self._override = palette
@@ -1099,22 +1332,30 @@ class MultiCombobox(look.Watchable, models.ModelClient, tk.Frame):
     def _style(self) -> None:
         if not self.winfo_exists():
             return
-        palette = look.colours(self, self._override)
-        themed = look.themed(self, self._override)
-        background = palette["surface"] if themed else str(self.entry.cget("readonlybackground"))
-        ring = palette["accent"] if self._focused else palette["border"]
-        self.configure(background=background, highlightbackground=ring, highlightcolor=ring, highlightthickness=1)
-        if themed:
-            self.entry.configure(
-                readonlybackground=background, disabledbackground=palette["surface_alt"], foreground=palette["text"],
-                disabledforeground=palette["text_disabled"], selectbackground=background, selectforeground=palette["text"],
-            )
-        self.button.configure(background=background, foreground=palette["text_muted"])
+        palette = self._palette()
+        on = self.enabled
+        field = palette["surface"] if on else palette["surface_alt"]
+        text = (self._foreground or palette["text"]) if self._value else palette["text_muted"]
+        edge, width = look.field_edge(self, palette, on and (self._focused or self.is_open))
+        if self._over and on and edge == palette["border"]:
+            edge = look.blend(self, edge, palette["text_muted"], 0.45)
+        self.configure(background=field)
+        self._backing.paint(field, edge, width)
+        self.entry.configure(readonlybackground=field, disabledbackground=field, foreground=text, disabledforeground=palette["text_disabled"],
+                             selectbackground=field, selectforeground=text)
+        size = look.px(self, 14)
+        points = [(size * 0.2, size * 0.36), (size * 0.5, size * 0.66), (size * 0.8, size * 0.36)]
+        if self.is_open:
+            points = [(x, size - y) for x, y in points]
+        self._arrow = paint.strokes(self, size, size, [(points, max(1.4, look.px(self, 3) / 2), palette["text_muted" if on else "text_disabled"])])
+        self.button.configure(background=field, image=self._arrow)
 
     def _apply_enabled(self) -> None:
         self._state = "normal" if self.enabled else "disabled"
         self.entry.configure(state="readonly" if self.enabled else "disabled")
-        self.button.configure(cursor="hand2" if self.enabled else "")
+        for part in (self.button, self.entry):
+            part.configure(cursor="hand2" if self.enabled else "arrow")
+        self._style()
 
 
 __all__ = ["CheckedList", "CheckedTree", "DataTree", "MultiCombobox"]

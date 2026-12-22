@@ -1,5 +1,6 @@
 """The runtime theme module: appearance, tokens, scaling and repainting."""
 
+import time
 import tkinter as tk
 from collections.abc import Iterator
 from tkinter import ttk
@@ -339,19 +340,16 @@ def test_a_failing_listener_does_not_stop_later_listeners_or_system_polling(tk_r
     assert theme.appearance == "light"
 
 
-@pytest.mark.parametrize("scale", ["1", "1.5", "2"])
-def test_notebook_tab_strip_matches_the_designers_tab_height(
-    tk_root: tk.Tk, monkeypatch, scale: str
-) -> None:
-    monkeypatch.setenv("TKRAD_SCALE", scale)
-    theme = make(tk_root)
-    notebook = ttk.Notebook(tk_root, width=200, height=100)
-    page = tk.Frame(notebook)
-    notebook.add(page, text="Tab")
-    notebook.pack()
-    tk_root.deiconify()
-    tk_root.update()
-    assert abs(page.winfo_y() - theme.px(theme_module.NOTEBOOK_TAB_HEIGHT)) <= 2
+def test_measuring_text_is_fast_when_no_widget_uses_the_font(tk_root: tk.Tk) -> None:
+    from tkinter import font as tkfont
+
+    make(tk_root)
+    font = tkfont.nametofont("TkDefaultFont", root=tk_root)
+    font.measure("warm up")
+    began = time.process_time()
+    for number in range(50):
+        font.measure(f"text {number}")
+    assert time.process_time() - began < 0.25  # it was 2.5 s: Tk opened the font for every call
 
 
 @pytest.mark.parametrize("value", ["#fff\n", "#2563eb\n", "#12345", "red"])

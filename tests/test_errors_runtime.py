@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tkraft import errors as tkrad_errors
+from tkraft import theme as theme_module
 from tkraft.errors import ErrorReporter, log_path
 
 
@@ -294,3 +295,19 @@ def test_a_dialog_destroyed_from_outside_does_not_block_the_next_one(
     dialogs(tk_root)[0].destroy()  # a window manager or a test removed it without Close
     report(reporter, KeyError("second"))
     assert len(dialogs(tk_root)) == 1 and "KeyError" in all_text(dialogs(tk_root)[0])
+
+
+def test_the_dialog_follows_the_mode_and_copy_says_that_it_did(tk_root: tk.Tk, tmp_path: Path) -> None:
+    attached = theme_module.attach(tk_root, {"mode": "light"})
+    reporter = ErrorReporter(tk_root, "Themed", log_dir=tmp_path)
+    try:
+        report(reporter, failure("bad value"))
+        dialog = reporter.dialog
+        attached.set_mode("dark")
+        tk_root.update()
+        assert str(dialog.log_label.cget("foreground")) == attached.colour("text_muted")
+        dialog.copy()
+        assert dialog.copy_button.cget("text") == "Copied"
+        dialog.close()
+    finally:
+        reporter.close()

@@ -460,7 +460,7 @@ def test_the_anchor_of_a_tile_selection_follows_its_tile(screen: tk.Tk) -> None:
 
 def test_the_tiles_keep_their_font_loaded_between_redraws(screen: tk.Tk) -> None:
     view = packed(TileView(screen, items=["one"]))
-    users = [child for child in view.winfo_children() if child.winfo_class() == "Label"]
+    users = [child for child in view.winfo_children() if child.winfo_class() == "Label" and not child.cget("image")]  # the corners are pictures
     assert [str(label.cget("font")) for label in users] == [view._font.name]
     view.apply_palette(None)
     assert [str(label.cget("font")) for label in users] == [view._font.name]
@@ -502,11 +502,11 @@ def test_adding_all_works_out_the_available_items_a_fixed_number_of_times(
 def test_moving_an_item_keeps_the_place_in_the_list(screen: tk.Tk) -> None:
     dual = packed(DualList(screen, items=[f"item {n}" for n in range(300)]))
     box = dual.available_box
-    box.yview(200)
-    box.selection_set(205)
-    box.activate(205)
+    box.top = 200
+    box.chosen = [205]
+    box.current = 205
     dual.add_selected()
-    assert box.nearest(0) == 200 and box.index("active") == 205
+    assert box.top == 200 and box.current == 205
 
 
 def test_a_dual_list_takes_a_model_with_repeated_texts_and_lets_it_go(screen: tk.Tk) -> None:

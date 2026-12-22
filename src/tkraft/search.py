@@ -38,6 +38,7 @@ class _Boxed(look.StateOption, look.Watchable, tk.Frame):
         self._override: dict[str, str] | None = None
         self.design_size = False
         self._entry_focus = False
+        self.backing = look.Backing(self)
         look.follow(self, self.restyle)
 
     def apply_palette(self, colours: dict[str, str]) -> None:
@@ -81,9 +82,9 @@ class SearchBox(_Boxed):
         self.entry = tk.Entry(self, textvariable=self.variable, relief="flat", borderwidth=0, highlightthickness=0)
         self.clear_button = tk.Label(self, borderwidth=0, cursor="hand2")
         self._hint = look.Hint(self.entry, self.variable, placeholder)
-        self.icon.pack(side="left", padx=(self.px(6), self.px(2)))
-        self.clear_button.pack(side="right", padx=(self.px(2), self.px(6)))
-        self.entry.pack(side="left", fill="both", expand=True, pady=self.px(3))
+        self.icon.pack(side="left", padx=(self.px(10), self.px(4)), pady=self.px(8))
+        self.clear_button.pack(side="right", padx=(self.px(4), self.px(10)))
+        self.entry.pack(side="left", fill="both", expand=True, pady=self.px(6), padx=(0, self.px(8)))
         self.clear_button.bind("<Button-1>", lambda _e: self.clear())
         self.icon.bind("<Button-1>", lambda _e: self.entry.focus_set())
         self.entry.bind("<Return>", self._enter)
@@ -162,7 +163,7 @@ class SearchBox(_Boxed):
 
     def _show_clear(self) -> None:
         if self.value and self.enabled:
-            self.clear_button.pack(side="right", padx=(self.px(2), self.px(6)), before=self.entry)
+            self.clear_button.pack(side="right", padx=(0, self.px(10)), before=self.entry)
         else:
             self.clear_button.pack_forget()
 
@@ -176,9 +177,8 @@ class SearchBox(_Boxed):
         on = self.enabled
         field = palette["surface"] if on else palette["surface_alt"]
         text = palette["text"] if on else palette["text_disabled"]
-        ring = self.px(2)
-        self.configure(background=field, highlightthickness=ring, highlightcolor=palette["accent"],
-                       highlightbackground=palette["accent"] if self._entry_focus and on else palette["border"])
+        self.configure(background=field, highlightthickness=0)
+        self.backing.paint(field, *look.field_edge(self, palette, self._entry_focus and on))
         size = max(12, round(self.px(16)))
         muted = palette["text_muted"] if on else palette["text_disabled"]
         self.icon.configure(background=field, image=icons.image(self, "search", size, muted))
@@ -201,7 +201,7 @@ class TagInput(_Boxed):
         self.max_tags = ctl.whole(max_tags, "max_tags", 0, 1000)
         self.suggestions = ctl.text_list(list(suggestions), "suggestions")
         options.setdefault("width", 260)
-        options.setdefault("height", 32)
+        options.setdefault("height", 36)
         super().__init__(master, borderwidth=0, takefocus=0, **options)
         self._setup_box(state)
         self._tags: list[str] = []
@@ -387,18 +387,17 @@ class TagInput(_Boxed):
         on = self.enabled
         font = look.font(self, "TkDefaultFont", 0.95)
         for tag in self._tags:
-            chip = tk.Frame(self, background=palette["surface_alt"] if on else palette["window"], highlightthickness=1,
-                            highlightbackground=palette["border"])
-            label = tk.Label(chip, text=tag, font=font, background=chip.cget("background"),
-                             foreground=palette["text"] if on else palette["text_disabled"], padx=self.px(6), pady=0)
-            label.pack(side="left")
+            chip = tk.Frame(self, background=palette["accent_soft"] if on else palette["window"])
+            back = look.Backing(chip, radius=6)
+            label = tk.Label(chip, text=tag, font=font, borderwidth=0, padx=0, pady=0)
+            label.pack(side="left", padx=(self.px(8), self.px(4) if on else self.px(8)), pady=self.px(2))
             if on:
-                cross = tk.Label(chip, text="\u00d7", font=font, background=chip.cget("background"), foreground=palette["text_muted"],
-                                 cursor="hand2", padx=self.px(4), pady=0)
-                cross.pack(side="left")
+                cross = tk.Label(chip, text="\u00d7", font=font, borderwidth=0, cursor="hand2", padx=0, pady=0)
+                cross.pack(side="left", padx=(0, self.px(7)), pady=self.px(2))
                 cross.bind("<Button-1>", lambda _e, t=tag: self.remove(t))
                 cross.bind("<Enter>", lambda _e, c=cross: c.configure(foreground=self.palette()["danger"]))
-                cross.bind("<Leave>", lambda _e, c=cross: c.configure(foreground=self.palette()["text_muted"]))
+                cross.bind("<Leave>", lambda _e, c=cross: c.configure(foreground=self.palette()["accent"]))
+            chip.backing = back  # type: ignore[attr-defined]
             self._chips.append(chip)
         self.restyle()
         self._schedule_layout()
@@ -413,19 +412,20 @@ class TagInput(_Boxed):
         on = self.enabled
         field = palette["surface"] if on else palette["surface_alt"]
         font = look.font(self, "TkDefaultFont")
-        super().configure(background=field, highlightthickness=self.px(2), highlightbackground=palette["accent"] if self._entry_focus and on else palette["border"],
-                          highlightcolor=palette["accent"])
+        super().configure(background=field, highlightthickness=0)
+        self.backing.paint(field, *look.field_edge(self, palette, self._entry_focus and on))
         text = palette["text"] if on else palette["text_disabled"]
         self.entry.configure(background=field, foreground=text, insertbackground=text, disabledbackground=field, disabledforeground=text,
                              font=font, state="normal" if on else "disabled", selectbackground=palette["accent"],
                              selectforeground=palette["accent_text"])
         self._hint.restyle(field, palette["text_disabled"], font)
         for chip in self._chips:
-            chip.configure(background=palette["surface_alt"] if on else palette["window"], highlightbackground=palette["border"])
-            label, *crosses = chip.winfo_children()
-            label.configure(background=chip.cget("background"), foreground=text)
-            for cross in crosses:
-                cross.configure(background=chip.cget("background"), foreground=palette["text_muted"])
+            fill, ink = (palette["accent_soft"], palette["accent"]) if on else (palette["window"], palette["text_disabled"])
+            chip.configure(background=fill)
+            chip.backing.paint(fill, "" if on else palette["border"])  # type: ignore[attr-defined]
+            for part in chip.winfo_children():
+                if isinstance(part, tk.Label):
+                    part.configure(background=fill, foreground=ink)
 
     def _schedule_layout(self) -> None:
         if self._layout_job is None:
@@ -438,7 +438,7 @@ class TagInput(_Boxed):
                 return
         except tk.TclError:
             return
-        ring, gap = self.px(2), self.px(4)
+        ring, gap = self.px(2), self.px(5)
         width = max(self.winfo_width() if self.winfo_width() > 4 else int(self.cget("width")), 40) - 2 * ring
         height = (self.winfo_height() if self.winfo_height() > 4 else int(self.cget("height"))) - 2 * ring
         row_h = self.entry.winfo_reqheight() + self.px(4)

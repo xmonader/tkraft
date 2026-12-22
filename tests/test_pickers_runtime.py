@@ -412,7 +412,7 @@ def test_a_click_on_a_line_picks_it(screen: tk.Tk) -> None:
     assert box.is_open
     lines = box._list
     lines.update()
-    row_height = lines.bbox(2)[3]
+    row_height = lines.row_box(2)[3]
     lines.event_generate("<ButtonRelease-1>", x=5, y=2 * row_height + 3)
     assert box.value == "Banana" and not box.is_open
 
@@ -421,7 +421,7 @@ def test_the_list_height_is_capped_and_no_match_closes_it(screen: tk.Tk) -> None
     box = AutoCombobox(screen, items=[f"item {n}" for n in range(30)], max_rows=5)
     box.pack(pady=10)
     box.open_list()
-    assert int(box._list.cget("height")) == 5
+    assert int(box._list.cget("height")) == 5 * box._list.row_height
     box.entry.insert(0, "zzz")
     box._text_edited()
     assert not box.is_open

@@ -139,7 +139,7 @@ def test_backspace_in_an_empty_box_removes_the_last_tag_and_in_a_typed_box_edits
 
 def test_the_cross_on_a_chip_removes_that_tag(tk_root: tk.Tk) -> None:
     tags = show(tk_root, search.TagInput(tk_root, tags=["a", "b", "c"]), 260, 32)
-    crosses = [part for chip in tags._chips for part in chip.winfo_children() if part.cget("text") == "\u00d7"]
+    crosses = [part for chip in tags._chips for part in chip.winfo_children() if isinstance(part, tk.Label) and part.cget("text") == "\u00d7"]
     assert len(crosses) == 3
     crosses[1].event_generate("<Button-1>")
     assert tags.value == ["a", "c"] and len(tags._chips) == 2
@@ -147,7 +147,7 @@ def test_the_cross_on_a_chip_removes_that_tag(tk_root: tk.Tk) -> None:
 
 def test_a_disabled_tag_input_has_no_crosses_and_changes_nothing(tk_root: tk.Tk) -> None:
     tags = show(tk_root, search.TagInput(tk_root, tags=["a"], state="disabled"), 260, 32)
-    assert not [part for chip in tags._chips for part in chip.winfo_children() if part.cget("text") == "\u00d7"]
+    assert not [part for chip in tags._chips for part in chip.winfo_children() if isinstance(part, tk.Label) and part.cget("text") == "\u00d7"]
     assert tags.add("b") is False and tags.remove("a") is False
     assert tags.value == ["a"]
 

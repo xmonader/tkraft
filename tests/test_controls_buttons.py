@@ -258,3 +258,12 @@ def test_a_link_without_an_address_and_without_a_handler_does_nothing_and_a_brok
     broken.opener = lambda _u: (_ for _ in ()).throw(RuntimeError("no browser"))  # type: ignore[assignment]
     broken.activate()
     assert [str(error) for error in errors] == ["no browser"]
+
+
+def test_a_switch_and_a_link_are_as_wide_as_their_text(tk_root: tk.Tk) -> None:
+    text = "A caption that is much longer than the usual one"
+    for make in (buttons.Switch, buttons.LinkLabel):
+        control = make(tk_root, text=text)
+        control.pack()
+        tk_root.update()
+        assert text in [control.itemcget(item, "text") for item in control.find_all() if control.type(item) == "text"]

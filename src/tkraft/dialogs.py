@@ -1,5 +1,8 @@
-"""Dialogs for programs: several files, a folder, one typed value and a progress window. Standard library only.
+"""Dialogs for programs: messages, questions, files, a folder, one typed value and a progress window. Standard library only.
 
+    alert(self, "The file was saved.", kind="success")
+    if confirm(self, "Delete 3 files?", detail="They cannot be restored.", ok="Delete", danger=True): ...
+    answer = MessageDialog(self, "Save the changes?", buttons=("Discard", "Cancel", "Save"), cancel="Cancel").execute()
     files = OpenDialog(self, multiple=True).execute()        # a list of paths; [] when cancelled
     folder = FolderDialog(self, title="Backup to").execute()   # a path, or None when cancelled
     age = InputDialog(self, prompt="Age", kind="number", integer=True, minimum=0).execute()
@@ -9,23 +12,27 @@
 Dialogs are modal: they grab the window that owns them and give it back on every way out, including
 Escape and the window's close button. They take the program's theme (light or dark, scaled) when the
 project has one. ``InputDialog`` keeps OK disabled and shows the reason under the field while the value
-is wrong, so ``execute`` only ever returns a valid value. ``ProgressDialog.update`` may be called from
+is wrong, so ``execute`` only ever returns a valid value. ``alert``, ``confirm`` and ``MessageDialog`` take the place
+of ``tkinter.messagebox``. ``ProgressDialog.update`` may be called from
 any thread: it hands the change to the Tk thread through the program's dispatcher.
 """
 
 from __future__ import annotations
 
 import tkinter as tk
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from tkinter import filedialog, ttk
 from typing import Any
 
 from . import look as look
+from . import overlay as overlay
 from . import theme as theme_api
 from .thread import Dispatcher
 from .tooltip import keep_on_screen
 
 INPUT_KINDS = ("text", "number", "choice")
+PADDING = 20
+BUTTON_WIDTH = 8  # characters: short texts get buttons of the same width
 
 
 def _filetypes(items: Any) -> list[tuple[str, str]]:
@@ -99,12 +106,41 @@ class _Modal(tk.Toplevel):
         self.resizable(False, False)
         if self.theme is not None:
             self.theme.bind(self, background="window")
-        self.body = ttk.Frame(self, padding=self.px(14))
+        self.body = ttk.Frame(self, padding=self.px(PADDING))
         self.body.pack(fill="both", expand=True)
         self._closed = False
         self._grab_before: tk.Misc | None = None
         self.first_focus: tk.Misc = self
+        self._tints: list[tuple[Any, str]] = []
         self.bind("<Destroy>", self._destroyed, add="+")
+        look.follow(self, self._restyle)
+
+    # -- the parts of a dialog ---------------------------------------------------------------------
+
+    def heading(self, master: tk.Misc, text: str, wrap: int = 380) -> ttk.Label:
+        return ttk.Label(master, text=text, font=look.font(self, factor=1.2, weight="bold"), wraplength=self.px(wrap), justify="left")
+
+    def tint(self, label: Any, role: str) -> Any:
+        """Write a label in a colour of the theme, also after the appearance changes."""
+        self._tints.append((label, role))
+        label.configure(foreground=look.colours(self)[role])
+        return label
+
+    def button_row(self) -> ttk.Frame:
+        row = ttk.Frame(self.body)
+        row.pack(side="bottom", fill="x", pady=(self.px(20), 0))
+        return row
+
+    def button(self, row: tk.Misc, text: str, command: Callable[[], Any], style: str = "TButton") -> ttk.Button:
+        """A button at the right of the row, to the left of the ones that are there."""
+        made = ttk.Button(row, text=text, command=command, style=style, width=max(BUTTON_WIDTH, len(text)))
+        made.pack(side="right", padx=(self.px(8), 0))
+        return made
+
+    def _restyle(self) -> None:
+        for label, role in self._tints:
+            if label.winfo_exists():
+                label.configure(foreground=look.colours(self)[role])
 
     def _destroyed(self, event: tk.Event) -> None:
         if event.widget is self:
@@ -166,30 +202,36 @@ class _InputWindow(_Modal):
         self.dialog = dialog
         self.result: Any = None
         body = self.body
+        if dialog.title:
+            self.heading(body, dialog.title).pack(anchor="w", pady=(0, self.px(12)))
         ttk.Label(body, text=dialog.prompt, wraplength=self.px(380), justify="left").pack(anchor="w")
         self.variable = tk.StringVar(master=self, value=str(dialog.initial))
         if dialog.kind == "choice":
-            self.field: tk.Misc = ttk.Combobox(body, textvariable=self.variable, values=list(dialog.choices), state="readonly", width=32)
+            self.field: tk.Misc = ttk.Combobox(body, textvariable=self.variable, values=list(dialog.choices), state="readonly", width=40)
             if not self.variable.get() and dialog.choices:
                 self.variable.set(dialog.choices[0])
         else:
-            self.field = ttk.Entry(body, textvariable=self.variable, width=34, show="*" if dialog.password else "")
-        self.field.pack(fill="x", pady=(self.px(8), 0))
+            self.field = ttk.Entry(body, textvariable=self.variable, width=42, show="\u2022" if dialog.password else "")
+        self.field.pack(fill="x", pady=(self.px(6), 0))
         self.first_focus = self.field
-        self.message = ttk.Label(body, text="", wraplength=self.px(380), justify="left")
-        self.message.configure(foreground=look.colours(self)["danger"])
-        self.message.pack(anchor="w", pady=(self.px(4), 0))
-        row = ttk.Frame(body)
-        row.pack(fill="x", pady=(self.px(10), 0))
-        self.ok = ttk.Button(row, text="OK", command=self.accept, default="active")
-        self.ok.pack(side="right")
-        self.cancel_button = ttk.Button(row, text="Cancel", command=self.cancel)
-        self.cancel_button.pack(side="right", padx=(0, self.px(6)))
+        self._touched = bool(self.variable.get())  # an empty field is not scolded before anything was typed
+        self.message = ttk.Label(body, text="", wraplength=self.px(380), justify="left", font=look.font(self, factor=0.92))
+        self.tint(self.message, "danger").pack(anchor="w", pady=(self.px(4), 0))
+        row = self.button_row()
+        self.ok = self.button(row, "OK", self.accept, "Accent.TButton")
+        self.cancel_button = self.button(row, "Cancel", self.cancel)
         self.cancel_button.bind("<Return>", self._cancel_return)
-        self.variable.trace_add("write", lambda *_: self.check())
+        look.trace(self, self.variable, self._typed)
+        if dialog.kind != "choice":
+            self.field.selection_range(0, "end")  # type: ignore[attr-defined]  # typing replaces what was offered
+            self.field.icursor("end")  # type: ignore[attr-defined]
         self.bind("<Return>", lambda _e: self.accept())
         self.bind("<Escape>", lambda _e: self.cancel())
         self.protocol("WM_DELETE_WINDOW", self.cancel)
+        self.check()
+
+    def _typed(self) -> None:
+        self._touched = True
         self.check()
 
     def check(self) -> bool:
@@ -198,7 +240,9 @@ class _InputWindow(_Modal):
             problem = ""
         except ValueError as error:
             problem = str(error)
-        self.message.configure(text=problem)
+        self.message.configure(text=problem if self._touched else "")
+        if self.dialog.kind != "choice":
+            self.field.state(["invalid" if problem and self._touched else "!invalid"])  # type: ignore[attr-defined]
         self.ok.state(["disabled"] if problem else ["!disabled"])
         return not problem
 
@@ -214,6 +258,90 @@ class _InputWindow(_Modal):
     def _cancel_return(self, _event: tk.Event) -> str:
         self.cancel()
         return "break"  # or the window's Return would accept
+
+
+class _MessageWindow(_Modal):
+    """An icon, a message, a detail and buttons. Enter presses the button with the keyboard, Escape cancels."""
+
+    def __init__(self, master: tk.Misc, dialog: MessageDialog) -> None:
+        super().__init__(master, dialog.title)
+        self.result: str | None = dialog.cancel
+        top = ttk.Frame(self.body)
+        top.pack(fill="both", expand=True)
+        top.columnconfigure(1, weight=1, minsize=self.px(240))
+        self.icon = overlay.StatusIcon(top, dialog.kind, 40)
+        self.icon.grid(row=0, column=0, rowspan=2, sticky="n", padx=(0, self.px(16)))
+        message = self.heading(top, dialog.message, 360) if dialog.detail else ttk.Label(
+            top, text=dialog.message, wraplength=self.px(360), justify="left")
+        message.grid(row=0, column=1, sticky="w")
+        if dialog.detail:
+            detail = ttk.Label(top, text=dialog.detail, wraplength=self.px(360), justify="left")
+            self.tint(detail, "text_muted").grid(row=1, column=1, sticky="nw", pady=(self.px(6), 0))
+        else:
+            top.rowconfigure(0, minsize=self.px(40))  # one line stands in the middle of the icon
+        row, self.buttons = self.button_row(), {}
+        for text in reversed(dialog.buttons):
+            style = "TButton" if text != dialog.default else "Danger.TButton" if dialog.danger else "Accent.TButton"
+            made = self.buttons[text] = self.button(row, text, lambda text=text: self.choose(text), style)
+            for key in ("<Return>", "<KP_Enter>"):
+                made.bind(key, lambda _event, text=text: self.choose(text) or "break")
+            made.bind("<Left>", lambda _event, text=text: self._step(text, -1))
+            made.bind("<Right>", lambda _event, text=text: self._step(text, 1))
+            made.lower()  # Tab follows the stacking order: from left to right
+        self.order = list(dialog.buttons)
+        safe = dialog.cancel if dialog.danger and dialog.cancel in self.buttons else dialog.default
+        self.first_focus = self.buttons[safe]
+        self.bind("<Escape>", lambda _event: self.choose(dialog.cancel))
+        self.protocol("WM_DELETE_WINDOW", lambda: self.choose(dialog.cancel))
+
+    def choose(self, text: str | None) -> None:
+        self.result = text
+        self.dismiss()
+
+    def _step(self, text: str, step: int) -> str:
+        self.buttons[self.order[(self.order.index(text) + step) % len(self.order)]].focus_set()
+        return "break"
+
+
+class MessageDialog:
+    """A message with buttons. ``execute()`` returns the text of the button that was pressed, or ``cancel`` (None unless
+    you name one) on Escape and the close button.
+
+    ``kind`` picks the icon: info, success, warning, error or question. The buttons stand in the order given and
+    ``default``, the last one unless you name another, is the main one. With ``danger`` the main button is red and the
+    keyboard starts on ``cancel``, so that Enter does no harm. ``detail`` is a second, quieter text."""
+
+    def __init__(self, master: tk.Misc, message: str = "", detail: str = "", title: str = "", kind: str = "info",
+                 buttons: Iterable[str] = ("OK",), default: str = "", cancel: str | None = None, danger: bool = False) -> None:
+        if kind not in overlay.KINDS:
+            raise ValueError(f"kind must be one of {', '.join(overlay.KINDS)}, not {kind!r}")
+        if isinstance(buttons, str):
+            raise ValueError(f"buttons must be a list of texts, not {buttons!r}")
+        names = [str(text) for text in buttons]
+        if not names or len(set(names)) != len(names):
+            raise ValueError(f"buttons must be one or more different texts, not {names!r}")
+        if default and default not in names:
+            raise ValueError(f"default must be one of the buttons, not {default!r}")
+        self.master, self.message, self.detail, self.title, self.kind = master, str(message), str(detail), str(title), kind
+        self.buttons, self.default, self.cancel, self.danger = names, default or names[-1], cancel, bool(danger)
+
+    def execute(self) -> str | None:
+        window = _MessageWindow(self.master, self)
+        window.popup()
+        window.wait_window()
+        return window.result
+
+
+def alert(master: tk.Misc, message: str, detail: str = "", title: str = "", kind: str = "info", ok: str = "OK") -> None:
+    """Show a message and wait until it is closed."""
+    MessageDialog(master, message, detail, title, kind, (ok,)).execute()
+
+
+def confirm(master: tk.Misc, message: str, detail: str = "", title: str = "", kind: str = "", ok: str = "OK", cancel: str = "Cancel",
+            danger: bool = False) -> bool:
+    """Ask before doing something: True only when the user pressed the ``ok`` button."""
+    kind = kind or ("warning" if danger else "question")
+    return MessageDialog(master, message, detail, title, kind, (cancel, ok), ok, cancel, danger).execute() == ok
 
 
 def _bound(name: str, value: Any) -> float | None:
@@ -302,6 +430,7 @@ class ProgressDialog:
         self._window: _Modal | None = None
         self._bar: ttk.Progressbar | None = None
         self._label: ttk.Label | None = None
+        self._share: ttk.Label | None = None
         self._task: Any = None
         self._dispatcher = Dispatcher.of(master)
 
@@ -318,17 +447,26 @@ class ProgressDialog:
         self.was_cancelled = False
         window = _Modal(self.master, self.title)
         self._window = window
+        # Made first, shown second: the message is the first label of the window for whoever looks for it.
         self._label = ttk.Label(window.body, text=self.message, wraplength=window.px(360), justify="left")
-        self._label.pack(anchor="w")
+        if self.title:
+            window.heading(window.body, self.title, 360).pack(anchor="w", pady=(0, window.px(6)))
+        window.tint(self._label, "text_muted").pack(anchor="w")
         mode = "indeterminate" if self.maximum == 0 else "determinate"
-        self._bar = ttk.Progressbar(window.body, mode=mode, maximum=self.maximum or 100, length=window.px(360))
-        self._bar.pack(fill="x", pady=(window.px(10), 0))
+        line = ttk.Frame(window.body)
+        line.pack(fill="x", pady=(window.px(14), 0))
+        self._bar = ttk.Progressbar(line, mode=mode, maximum=self.maximum or 100, length=window.px(320 if self.maximum else 360))
+        self._bar.pack(side="left", fill="x", expand=True)
+        self._share = None
         if mode == "indeterminate":
             self._bar.start(40)
+        else:
+            self._share = window.tint(ttk.Label(line, text="0%", width=5, anchor="e"), "text_muted")
+            self._share.pack(side="right")
         if self.cancellable:
-            row = ttk.Frame(window.body)
-            row.pack(fill="x", pady=(window.px(12), 0))
-            ttk.Button(row, text="Cancel", command=self._cancel).pack(side="right")
+            cancel = window.button(window.button_row(), "Cancel", self._cancel)  # not first in line for the keyboard: a key typed ahead would stop the work
+            for key in ("<Return>", "<KP_Enter>"):
+                cancel.bind(key, lambda _e: self._cancel())
             window.bind("<Escape>", lambda _e: self._cancel())
         window.protocol("WM_DELETE_WINDOW", self._cancel if self.cancellable else lambda: None)
         window.popup()
@@ -345,7 +483,10 @@ class ProgressDialog:
         if not self.is_open:
             return
         if value is not None and self._bar is not None and self.maximum:
-            self._bar.configure(value=max(0.0, min(float(value), self.maximum)))
+            shown = max(0.0, min(float(value), self.maximum))
+            self._bar.configure(value=shown)
+            if self._share is not None:
+                self._share.configure(text=f"{int(100 * shown / self.maximum)}%")
         if message is not None and self._label is not None:
             self._label.configure(text=message)
 
@@ -399,4 +540,4 @@ class ProgressDialog:
             chain(name, lambda run, *rest: self.close())
 
 
-__all__ = ["FolderDialog", "InputDialog", "OpenDialog", "ProgressDialog"]
+__all__ = ["FolderDialog", "InputDialog", "MessageDialog", "OpenDialog", "ProgressDialog", "alert", "confirm"]

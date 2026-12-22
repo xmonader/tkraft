@@ -469,3 +469,73 @@ def test_items_come_from_a_model_and_a_removed_item_leaves_the_value(screen: tk.
     box.set_enabled(False)
     box._toggle()
     assert not box.is_open
+
+
+# -- the drawn parts -------------------------------------------------------------------------------------------------
+
+
+def test_a_row_shows_where_the_pointer_is(screen: tk.Tk) -> None:
+    widget = tree(screen)
+    x, y, _w, height = widget.tree.bbox("pear")
+    widget.tree.event_generate("<Motion>", x=x + 5, y=y + height // 2)
+    assert widget.tree.tag_has("hover") == ("pear",)
+    widget.delete("pear")
+    screen.update()
+    assert "pear" not in widget.tree.tag_has("hover")
+
+
+def test_a_click_on_the_arrow_opens_and_closes_a_node(screen: tk.Tk) -> None:
+    widget = tree(screen)
+    x, y, _w, height = widget.tree.bbox("fruit")
+    spot = next(at for at in range(x, x + 60) if str(widget.tree.identify_element(at, y + height // 2)).endswith("indicator"))
+    widget.tree.event_generate("<Button-1>", x=spot + 5, y=y + height // 2, time=next(_CLOCK))
+    screen.update()
+    assert not widget.tree.item("fruit", "open") and not widget.tree.bbox("apple")
+
+
+def test_the_box_drawn_in_a_cell_edits_the_node_of_its_row(screen: tk.Tk) -> None:
+    widget = tree(screen, editable=True)
+    screen.update()
+    _x, y, _w, _h = widget.tree.bbox("pear", "stock")
+    label = next(label for label in widget._checks._labels if label.winfo_y() == y)
+    label.event_generate("<Button-1>", x=4, y=4, time=next(_CLOCK))
+    screen.update()
+    assert widget.get("pear")["values"]["stock"] is True and widget.get("apple")["values"]["stock"] is True
+    assert widget.selection == ["pear"]
+
+
+def test_a_long_text_ends_in_an_ellipsis_and_keeps_its_value(screen: tk.Tk) -> None:
+    text = "a text that is far too long for the column of a tree " * 3
+    box = CheckedList(screen, items=[text, "short"])
+    box.place(x=0, y=0, width=200, height=120)
+    screen.update()
+    screen.update()
+    assert box.tree.item(box._iids[0], "text").endswith("\u2026") and box.tree.item(box._iids[1], "text") == "short"
+    box.set_checked(0)
+    assert box.value == [text]
+    box.place(width=1700)
+    screen.update()
+    screen.update()
+    assert box.tree.item(box._iids[0], "text") == text
+
+
+def test_a_click_anywhere_in_a_row_of_the_drop_down_checks_it(screen: tk.Tk) -> None:
+    box = MultiCombobox(screen, items=["red", "green"])
+    box.pack(pady=10)
+    screen.update()
+    box._open()
+    screen.update()
+    rows = box.checks
+    x, y, width, height = rows.tree.bbox(rows._iids[1])
+    rows.tree.event_generate("<Button-1>", x=x + width - 8, y=y + height // 2, time=next(_CLOCK))
+    assert box.value == ["green"] and box.is_open
+
+
+def test_an_empty_list_says_so(screen: tk.Tk) -> None:
+    box = CheckedList(screen)
+    box.pack()
+    screen.update()
+    assert box._empty_label.winfo_ismapped()
+    box.items = ["a"]
+    screen.update()
+    assert not box._empty_label.winfo_ismapped()

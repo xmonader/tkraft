@@ -295,5 +295,34 @@ def test_the_colours_follow_the_palette(screen: tk.Tk) -> None:
     view.apply_palette({"surface": "#101820", "text": "#eeeeee", "accent": "#5b9bff", "accent_text": "#000000"})
     assert str(view.canvas.cget("background")) == "#101820"
     view.select(0)
-    fills = [view.canvas.itemcget(item, "fill") for item in view.canvas.find_all()]
-    assert "#5b9bff" in fills and "#000000" in fills and "#eeeeee" in fills
+    captions = {view.canvas.itemcget(item, "fill") for item in view.canvas.find_all() if view.canvas.type(item) == "text"}
+    assert captions == {"#eeeeee"}
+    fill, edge, _width = view._box(0, view._colours_now(), False)
+    assert edge == "#5b9bff" and fill not in ("", "#101820")
+
+
+def test_the_tile_under_the_pointer_is_shaded_and_only_two_tiles_are_drawn_again(screen: tk.Tk) -> None:
+    view = tiles(screen, 40)
+    width, height = view.tile_size
+    before = set(view.canvas.find_all())
+    view.canvas.event_generate("<Motion>", x=view._margin + width + 20, y=20)
+    assert view._hovered == 1 and len(before - set(view.canvas.find_all())) == len(view.canvas.find_withtag("tile1")) - 1
+    view.canvas.event_generate("<Leave>")
+    assert view._hovered == -1
+    view.set_enabled(False)
+    view.canvas.event_generate("<Motion>", x=view._margin + 20, y=20)
+    assert view._hovered == -1
+
+
+def test_tiles_share_the_whole_width(screen: tk.Tk) -> None:
+    view = tiles(screen, 40, tile_width=150)
+    width, _height = view.tile_size
+    assert width >= 150 and view.canvas.winfo_width() - view.columns * width < view.columns + 24
+
+
+def test_an_empty_view_says_so(screen: tk.Tk) -> None:
+    view = tiles(screen, 0, shadow=True)
+    assert view._empty_label.winfo_ismapped()
+    view.items = ["one"]
+    screen.update()
+    assert not view._empty_label.winfo_ismapped()

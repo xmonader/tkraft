@@ -32,41 +32,45 @@ from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Any
 
+from . import paint, skin
+
 MODES = ("light", "dark", "system")
 APPEARANCES = ("light", "dark")
 REFERENCE_PREFIX = "@"
 HEX_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 POLL_MS = 3000
 COLLECT_MS = 50  # how often the main thread looks for the detector's answer
-NOTEBOOK_TAB_HEIGHT = 26  # the designer's tab strip height; the notebook theme matches it
-TAB_CHROME = 8  # measured: pixels clam adds to a tab beyond its text and padding
 
 LIGHT = {
-    "window": "#f5f6f8",
+    "window": "#f6f7f9",
     "surface": "#ffffff",
-    "surface_alt": "#e9ecf1",
-    "text": "#1b2030",
-    "text_muted": "#566074",
-    "text_disabled": "#8c94a3",
-    "border": "#cfd5df",
+    "surface_alt": "#eceef2",
+    "hover": "#f3f4f7",
+    "text": "#161b26",
+    "text_muted": "#5a6374",
+    "text_disabled": "#9aa2b1",
+    "border": "#d8dce4",
     "accent": "#2563eb",
     "accent_hover": "#1d4fd0",
+    "accent_soft": "#e5edfd",
     "accent_text": "#ffffff",
     "danger": "#c62828",
     "success": "#1b7f3b",
     "warning": "#a15c00",
 }
 DARK = {
-    "window": "#16181d",
-    "surface": "#1f232b",
-    "surface_alt": "#2b303b",
-    "text": "#e7eaf0",
-    "text_muted": "#a2abbb",
-    "text_disabled": "#6a7283",
-    "border": "#3a4150",
-    "accent": "#5b9bff",
-    "accent_hover": "#7db0ff",
-    "accent_text": "#07101f",
+    "window": "#111318",
+    "surface": "#1a1d24",
+    "surface_alt": "#272b34",
+    "hover": "#22262e",
+    "text": "#e8ebf1",
+    "text_muted": "#a0a8b8",
+    "text_disabled": "#646c7c",
+    "border": "#343a46",
+    "accent": "#4f8cff",
+    "accent_hover": "#73a4ff",
+    "accent_soft": "#1d2c4b",
+    "accent_text": "#071226",  # white is too faint on this blue: 3.2 to 1
     "danger": "#ff6b6b",
     "success": "#4cc57a",
     "warning": "#f0b429",
@@ -195,6 +199,17 @@ def ring(widget: tk.Misc, colour: str) -> bool:
         highlightbackground=colour, highlightcolor=colour,
     )
     return True
+
+
+def hold_font(root: tk.Misc, font: Any) -> None:
+    """Keep ``font`` open. Tk closes a font that no widget uses, and measuring text then opens it again on
+    every call, which takes about 50 ms. A hidden canvas with one text item per font uses them all."""
+    root = root._root()
+    holder = root.__dict__.get("_tkrad_fonts")
+    if holder is None:
+        holder = root.__dict__["_tkrad_fonts"] = tk.Canvas(root, width=1, height=1)
+    if not holder.find_withtag(f"font-{font}"):
+        holder.create_text(0, 0, text="x", font=font, tags=(f"font-{font}",))
 
 
 class ThemeError(ValueError):
@@ -498,6 +513,7 @@ class Theme:
         self._generation = 0  # bumped when an answer in flight must be ignored
         self.appearance = self._resolve(mode)
         self._apply_scaling()
+        self._families: dict[str, str] = {}
         self._setup_fonts()
         self._setup_ttk()
         self._setup_options()
@@ -709,12 +725,12 @@ class Theme:
 
     def _font_options(self, name: str) -> dict[str, Any]:
         spec = self.font_specs[name]
-        if spec.get("family"):
-            family = spec["family"]
-        elif name == "mono":
-            family = str(tkfont.nametofont("TkFixedFont", root=self.root).actual("family"))
-        else:
-            family = self._ui_family()
+        family = spec.get("family")
+        if not family:
+            kind = "mono" if name == "mono" else "ui"
+            if kind not in self._families:  # Tk needs about 20 ms for each answer, and it stays the same
+                self._families[kind] = self._ui_family() if kind == "ui" else str(tkfont.nametofont("TkFixedFont", root=self.root).cget("family"))
+            family = self._families[kind]
         return {
             "family": family,
             "size": spec["size"],
@@ -733,6 +749,7 @@ class Theme:
         tkfont.nametofont("TkFixedFont", root=self.root).configure(**self._font_options("mono"))
         for name in self.font_specs:
             self.font(name)
+        hold_font(self.root, "TkDefaultFont")  # what every screen measures; others open when used
 
     # -- ttk -----------------------------------------------------------------------------
 
@@ -742,12 +759,6 @@ class Theme:
             style.theme_create("tkrad", parent="clam")
         style.theme_use("tkrad")
         p = self.palette()
-        px = self.px
-        pad = (px(10), px(5))
-        body = tkfont.nametofont("TkDefaultFont", root=self.root)
-        # clam's tab is the text, twice the vertical padding and about 8 pixels of border and focus
-        # space. The designer lays tab-page children out for a NOTEBOOK_TAB_HEIGHT strip.
-        tab_pad = max(1, round((px(NOTEBOOK_TAB_HEIGHT) - body.metrics("linespace") - TAB_CHROME) / 2))
         style.configure(
             ".", background=p["window"], foreground=p["text"], fieldbackground=p["surface"],
             bordercolor=p["border"], darkcolor=p["border"], lightcolor=p["border"],
@@ -758,92 +769,14 @@ class Theme:
             ".", foreground=[("disabled", p["text_disabled"])],
             background=[("disabled", p["window"])],
         )
-        flat = {"relief": "flat", "borderwidth": 1}
-        style.configure("TButton", padding=pad, background=p["surface_alt"], anchor="center", **flat)
-        style.map(
-            "TButton",
-            background=[("pressed", p["border"]), ("active", p["border"])],
-            bordercolor=[("focus", p["accent"])],
-        )
-        style.configure(
-            "Accent.TButton", background=p["accent"], foreground=p["accent_text"],
-            bordercolor=p["accent"],
-        )
-        style.map(
-            "Accent.TButton",
-            background=[("pressed", p["accent_hover"]), ("active", p["accent_hover"])],
-            foreground=[("disabled", p["text_disabled"])],
-        )
-        for entry in ("TEntry", "TCombobox", "TSpinbox"):
-            style.configure(
-                entry, padding=(px(6), px(4)), arrowsize=px(14), fieldbackground=p["surface"],
-                foreground=p["text"], bordercolor=p["border"], insertcolor=p["text"],
-                arrowcolor=p["text_muted"], background=p["surface_alt"],
-            )
-            style.map(
-                entry,
-                bordercolor=[("focus", p["accent"])],
-                fieldbackground=[("readonly", p["surface_alt"]), ("disabled", p["surface_alt"])],
-                foreground=[("disabled", p["text_disabled"])],
-            )
-        for toggle in ("TCheckbutton", "TRadiobutton"):
-            style.configure(
-                toggle, background=p["window"], indicatorbackground=p["surface"],
-                indicatorforeground=p["accent"], indicatormargin=px(2), padding=px(2),
-            )
-            style.map(
-                toggle,
-                background=[("active", p["window"])],
-                indicatorbackground=[("selected", p["accent"]), ("pressed", p["surface_alt"])],
-                indicatorforeground=[("selected", p["accent_text"])],
-            )
         style.configure("TLabel", background=p["window"], foreground=p["text"])
         style.configure("TFrame", background=p["window"])
-        style.configure(
-            "TLabelframe", background=p["window"], bordercolor=p["border"], relief="solid",
-        )
-        style.configure("TLabelframe.Label", background=p["window"], foreground=p["text_muted"])
-        style.configure("TSeparator", background=p["border"])
-        style.configure("TMenubutton", padding=pad, background=p["surface_alt"], **flat)
-        style.configure(
-            "TProgressbar", background=p["accent"], troughcolor=p["surface_alt"],
-            bordercolor=p["border"], thickness=px(8),
-        )
-        style.configure(
-            "TScale", background=p["window"], troughcolor=p["surface_alt"],
-            bordercolor=p["border"],
-        )
-        style.configure(
-            "TScrollbar", background=p["surface_alt"], troughcolor=p["window"],
-            bordercolor=p["window"], arrowcolor=p["text_muted"], arrowsize=px(14),
-            gripcount=0,
-        )
-        style.map("TScrollbar", background=[("active", p["border"]), ("pressed", p["border"])])
-        style.configure("TNotebook", background=p["window"], bordercolor=p["border"], tabmargins=0)
-        style.configure(
-            "TNotebook.Tab", background=p["surface_alt"], foreground=p["text_muted"],
-            padding=(px(14), tab_pad), bordercolor=p["border"],
-        )
-        style.map(
-            "TNotebook.Tab",
-            background=[("selected", p["surface"])],
-            foreground=[("selected", p["text"])],
-        )
-        row = max(px(24), body.metrics("linespace") + px(8))
-        style.configure(
-            "Treeview", background=p["surface"], fieldbackground=p["surface"],
-            foreground=p["text"], rowheight=row, bordercolor=p["border"],
-        )
-        style.map(
-            "Treeview",
-            background=[("selected", p["accent"])],
-            foreground=[("selected", p["accent_text"])],
-        )
-        style.configure(
-            "Treeview.Heading", background=p["surface_alt"], foreground=p["text"],
-            padding=(px(6), px(4)), relief="flat", bordercolor=p["border"],
-        )
-        style.map("Treeview.Heading", background=[("active", p["border"])])
+        skin.install(self)
+
+    def blend(self, first: str, second: str, amount: float) -> str:
+        """``first`` mixed with ``second``: 0 is all first, 1 is all second."""
+        mixed = [round(a + (b - a) * amount) for a, b in zip(paint.rgb(self.root, first), paint.rgb(self.root, second))]
+        return "#{:02x}{:02x}{:02x}".format(*mixed)
 
     # -- classic Tk widgets --------------------------------------------------------------
 

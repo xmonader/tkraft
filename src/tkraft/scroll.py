@@ -25,6 +25,10 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Any
 
+from . import fieldbox as fieldbox
+from . import look as look
+from . import overlay as overlay
+
 SCROLLBARS = ("none", "vertical", "horizontal", "both")
 MODES = ("automatic", "always")
 FLIP_LIMIT = 3
@@ -71,6 +75,11 @@ class AutoBars:
         if self.mode == "automatic":
             self._schedule()
 
+    def stand_on(self, colour: str) -> None:
+        """Draw the bars on ``colour``, the background of their host."""
+        for bar in self.bars.values():
+            fieldbox.paint_bar(bar, colour)
+
     def _set(self, axis: str, first: str, last: str) -> None:
         self.bars[axis].set(first, last)
         self._range[axis] = (float(first), float(last))
@@ -83,7 +92,7 @@ class AutoBars:
 
     def _schedule(self) -> None:
         if self._pending is None:
-            self._pending = self.host._root().after_idle(self._evaluate)  # on the root: it may outlive the host
+            self._pending = look.later(self.host, self._evaluate)
 
     def _unmapped(self, _event: tk.Event) -> None:
         self._latched.clear()
@@ -129,11 +138,20 @@ class ScrollHost(tk.Frame):
         super().__init__(master, **options)
         self._choice = (scrollbars, mode)
         self.bars: AutoBars | None = None
+        self._ground = overlay.Ground(self, chosen="background" in options or "bg" in options, repaint=self._restyle)
+        look.follow(self, self._restyle)
+        self._restyle()
+
+    def _restyle(self) -> None:
+        self._ground.paint()
+        if self.bars is not None:
+            self.bars.stand_on(str(self.cget("background")))
 
     def attach(self, widget: tk.Widget) -> tk.Widget:
         if self.bars is not None:
             raise ValueError("a scroll host holds one widget")
         self.bars = AutoBars(self, widget, *self._choice)
+        self._restyle()
         return widget
 
 
@@ -168,6 +186,9 @@ class ScrollFrame(tk.Frame):
         self.body = tk.Frame(self.canvas, background=colour)
         self._item = self.canvas.create_window(0, 0, window=self.body, anchor="nw")
         self.bars = AutoBars(self, self.canvas, scrollbars, mode)
+        self._ground = overlay.Ground(self, [self.canvas], "background" in options or "bg" in options, self._restyle)
+        look.follow(self, self._restyle)
+        self._restyle()
         self._pending: str | None = None
         self.canvas.bind("<Configure>", lambda _event: self._schedule(), add="+")
         self.bind("<Map>", lambda _event: self._schedule(), add="+")
@@ -186,9 +207,13 @@ class ScrollFrame(tk.Frame):
 
     config = configure  # type: ignore[assignment]
 
+    def _restyle(self) -> None:
+        self._ground.paint()
+        self.bars.stand_on(str(self.cget("background")))
+
     def _schedule(self) -> None:
         if self._pending is None:
-            self._pending = self._root().after_idle(self.refresh)  # on the root: it may outlive this frame
+            self._pending = look.later(self, self.refresh)
 
     def refresh(self) -> None:
         """Size the scrollable area to its content (call after adding or moving children)."""

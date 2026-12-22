@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import pytest
 
+from tkraft import fields
 from tkraft import theme as tkrad_theme
 from tkraft import validate as tkrad_validate
 from tkraft import value as tkrad_value
@@ -344,3 +345,18 @@ def test_a_partly_filled_mask_and_a_bad_number_make_the_field_invalid(form: Form
     assert validator.field(amount).problem() == "Enter a number."
     amount._var.set("5")
     assert validator.field(amount).problem() == "" and validator.valid
+
+
+def test_a_field_with_a_message_gets_the_red_outline_until_it_is_fixed_or_released(tk_root: tk.Tk) -> None:
+    entry = fields.LabeledEntry(tk_root)
+    entry.pack()
+    form = Validator(tk_root)
+    form.add(entry, required=True)
+    assert not form.check(entry, show=False) and not entry.invalid
+    assert not form.check(entry) and entry.invalid
+    entry.value = "Ada"
+    assert form.check(entry) and not entry.invalid
+    entry.value = ""
+    assert not form.check(entry) and entry.invalid
+    form.drop(entry)
+    assert not entry.invalid

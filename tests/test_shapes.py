@@ -7,7 +7,7 @@ import tkinter as tk
 import pytest
 
 from tkraft import look
-from tkraft.shapes import Separator, Shape, rounded_points
+from tkraft.shapes import Separator, Shape, ellipse_png
 
 
 def _shown(root: tk.Tk, widget: tk.Misc, width: int, height: int) -> None:
@@ -20,7 +20,7 @@ def _kinds(shape: tk.Canvas) -> list[str]:
     return [shape.type(item) for item in shape.find_withtag("shape")]
 
 
-@pytest.mark.parametrize(("name", "item"), [("rectangle", "rectangle"), ("ellipse", "oval"), ("rounded", "polygon"), ("line", "line")])
+@pytest.mark.parametrize(("name", "item"), [("rectangle", "rectangle"), ("ellipse", "image"), ("rounded", "image"), ("line", "image")])
 def test_each_shape_draws_its_item_inside_the_box(tk_root: tk.Tk, name: str, item: str) -> None:
     shape = Shape(tk_root, shape=name, fill="#336699", outline="#112233", outline_width=2)
     _shown(tk_root, shape, 100, 60)
@@ -42,12 +42,15 @@ def test_the_drawing_follows_the_size_of_the_control(tk_root: tk.Tk) -> None:
 def test_an_arrow_puts_a_head_on_the_line(tk_root: tk.Tk) -> None:
     shape = Shape(tk_root, shape="line", arrow="last", outline_width=3)
     _shown(tk_root, shape, 80, 50)
-    item = shape.find_withtag("shape")[0]
-    assert shape.itemcget(item, "arrow") == "last"
+
+    def heads() -> list[tuple[float, float]]:
+        return [points[1] for points, _thick, _colour in shape._line(80, 50, "#000000")[1:]]
+
+    assert [x > 70 for x, _y in heads()] == [True]
     shape.configure_shape(arrow="both")
-    assert shape.itemcget(shape.find_withtag("shape")[0], "arrow") == "both"
+    assert [x > 70 for x, _y in heads()] == [False, True]
     shape.configure_shape(arrow="")
-    assert shape.itemcget(shape.find_withtag("shape")[0], "arrow") == "none"
+    assert heads() == []
 
 
 def test_a_theme_token_is_replaced_by_its_colour_and_other_colours_pass_through(tk_root: tk.Tk) -> None:
@@ -76,10 +79,13 @@ def test_bad_arguments_are_named(tk_root: tk.Tk) -> None:
         Shape(tk_root).configure_shape(colour="red")
 
 
-def test_rounded_points_never_use_a_radius_bigger_than_half_the_box() -> None:
-    points = rounded_points(0, 0, 20, 10, 100)
-    assert min(points[0::2]) == 0 and max(points[0::2]) == 20
-    assert points[0] == 5 and points[2] == 15, "a 100 radius is cut to half the height, 5"
+def test_an_ellipse_is_filled_to_its_edge_and_clear_in_the_corners(tk_root: tk.Tk) -> None:
+    image = tk.PhotoImage(master=tk_root, data=ellipse_png(61, 40, (255, 0, 0), (0, 0, 255), 3), format="png")
+    assert image.width() == 61 and image.height() == 40
+    assert image.get(30, 20) == (255, 0, 0) and image.get(1, 20) == (0, 0, 255) and image.get(30, 1) == (0, 0, 255)
+    assert image.transparency_get(0, 0) and image.transparency_get(60, 39)
+    hollow = tk.PhotoImage(master=tk_root, data=ellipse_png(61, 40, None, (0, 0, 255), 3), format="png")
+    assert hollow.transparency_get(30, 20) and not hollow.transparency_get(1, 20)
 
 
 def test_a_horizontal_and_a_vertical_separator_are_one_line_across_the_whole_control(tk_root: tk.Tk) -> None:

@@ -357,7 +357,7 @@ class FindReplace:
             window.transient(owner)
         if theme is not None:
             theme.bind(window, background="window")
-        body = ttk.Frame(window, padding=px(12))
+        body = ttk.Frame(window, padding=px(16))
         body.pack(fill="both", expand=True)
         selected = ""
         if self._attached is not None:
@@ -375,34 +375,38 @@ class FindReplace:
         }
         self._window = window
         self._entries: dict[str, ttk.Entry] = {}
-        ttk.Label(body, text="Find").grid(row=0, column=0, sticky="w", padx=(0, px(8)), pady=(0, px(6)))
-        self._entries["find"] = ttk.Entry(body, textvariable=self._vars["find"], width=34)
-        self._entries["find"].grid(row=0, column=1, columnspan=2, sticky="ew", pady=(0, px(6)))
+        ttk.Label(body, text="Find").grid(row=0, column=0, sticky="w", padx=(0, px(12)), pady=(0, px(8)))
+        self._entries["find"] = ttk.Entry(body, textvariable=self._vars["find"], width=42)
+        self._entries["find"].grid(row=0, column=1, columnspan=2, sticky="ew", pady=(0, px(8)))
         self._replace_label = ttk.Label(body, text="Replace with")
-        self._replace_label.grid(row=1, column=0, sticky="w", padx=(0, px(8)), pady=(0, px(6)))
-        self._entries["replace"] = ttk.Entry(body, textvariable=self._vars["replace"], width=34)
-        self._entries["replace"].grid(row=1, column=1, columnspan=2, sticky="ew", pady=(0, px(6)))
+        self._replace_label.grid(row=1, column=0, sticky="w", padx=(0, px(12)), pady=(0, px(8)))
+        self._entries["replace"] = ttk.Entry(body, textvariable=self._vars["replace"], width=42)
+        self._entries["replace"].grid(row=1, column=1, columnspan=2, sticky="ew", pady=(0, px(8)))
         options = ttk.Frame(body)
-        options.grid(row=2, column=0, columnspan=3, sticky="w", pady=(0, px(4)))
+        options.grid(row=2, column=1, columnspan=2, sticky="w", pady=(px(4), px(8)))
         for text, key in (("Match case", "case"), ("Whole word", "word"), ("Regular expression", "regex"), ("Wrap around", "wrap")):
             check = ttk.Checkbutton(options, text=text, variable=self._vars[key], command=self._options_changed)
-            check.pack(side="left", padx=(0, px(10)))
+            check.pack(side="left", padx=(0, px(16)))
         status = ttk.Label(body, textvariable=self._vars["status"], wraplength=px(380))
         if theme is not None:
             theme.bind(status, foreground="text_muted")
-        status.grid(row=3, column=0, columnspan=3, sticky="w", pady=(0, px(6)))
+        status.grid(row=3, column=1, columnspan=2, sticky="w", pady=(0, px(8)))
         buttons = ttk.Frame(body)
-        buttons.grid(row=4, column=0, columnspan=3, sticky="e")
+        buttons.grid(row=4, column=0, columnspan=3, sticky="ew")
+        accent = {"style": "Accent.TButton"} if theme is not None else {}
         self._buttons = {
             "previous": ttk.Button(buttons, text="Previous", command=self.find_previous),
-            "next": ttk.Button(buttons, text="Find next", command=self.find_next, default="active"),
+            "next": ttk.Button(buttons, text="Find next", command=self.find_next, default="active", **accent),
             "replace": ttk.Button(buttons, text="Replace", command=self.replace),
             "all": ttk.Button(buttons, text="Replace all", command=self.replace_all),
             "close": ttk.Button(buttons, text="Close", command=self.close),
         }
+        self._gap = px(8)
         for button in self._buttons.values():
-            button.pack(side="left", padx=(px(6), 0))
             button.bind("<Return>", self._button_return)
+        self._buttons["close"].pack(side="left")
+        self._buttons["next"].pack(side="right", padx=(self._gap, 0))
+        self._buttons["previous"].pack(side="right", padx=(self._gap, 0))
         body.columnconfigure(1, weight=1)
         window.bind("<Return>", lambda _e: self.find_next())
         window.bind("<Shift-Return>", lambda _e: self.find_previous())
@@ -416,17 +420,13 @@ class FindReplace:
 
     def _show_replace(self, visible: bool) -> None:
         self._replace_visible = visible
-        for widget in (self._replace_label, self._entries["replace"], self._buttons["replace"], self._buttons["all"]):
+        for widget in (self._replace_label, self._entries["replace"]):
+            widget.grid() if visible else widget.grid_remove()
+        for name in ("all", "replace"):  # to the left of Previous, in the order Replace, Replace all
             if visible:
-                if isinstance(widget, ttk.Button):
-                    widget.pack(side="left", padx=(6, 0), before=self._buttons["close"])
-                else:
-                    widget.grid()
+                self._buttons[name].pack(side="right", padx=(self._gap, 0))
             else:
-                if isinstance(widget, ttk.Button):
-                    widget.pack_forget()
-                else:
-                    widget.grid_remove()
+                self._buttons[name].pack_forget()
 
     @staticmethod
     def _button_return(event: tk.Event) -> str | None:

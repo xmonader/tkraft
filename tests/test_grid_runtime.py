@@ -10,7 +10,8 @@ from tkinter import ttk
 
 import pytest
 
-from tkraft.grid import DOWN, UP, DataGrid
+from tkraft import look
+from tkraft.grid import DataGrid
 from tkraft.model import Column, Model, TableModel
 
 COLUMNS = [
@@ -98,11 +99,11 @@ def test_only_the_rows_that_fit_are_tree_items_and_scrolling_reuses_them(screen:
     rows = [(f"row {n}", n, None, False, "red") for n in range(10_000)]
     grid = grid_of(screen, rows)
     fit = grid.visible_rows
-    assert 5 < fit < 40 and len(grid.tree.get_children("")) == fit
+    assert 5 < fit < 40 and fit <= len(grid.tree.get_children("")) <= fit + 1  # and the row that shows in part
     items_before = set(grid.tree.get_children(""))
     assert shown(grid)[0] == "row 0"
     grid.scroll_to(5000)
-    assert shown(grid)[0] == "row 5000" and shown(grid)[-1] == f"row {5000 + fit - 1}"
+    assert shown(grid)[0] == "row 5000" and shown(grid)[fit - 1] == f"row {5000 + fit - 1}"
     assert set(grid.tree.get_children("")) == items_before  # the same items, new text
     grid.scroll_to(10**9)
     assert grid.first_visible == 10_000 - fit and shown(grid)[-1] == "row 9999"
@@ -143,9 +144,8 @@ def test_a_table_of_200000_rows_scrolls_without_creating_items(screen: tk.Tk) ->
     for first in range(0, 200_000, 7_919):
         grid.scroll_to(first)
     elapsed = time.perf_counter() - start
-    assert len(grid.tree.get_children("")) == grid.visible_rows
+    assert len(grid.tree.get_children("")) <= grid.visible_rows + 1
     assert elapsed < 3.0, f"26 jumps took {elapsed:.2f} s"
-    assert len(grid.tree.tk.call(grid.tree._w, "children", "")) == grid.visible_rows
 
 
 class Computed(Model):
@@ -181,13 +181,14 @@ def test_clicking_a_heading_sorts_marks_it_and_a_third_click_restores(screen: tk
     grid.on_sort = lambda key_name, desc: calls.append((key_name, desc))
     click_heading(grid, "age")
     assert shown(grid) == ["adam", "Cara", "Bob", "Dee"]  # 25, 31, 31 (source order), blank last
-    assert grid.tree.heading("age", "text") == f"Age {UP}"
+    up = grid.tree.heading("age", "image")
+    assert up and grid.tree.heading("age", "text") == "Age" and not grid.tree.heading("name", "image")
     click_heading(grid, "age")
-    assert shown(grid) == ["Cara", "Bob", "adam", "Dee"] and grid.tree.heading("age", "text") == f"Age {DOWN}"
+    assert shown(grid) == ["Cara", "Bob", "adam", "Dee"] and grid.tree.heading("age", "image") not in ("", up)
     click_heading(grid, "age")
-    assert shown(grid) == ["Cara", "adam", "Bob", "Dee"] and grid.tree.heading("age", "text") == "Age"
+    assert shown(grid) == ["Cara", "adam", "Bob", "Dee"] and not grid.tree.heading("age", "image")
     click_heading(grid, "name")
-    assert shown(grid) == ["adam", "Bob", "Cara", "Dee"] and grid.tree.heading("age", "text") == "Age"
+    assert shown(grid) == ["adam", "Bob", "Cara", "Dee"] and not grid.tree.heading("age", "image")
     assert calls == [("age", False), ("age", True), (None, False), ("name", False)]
     click_heading(grid, "joined")
     assert shown(grid) == ["adam", "Cara", "Dee", "Bob"]  # by date, the blank one last
@@ -218,8 +219,8 @@ def test_headings_are_wide_enough_for_the_text_and_the_arrow(screen: tk.Tk) -> N
     screen.update()
     font = tkfont.nametofont("TkHeadingFont")
     for key_name, text in (("a", "A very long heading indeed"), ("b", "Qty")):
-        assert int(grid.tree.column(key_name, "width")) >= font.measure(f"{text} {DOWN}")
-        assert int(grid.tree.column(key_name, "minwidth")) >= font.measure(f"{text} {DOWN}")
+        assert int(grid.tree.column(key_name, "width")) >= font.measure(text) + 14 + 8
+        assert int(grid.tree.column(key_name, "minwidth")) >= font.measure(text) + 14 + 8
 
 
 # -- filtering -------------------------------------------------------------------------------------------------------
@@ -253,9 +254,12 @@ def test_filter_boxes_sit_over_their_columns(screen: tk.Tk) -> None:
     screen.update()
     left = 0
     for name in grid._keys:
-        entry = grid._filter_entries[name]
-        assert entry.winfo_x() == left and entry.winfo_width() == int(grid.tree.column(name, "width"))
-        left += entry.winfo_width()
+        box, width = grid._filter_boxes[name], int(grid.tree.column(name, "width"))
+        assert left < box.winfo_x() < box.winfo_x() + box.winfo_width() < left + width
+        assert box.entry.winfo_width() > 30
+        left += width
+    first_row = grid.tree.bbox(grid._iids[0])[1]
+    assert grid.filters.winfo_y() + grid.filters.winfo_height() <= first_row, "the boxes are in the header, not over a row"
 
 
 def test_filtering_keeps_the_selected_rows_that_still_show(screen: tk.Tk) -> None:
@@ -294,6 +298,7 @@ def test_browse_selects_one_and_none_selects_nothing(screen: tk.Tk) -> None:
     click_row(grid, 1)
     click_row(grid, 2, state=0x4)
     assert grid.selection == [2]
+    grid.destroy()  # two grids of ten rows do not fit in the window
     inert = grid_of(screen, selectmode="none")
     click_row(inert, 1)
     assert inert.selection == []
@@ -570,8 +575,9 @@ def test_the_grid_takes_the_palette_it_is_given(screen: tk.Tk) -> None:
     style = ttk.Style(screen)
     name = str(grid.tree.cget("style"))
     assert style.lookup(name, "background") == "#1f232b" and style.lookup(name, "foreground") == "#e7eaf0"
-    assert style.lookup(name, "background", ["selected"]) == "#5b9bff" and style.lookup(name, "foreground", ["selected"]) == "#07101f"
-    assert style.lookup(f"{name}.Heading", "background") == "#2b303b"
+    assert style.lookup(name, "background", ["selected"]) == look.blend(screen, "#1f232b", "#5b9bff", 0.16)
+    assert style.lookup(name, "foreground", ["selected"]) == "#e7eaf0"
+    assert style.lookup(f"{name}.Heading", "background") == "#1f232b"
     grid.apply_palette(None)
     assert style.lookup(str(grid.tree.cget("style")), "background") != "#1f232b"
 
@@ -605,3 +611,135 @@ def test_bad_options_are_refused(screen: tk.Tk) -> None:
         DataGrid(screen, selectmode="many")
     with pytest.raises(TypeError, match="does not take"):
         DataGrid(screen, colour="red")
+
+
+# -- the parts drawn over the tree -------------------------------------------------------------------------------
+
+
+def check_labels(grid: DataGrid) -> list[tk.Label]:
+    return sorted((label for label in grid._checks._labels if label.winfo_ismapped()), key=lambda label: label.winfo_y())
+
+
+def test_yes_or_no_cells_are_drawn_boxes_that_pass_clicks_on(screen: tk.Tk) -> None:
+    grid = grid_of(screen, editable=True)
+    screen.update()
+    labels = check_labels(grid)
+    assert len(labels) == 4
+    x, y, width, _height = grid.tree.bbox(grid._iids[1], "active")
+    assert (labels[1].winfo_x(), labels[1].winfo_y(), labels[1].winfo_width()) == (x, y, width)
+    before = str(labels[1].cget("image"))
+    labels[1].event_generate("<Button-1>", x=5, y=5, time=next(_CLOCK))
+    screen.update()
+    assert grid.model.value(1, "active") is True and grid.selection == [1]
+    assert str(labels[1].cget("image")) != before and str(labels[1].cget("background")) == grid.palette()["accent_soft"]
+
+
+def test_a_click_on_a_drawn_box_lands_on_the_right_row_after_sorting_and_filtering(screen: tk.Tk) -> None:
+    grid = grid_of(screen, editable=True, filter_row=True)
+    grid.sort("name")
+    grid.set_filter_text("team", "r")  # adam (green), Cara and Dee (red)
+    screen.update()
+    assert shown(grid) == ["adam", "Cara", "Dee"]
+    check_labels(grid)[2].event_generate("<Button-1>", x=5, y=5, time=next(_CLOCK))
+    screen.update()
+    assert [row[3] for row in grid.model.rows] == [True, False, True, True]  # Dee is the last row of the model
+
+
+def test_scrolling_moves_the_drawn_boxes_along(screen: tk.Tk) -> None:
+    grid = grid_of(screen, [(f"row {n}", n, None, n % 2 == 1, "red") for n in range(100)])
+    screen.update()
+    first = str(check_labels(grid)[0].cget("image"))
+    grid.scroll_to(1)
+    screen.update()
+    assert str(check_labels(grid)[0].cget("image")) != first and len(check_labels(grid)) == len(grid.tree.get_children(""))
+
+
+def test_the_row_under_the_pointer_is_marked_until_the_pointer_leaves(screen: tk.Tk) -> None:
+    grid = grid_of(screen)
+    x, y, _w, height = grid.tree.bbox(grid._iids[2])
+    grid.tree.event_generate("<Motion>", x=x + 5, y=y + height // 2)
+    assert grid.tree.tag_has("hover") == (grid._iids[2],)
+    grid.tree.event_generate("<Leave>")
+    assert grid.tree.tag_has("hover") == ()
+    grid.set_enabled(False)
+    grid.tree.event_generate("<Motion>", x=x + 5, y=y + height // 2)
+    assert grid.tree.tag_has("hover") == ()
+
+
+def test_zebra_shades_every_other_row_of_the_table_not_of_the_screen(screen: tk.Tk) -> None:
+    grid = grid_of(screen, [(f"row {n}", n, None, False, "red") for n in range(100)], zebra=True)
+    odd = {grid.tree.set(iid, "name") for iid in grid.tree.tag_has("odd")}
+    assert "row 1" in odd and "row 0" not in odd
+    grid.scroll_to(3)
+    odd = {grid.tree.set(iid, "name") for iid in grid.tree.tag_has("odd")}
+    assert "row 3" in odd and "row 4" not in odd
+
+
+def test_an_empty_grid_says_why(screen: tk.Tk) -> None:
+    grid = grid_of(screen, [], empty_text="No customers yet")
+    assert grid._empty_label.winfo_ismapped() and grid._empty_label.cget("text") == "No customers yet"
+    grid.model.append(("Abe", 1, None, False, "red"))
+    screen.update()
+    assert not grid._empty_label.winfo_ismapped()
+    grid.set_filter_text("name", "zzz")
+    screen.update()
+    assert grid._empty_label.winfo_ismapped() and grid._empty_label.cget("text") == "No matching rows"
+
+
+def test_a_text_wider_than_its_column_ends_in_an_ellipsis_and_is_edited_in_full(screen: tk.Tk) -> None:
+    text = "a name that is far too long for a column of this width " * 3
+    grid = grid_of(screen, [(text, 1, None, False, "red")], editable=True)
+    assert shown(grid)[0].endswith("\u2026") and text.startswith(shown(grid)[0][:-1])
+    assert grid.edit(0, "name") and grid.editor.widget.get() == text
+
+
+def test_the_scroll_bar_takes_no_room_when_every_row_fits(screen: tk.Tk) -> None:
+    grid = grid_of(screen)
+    assert not grid.vbar.winfo_ismapped()
+    wide = grid.tree.winfo_width()
+    grid.model.reset([(f"row {n}", n, None, False, "red") for n in range(100)])
+    screen.update()
+    assert grid.vbar.winfo_ismapped() and grid.tree.winfo_width() < wide
+
+
+def test_the_message_of_a_wrong_value_stays_inside_the_grid(screen: tk.Tk) -> None:
+    grid = grid_of(screen, [(f"row {n}", n, None, False, "red") for n in range(100)], editable=True)
+    row = grid.visible_rows - 1
+    edit_cell(grid, row, "age", "abc")
+    key(grid.editor.widget, "Return")
+    message = grid.editor._message
+    screen.update()
+    assert message.winfo_y() >= 0 and message.winfo_y() + message.winfo_height() <= grid.tree.winfo_height()
+
+
+def test_a_column_without_a_type_goes_by_its_first_values(screen: tk.Tk) -> None:
+    grid = DataGrid(screen, columns=["name", "qty", "code", "note"], editable=True)
+    grid.pack(fill="both", expand=True)
+    screen.update()
+    grid.model.append({"name": "bolt", "qty": 5, "code": "007", "note": None})
+    screen.update()
+    sides = {name: str(grid.tree.column(name, "anchor")) for name in grid._keys}
+    assert sides == {"name": "w", "qty": "e", "code": "w", "note": "w"} and str(grid.tree.heading("qty", "anchor")) == "e"
+    grid.edit(0, "qty")
+    assert str(grid.editor.widget.cget("justify")) == "right"
+
+
+def test_only_rows_that_fit_under_the_headings_count_as_visible(screen: tk.Tk) -> None:
+    for rows in (PEOPLE, [(f"row {n}", n, None, True, "red") for n in range(100)]):
+        grid = grid_of(screen, rows)
+        top, height = grid.tree.bbox(grid.tree.get_children("")[0])[1::2]
+        assert grid.visible_rows == (grid.tree.winfo_height() - top) // height
+        grid.destroy()
+
+
+def test_the_round_corners_stay_whole_over_the_rows(screen: tk.Tk) -> None:
+    grid = grid_of(screen, [(f"row {n}", n, None, True, "red") for n in range(100)])
+    corners = grid._corners
+    assert [(c.winfo_x() == 0, c.winfo_y() == 0) for c in corners] == [(True, True), (False, True), (True, False), (False, False)]
+    assert corners[3].winfo_x() + corners[3].winfo_width() == grid.winfo_width()
+    order = [str(child) for child in screen.tk.splitlist(screen.tk.call("winfo", "children", grid._w))]
+    assert min(order.index(str(corner)) for corner in corners) > max(order.index(str(w)) for w in (grid.tree, grid._side, grid.hbar))
+    before = str(corners[0].cget("image"))
+    grid.tree.focus_force()
+    screen.update()
+    assert str(corners[0].cget("image")) != before  # the focus outline runs through them

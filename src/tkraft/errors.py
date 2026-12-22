@@ -37,6 +37,8 @@ from tkinter import ttk
 from types import TracebackType
 from typing import Any
 
+from . import look as look
+from . import overlay as overlay
 from . import theme as theme_api
 from .thread import Dispatcher
 
@@ -106,32 +108,55 @@ class ErrorDialog(tk.Toplevel):
             theme.bind(self, background="window")
         self.more = 0
         self.details_visible = False
-        body = ttk.Frame(self, padding=14)
+
+        def px(value: int) -> int:
+            return look.px(self, value)
+
+        self.muted: list[ttk.Label] = []
+
+        def quiet(master: tk.Misc, text: str = "", factor: float = 1.0) -> ttk.Label:
+            label = ttk.Label(master, text=text, wraplength=px(440), justify="left", font=look.font(self, factor=factor))
+            self.muted.append(label)
+            return label
+
+        body = ttk.Frame(self, padding=px(20))
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text="Something went wrong", font=theme.font("heading") if theme else None).pack(anchor="w")
-        ttk.Label(body, text=summary, wraplength=460, justify="left").pack(anchor="w", pady=(8, 0))
+        top = ttk.Frame(body)
+        top.pack(fill="x")
+        self.icon = overlay.StatusIcon(top, "error", 40)
+        self.icon.pack(side="left", anchor="n", padx=(0, px(16)))
+        self.texts = ttk.Frame(top)
+        self.texts.pack(side="left", fill="x", expand=True)
+        ttk.Label(self.texts, text="Something went wrong", font=look.font(self, factor=1.2, weight="bold")).pack(anchor="w")
+        ttk.Label(self.texts, text=summary, wraplength=px(440), justify="left").pack(anchor="w", pady=(px(6), 0))
         if repeats > 1:
-            ttk.Label(
-                body, text=f"This error happened {repeats} times since it was last shown.", wraplength=460
-            ).pack(anchor="w", pady=(6, 0))
-        self.more_label = ttk.Label(body, text="", wraplength=460)
+            quiet(self.texts, f"This error happened {repeats} times since it was last shown.").pack(anchor="w", pady=(px(6), 0))
+        self.more_label = quiet(self.texts)
         # packed by add_more: an empty label would leave a blank row above the log location
         self.log_label: ttk.Label | None = None
         if reporter.log_file is not None:
-            self.log_label = ttk.Label(body, text=f"Log file: {reporter.log_file}", wraplength=460, justify="left")
-            self.log_label.pack(anchor="w", pady=(8, 0))
+            self.log_label = quiet(self.texts, f"Log file: {reporter.log_file}", 0.92)
+            self.log_label.pack(anchor="w", pady=(px(8), 0))
         self.buttons = ttk.Frame(body)
-        self.buttons.pack(fill="x", pady=(12, 0))
-        self.toggle_button = ttk.Button(self.buttons, text="Show details", command=self.toggle_details)
+        self.buttons.pack(side="bottom", fill="x", pady=(px(20), 0))
+        self.toggle_button = ttk.Button(self.buttons, text="Show details", command=self.toggle_details, style="Ghost.TButton")
         self.toggle_button.pack(side="left")
-        ttk.Button(self.buttons, text="Copy", command=self.copy).pack(side="left", padx=6)
-        ttk.Button(self.buttons, text="Close", command=self.close).pack(side="right")
+        self.close_button = ttk.Button(self.buttons, text="Close", command=self.close, style="Accent.TButton", width=8)
+        self.close_button.pack(side="right")
+        self.copy_button = ttk.Button(self.buttons, text="Copy", command=self.copy, width=8)
+        self.copy_button.pack(side="right", padx=px(8))
+        for button in (self.toggle_button, self.copy_button, self.close_button):
+            button.lift()  # Tab follows the stacking order: from left to right
+            button.bind("<Return>", lambda _event, button=button: button.invoke() and None)
+        look.follow(self, self._restyle)
+        self._restyle()
         self.detail_frame = ttk.Frame(body)
         self.details = tk.Text(
-            self.detail_frame, width=72, height=14, wrap="none", font=theme.font("mono") if theme else "TkFixedFont"
+            self.detail_frame, width=72, height=14, wrap="none", font=theme.font("mono") if theme else "TkFixedFont", relief="flat",
+            borderwidth=0, highlightthickness=1, padx=px(10), pady=px(8),
         )
         if theme is not None:
-            theme.bind(self.details, background="surface", foreground="text", insertbackground="text")
+            theme.bind(self.details, background="surface", foreground="text", insertbackground="text", highlightbackground="border", highlightcolor="border")
         scroll_y = ttk.Scrollbar(self.detail_frame, orient="vertical", command=self.details.yview)
         scroll_x = ttk.Scrollbar(self.detail_frame, orient="horizontal", command=self.details.xview)
         self.details.configure(yscrollcommand=scroll_y.set, xscrollcommand=scroll_x.set)
@@ -147,17 +172,21 @@ class ErrorDialog(tk.Toplevel):
         if theme is not None:
             theme.apply(self)
 
+    def _restyle(self) -> None:
+        for label in self.muted:
+            label.configure(foreground=look.colours(self)["text_muted"])
+
     def add_more(self) -> None:
         self.more += 1
         noun = "error" if self.more == 1 else "errors"
         if not self.more_label.winfo_manager():
-            self.more_label.pack(anchor="w", pady=(6, 0), before=self.log_label or self.buttons)
+            self.more_label.pack(anchor="w", pady=(look.px(self, 6), 0), **({"before": self.log_label} if self.log_label else {}))
         self.more_label.configure(text=f"{self.more} more {noun} happened since this window opened (see the log).")
 
     def toggle_details(self) -> None:
         self.details_visible = not self.details_visible
         if self.details_visible:
-            self.detail_frame.pack(fill="both", expand=True, pady=(10, 0))
+            self.detail_frame.pack(fill="both", expand=True, pady=(look.px(self, 16), 0))
             self.toggle_button.configure(text="Hide details")
         else:
             self.detail_frame.pack_forget()
@@ -166,6 +195,8 @@ class ErrorDialog(tk.Toplevel):
     def copy(self) -> None:
         self.clipboard_clear()
         self.clipboard_append(self.report_text)
+        self.copy_button.configure(text="Copied")
+        look.later(self, lambda: self.copy_button.configure(text="Copy"), 1500)
         self.update_idletasks()
 
     def close(self) -> None:

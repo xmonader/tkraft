@@ -248,7 +248,7 @@ def test_a_check_button_is_read_and_written_with_its_own_values(screen: tk.Tk, m
 MAKERS: list[Callable[[tk.Misc], Any]] = [
     buttons.Switch, buttons.SplitButton, buttons.ButtonGroup, buttons.LinkLabel, sliders.RangeSlider, sliders.Dial,
     sliders.Rating, indicators.Led, indicators.Badge, indicators.BusySpinner, search.SearchBox, search.TagInput,
-    search.Breadcrumb, pickers.DateField, pickers.AutoCombobox, pickers.MonthCalendar, fields.ShortcutEntry,
+    search.Breadcrumb, pickers.DateField, pickers.TimeField, pickers.ColorField, pickers.AutoCombobox, pickers.MonthCalendar, fields.ShortcutEntry,
     fields.LabeledEntry, fields.PickerField, lookup.ImageBox,
     lambda master: fields.NumberEntry(master, placeholder="0"),
     lambda master: fields.RadioGroup(master, items=["a", "b"]),
@@ -261,7 +261,8 @@ def test_a_destroyed_control_is_collected_with_its_commands_and_listeners(screen
     attached = theme.attach(screen, {"mode": "light"}) if themed else None
 
     def commands() -> int:
-        return len(screen.tk.splitlist(screen.tk.call("info", "commands")))
+        names = screen.tk.splitlist(screen.tk.call("info", "commands"))
+        return len([name for name in names if not str(name).startswith("pyimage")])  # paint keeps a limited number of images
 
     def cycle(make: Callable[[tk.Misc], Any]) -> weakref.ref[Any]:
         widget = make(screen)
@@ -423,9 +424,9 @@ def test_the_chips_of_a_tag_input_change_colour_with_the_theme(screen: tk.Tk) ->
     tags = show(search.TagInput(screen, tags=["x"]))
     attached.set_mode("dark")
     screen.update()
-    label, cross = tags._chips[0].winfo_children()
-    assert str(label.cget("foreground")) == attached.colour("text")
-    assert str(cross.cget("foreground")) == attached.colour("text_muted")
+    label, cross = (part for part in tags._chips[0].winfo_children() if isinstance(part, tk.Label))
+    assert str(label.cget("foreground")) == attached.colour("accent")
+    assert str(cross.cget("foreground")) == attached.colour("accent")
     cross.event_generate("<Enter>")
     assert str(cross.cget("foreground")) == look.colours(screen)["danger"]
 
@@ -514,11 +515,10 @@ def test_a_placeholder_has_the_background_of_the_disabled_entry(screen: tk.Tk) -
     makers = (fields.LabeledEntry, fields.PickerField, fields.NumberEntry, fields.ShortcutEntry)
     for make in makers:
         field = make(screen, placeholder="hint")
-        entry = getattr(field, "entry", field)
-        entry.configure(background="#ffffff", disabledbackground="#cccccc")
+        field.apply_palette({"surface": "#ffffff", "surface_alt": "#cccccc"})
         for enabled, colour in ((False, "#cccccc"), (True, "#ffffff")):
             field.set_enabled(enabled)
-            assert str(entry._tkrad_placeholder.label.cget("background")) == colour
+            assert str(field.entry._tkrad_placeholder.label.cget("background")) == colour
     for make in (pickers.DateField, pickers.AutoCombobox):
         field = make(screen, placeholder="hint")
         field.apply_palette({"surface": "#ffffff", "surface_alt": "#cccccc"})
@@ -598,5 +598,5 @@ def test_rating_stars_are_gold_unless_the_theme_has_its_own_warning_colour(tk_ro
     rating = sliders.Rating(tk_root, value=5)
     rating.pack()
     tk_root.update()
-    fills = {rating.itemcget(item, "fill") for item in rating.find_all()}
-    assert fills & {sliders.GOLD, "#0000ff"} == {expected}
+    star = rating._pictures[0]
+    assert "#{:02x}{:02x}{:02x}".format(*star.get(star.width() // 2, 15)) == expected

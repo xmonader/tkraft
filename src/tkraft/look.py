@@ -7,16 +7,18 @@ widget the colours of the preview with ``widget.apply_palette(colours)``.
 
 from __future__ import annotations
 
+import math
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
 from typing import Any
 
+from . import paint
 from . import theme as theme_api
 
 TOKENS = (
     "window", "surface", "surface_alt", "text", "text_muted", "text_disabled", "border", "accent", "accent_text",
-    "danger", "success", "warning",
+    "danger", "success", "warning", "hover", "accent_hover", "accent_soft",
 )
 
 
@@ -155,10 +157,11 @@ def font(widget: tk.Misc, base: str = "TkDefaultFont", factor: float = 1.0, weig
             return found
         except tk.TclError:
             pass
-    named = tkfont.nametofont(base)
+    named = tkfont.nametofont(base, root=root)
     family, points = named.actual("family"), abs(named.actual("size")) or 10
     size = -round(points * factor * 96 / 72) if design else max(1, round(points * factor))
     made = tkfont.Font(root=root, family=family, size=size, weight=weight, slant=slant)
+    theme_api.hold_font(root, made)
     cache[key] = made
     return made
 
@@ -193,7 +196,8 @@ def _from_style(widget: tk.Misc) -> dict[str, str]:
         "window": window, "surface": surface, "surface_alt": blend(widget, window, surface, 0.5), "text": text,
         "text_muted": blend(widget, text, surface, 0.45), "text_disabled": blend(widget, text, surface, 0.65),
         "border": blend(widget, window, text, 0.35), "accent": accent, "accent_text": accent_text, "danger": "#c62828",
-        "success": "#1b7f3b", "warning": "#a15c00",
+        "success": "#1b7f3b", "warning": "#a15c00", "hover": blend(widget, surface, window, 0.5),
+        "accent_hover": blend(widget, accent, text, 0.2), "accent_soft": blend(widget, surface, accent, 0.12),
     }
 
 
@@ -202,16 +206,69 @@ def later(widget: tk.Misc, callback: Callable[[], Any], delay: int | str = "idle
     The job belongs to the root: Tk still runs a job of a destroyed widget, whose command no longer exists."""
 
     def run() -> None:
-        if widget.winfo_exists():
+        if alive(widget):
             callback()
 
-    return widget._root().after(delay, run)  # type: ignore[arg-type]
+    return _on_root(widget._root(), run, delay)
+
+
+def _on_root(root: tk.Misc, call: Callable[[], Any], delay: int | str = "idle") -> str:
+    """Schedule a job that ends with the application: a job left behind would fail in the loop of another root."""
+    jobs: set[str] | None = root.__dict__.get("_tkrad_jobs")
+    if jobs is None:
+        jobs = root.__dict__["_tkrad_jobs"] = set()
+
+        def ended(event: tk.Event) -> None:
+            if event.widget is root:
+                for left in list(jobs):
+                    root.after_cancel(left)
+                jobs.clear()
+
+        root.bind("<Destroy>", ended, add="+")
+
+    def run() -> None:
+        jobs.discard(job)
+        call()
+
+    job = root.after(delay, run)  # type: ignore[arg-type]
+    jobs.add(job)
+    return job
+
+
+def alive(widget: tk.Misc) -> bool:
+    """Whether ``widget`` still exists; also answers when its whole application is gone."""
+    try:
+        return bool(widget.winfo_exists())
+    except tk.TclError:
+        return False
+
+
+def drop_commands(widget: tk.Misc, names: list[str]) -> None:
+    """Delete Tcl commands of handlers at idle: Tk may be running the scripts of an event that still names them, and
+    a missing command would end that event for every handler after it."""
+    root = widget._root()
+    waiting: list[str] = root.__dict__.setdefault("_tkrad_commands", [])
+
+    def delete() -> None:
+        found, waiting[:] = list(waiting), []
+        for name in found:
+            try:
+                root.deletecommand(name)  # also takes it off the root's own list, which is deleted when it closes
+            except tk.TclError:  # it went with its widget
+                if name in (root._tclCommands or ()):  # type: ignore[attr-defined]
+                    root._tclCommands.remove(name)  # type: ignore[attr-defined]
+
+    if not waiting:
+        _on_root(root, delete)
+    waiting.extend(names)
 
 
 def cancel_later(widget: tk.Misc, job: str) -> None:
     """Cancel what ``later`` scheduled."""
+    root = widget._root()
+    root.__dict__.get("_tkrad_jobs", set()).discard(job)
     try:
-        widget._root().after_cancel(job)
+        root.after_cancel(job)
     except tk.TclError:
         pass  # the application is already gone
 
@@ -260,39 +317,108 @@ def themed(widget: tk.Misc, override: dict[str, str] | None) -> bool:
 # -- ttk styles -------------------------------------------------------------------------------------------------
 
 
-def tree_style(widget: tk.Misc, palette: dict[str, str] | None, name: str, row_height: int = 0) -> str:
-    """A Treeview style of its own: in ``palette``'s colours, with ``row_height`` rows. With neither it is
-    the stock ``Treeview`` style. A style with a palette only has the colours the project's theme owns."""
-    if palette is None and not row_height:
-        return "Treeview"
-    style = ttk.Style(widget)
-    base = f"{name}.Treeview"
-    style.configure(base, **({"rowheight": row_height} if row_height else {}))
-    if palette is not None:
-        background = palette["surface"]
-        style.configure(
-            base, background=background, fieldbackground=background, foreground=palette["text"],
-            bordercolor=palette["border"], lightcolor=background, darkcolor=background, relief="flat",
-        )
-        style.map(
-            base, background=[("selected", palette["accent"])], foreground=[("selected", palette["accent_text"])],
-        )
-        style.configure(
-            f"{base}.Heading", background=palette["surface_alt"], foreground=palette["text"], relief="flat",
-            bordercolor=palette["border"], lightcolor=palette["surface_alt"], darkcolor=palette["surface_alt"],
-        )
-        style.map(f"{base}.Heading", background=[("active", palette["border"])])
+def tree_style(widget: tk.Misc, palette: dict[str, str] | None = None, height: int = 0, rows: str = "ruled", below: int = 0) -> str:
+    """The name of a Treeview style in ``palette`` (the colours of ``widget`` without one).
+
+    ``rows`` is ``ruled`` (a thin line under each row) or ``rounded`` (the selected row and the one under the
+    pointer are rounded boxes) or ``list`` (the same without room for the arrow that opens a row). ``below`` leaves room for more under the text of the headings. For the name
+    ``Rows1.Treeview`` there are scroll bars on the same background: ``Rows1.Vertical.TScrollbar`` and
+    ``Rows1.Horizontal.TScrollbar``. Widgets with the same colours and sizes share one style."""
+    if rows not in ("ruled", "rounded", "list"):
+        raise ValueError(f"rows must be ruled, rounded or list, not {rows!r}")
+    palette = palette or colours(widget)
+    height = height or row_height(widget)
+    root = widget._root()
+    made: dict[Any, tuple[str, list[tk.PhotoImage]]] = root.__dict__.setdefault("_tkrad_tree_styles", {})
+    scale = px(widget, 100)
+    key = (tuple(palette[name] for name in TOKENS), height, rows, below, scale)
+    if key in made:
+        return made[key][0]
+    prefix = f"TkRadRows{len(made) + 1}"
+    base, style = f"{prefix}.Treeview", ttk.Style(widget)
+    surface, thin, side = palette["surface"], max(1, px(widget, 1)), px(widget, 12)
+    pictures: list[tk.PhotoImage] = []
+
+    def element(name: str, data: bytes, *states: tuple[Any, ...], **options: Any) -> None:
+        pictures.append(tk.PhotoImage(master=root, data=data, format="png"))
+        style.element_create(f"{prefix}.{name}", "image", pictures[-1], *states, **options)
+
+    # Tk repeats a picture to fill a row, and every copy costs time in each redraw: wide ones need one or two.
+    long = 1600
+    line = paint.box_png(long, thin, 0, paint.rgb(root, blend(widget, palette["border"], surface, 0.4)))
+    element("rule", line, border=0, height=thin, sticky="ew")
+    element("headrule", paint.box_png(long, thin, 0, paint.rgb(root, palette["border"])), border=0, height=thin, sticky="ew")
+
+    box, middle = px(widget, 20), px(widget, 20) / 2
+    reach = px(widget, 100) / 100 * 4
+
+    def chevron(open_: bool) -> bytes:
+        points = [(-reach / 2, -reach), (reach / 2, 0.0), (-reach / 2, reach)]
+        turned = [(middle + (y if open_ else x), middle + (x if open_ else y)) for x, y in points]
+        return paint.strokes_png(root, box, box, [(turned, max(1.4, 1.5 * scale / 100), palette["text_muted"])])
+
+    opened = tk.PhotoImage(master=root, data=chevron(True), format="png")
+    leaf = tk.PhotoImage(master=root, width=box, height=box)
+    pictures += [opened, leaf]
+    # Tk calls an open row user1 and a row without children user2.
+    element("indicator", chevron(False), ("user2", leaf), ("user1", opened), border=0, width=box, height=box, sticky="")
+
+    row: list[Any] = [("Treeitem.row", {"sticky": "nsew"})]
+    if rows == "ruled":
+        row.append((f"{prefix}.rule", {"side": "bottom", "sticky": "ew"}))
+    else:  # the background fills the row; its ends and edges are painted over so that a rounded box is left
+        radius, inset = px(widget, 6), px(widget, 4)
+        colour, lines = paint.rgb(root, surface), []
+        for y in range(height):
+            line = []
+            for x in range(radius + inset):  # the left end; the right one is its mirror image
+                dx, dy = max(inset + radius - x - 0.5, 0), max(abs(y + 0.5 - height / 2) - (height / 2 - thin - radius), 0)
+                line.append(bytes((*colour, round(255 * max(0.0, min(1.0, math.hypot(dx, dy) - radius + 0.5))))))
+            lines.append(line)
+        for side_name, step in (("left", 1), ("right", -1)):  # two small pictures: a wide one with clear parts is slow
+            data = paint.png(radius + inset, height, [b"".join(line[::step]) for line in lines])
+            element(f"{side_name}end", data, border=0, width=radius + inset, height=height, sticky="ns")
+            row.append((f"{prefix}.{side_name}end", {"side": side_name, "sticky": "ns"}))
+        element("gap", paint.box_png(long, thin, 0, colour), border=0, height=thin, sticky="ew")
+        row += [(f"{prefix}.gap", {"side": way, "sticky": "ew"}) for way in ("top", "bottom")]
+    style.layout(base, [("Treeview.treearea", {"sticky": "nsew"})])
+    style.layout(f"{base}.Row", row)
+    arrow = [] if rows == "list" else [(f"{prefix}.indicator", {"side": "left", "sticky": ""})]
+    style.layout(f"{base}.Item", [("Treeitem.padding", {"sticky": "nsew", "children": [
+        *arrow, ("Treeitem.image", {"side": "left", "sticky": ""}),
+        ("Treeitem.text", {"sticky": "nsew"})]})])
+    style.layout(f"{base}.Heading", [
+        ("Treeheading.cell", {"sticky": "nsew"}), (f"{prefix}.headrule", {"side": "bottom", "sticky": "ew"}),
+        ("Treeheading.padding", {"sticky": "nsew", "children": [
+            ("Treeheading.image", {"side": "right", "sticky": ""}), ("Treeheading.text", {"sticky": "ew"})]})])
+    style.configure(base, background=surface, fieldbackground=surface, foreground=palette["text"], rowheight=height, borderwidth=0,
+                    relief="flat", indent=box, font="TkDefaultFont")
+    # Tk marks the row with the keyboard focus as focus: it shows where the keys are when that row is not selected.
+    style.map(base, background=[("selected", palette["accent_soft"]), ("focus", palette["hover"])],
+              foreground=[("disabled", palette["text_disabled"]), ("selected", palette["text"])], fieldbackground=[])
+    style.configure(f"{base}.Item", padding=(px(widget, 12 if rows == "list" else 8), 0, 0, 0))
+    style.configure(f"{base}.Cell", padding=(side - 4, 0))  # Tk adds four pixels of its own at both sides
+    style.configure(f"{base}.Heading", background=surface, foreground=palette["text_muted"], font=heading_font(widget),
+                    relief="flat", borderwidth=0, padding=(side, px(widget, 6), side, px(widget, 9) + below))
+    style.map(f"{base}.Heading", background=[], foreground=[("disabled", palette["text_disabled"]), ("active", palette["text"])])
+    for way in ("Vertical", "Horizontal"):
+        style.configure(f"{prefix}.{way}.TScrollbar", troughcolor=surface, background=surface, bordercolor=surface, lightcolor=surface,
+                        darkcolor=surface, borderwidth=0, relief="flat", troughrelief="flat")
+    made[key] = (base, pictures)
     return base
 
 
+def heading_font(widget: tk.Misc) -> Any:
+    """The font of the headings of tables and trees."""
+    return font(widget, factor=0.95, weight="bold")
+
+
 def row_height(widget: tk.Misc, extra: int = 0) -> int:
-    """A row tall enough for the default font (and an ``extra`` picture), scaled with the theme."""
+    """The height of a row in a list or table: 32 design pixels, more when the default font or an ``extra``
+    picture needs it."""
     from tkinter import font as tkfont
 
-    line = tkfont.nametofont("TkDefaultFont").metrics("linespace")
-    base = ttk.Style(widget).lookup("Treeview", "rowheight")
-    stock = int(base) if str(base).isdigit() else 20
-    return max(stock, line + px(widget, 8), extra + 4)
+    return max(px(widget, 32), tkfont.nametofont("TkDefaultFont", root=widget._root()).metrics("linespace") + px(widget, 12), extra + px(widget, 8))
 
 
 def hide_when_not_needed(bar: ttk.Scrollbar) -> Callable[[str, str], None]:
@@ -308,82 +434,35 @@ def hide_when_not_needed(bar: ttk.Scrollbar) -> Callable[[str, str], None]:
     return update
 
 
-def entry_style(widget: tk.Misc, palette: dict[str, str], name: str) -> str:
-    """A ttk Entry style in ``palette``."""
-    if palette is None:
-        return "TEntry"
+def entry_style(widget: tk.Misc, palette: dict[str, str], kind: str = "TEntry", behind: str = "") -> str:
+    """The style of an entry or combo box (``kind``) that is laid over a table cell: as flat as the row, with
+    ``behind`` (the colour of the row) around its round corners."""
     style = ttk.Style(widget)
-    base = f"{name}.TEntry"
-    style.configure(
-        base, fieldbackground=palette["surface"], foreground=palette["text"], insertcolor=palette["text"],
-        bordercolor=palette["border"], lightcolor=palette["surface"], darkcolor=palette["surface"],
-    )
-    style.map(
-        base, bordercolor=[("focus", palette["accent"])], fieldbackground=[("readonly", palette["surface_alt"])],
-        foreground=[("disabled", palette["text_disabled"])],
-    )
-    return base
+    name = f"TkRadCell{(behind or palette['surface']).lstrip('#')}.{kind}"
+    style.configure(name, background=behind or palette["surface"], fieldbackground=palette["surface"], foreground=palette["text"],
+                    insertcolor=palette["text"], selectbackground=palette["accent"], selectforeground=palette["accent_text"],
+                    padding=(px(widget, 12), 0, px(widget, 12 if kind == "TEntry" else 2), 0))
+    style.map(name, selectbackground=[], selectforeground=[], fieldbackground=[], foreground=[])
+    return name
 
 
 # -- check boxes -----------------------------------------------------------------------------------------------
 
 
-def _box_pixels(size: int, state: str, palette: dict[str, str]) -> list[list[str]]:
-    """Rows of colours for a check box: ``off``, ``on`` or ``mixed``."""
-    import math
-
-    on = state != "off"
-    border = max(1.0, size / 14)
-    radius = size * 0.2
-    inner = size / 2 - radius
-    mark = [(0.24 * size, 0.54 * size), (0.43 * size, 0.72 * size), (0.76 * size, 0.30 * size)]
-    rows: list[list[str]] = []
-    for row in range(size):
-        pixels: list[str] = []
-        for column in range(size):
-            x, y = column + 0.5, row + 0.5
-            edge = math.hypot(max(abs(x - size / 2) - inner, 0), max(abs(y - size / 2) - inner, 0)) - radius
-            if edge > 0.5:
-                pixels.append("")
-            elif edge > -border:
-                pixels.append(palette["accent"] if on else palette["border"])
-            elif state == "on" and _near(x, y, mark, size * 0.07):
-                pixels.append(palette["accent_text"])
-            elif state == "mixed" and abs(y - size / 2) < size * 0.07 and size * 0.26 < x < size * 0.74:
-                pixels.append(palette["accent"])
-            else:
-                pixels.append(palette["accent"] if state == "on" else palette["surface"])
-        rows.append(pixels)
-    return rows
-
-
-def _near(x: float, y: float, points: list[tuple[float, float]], width: float) -> bool:
-    import math
-
-    for (x1, y1), (x2, y2) in zip(points, points[1:]):
-        dx, dy = x2 - x1, y2 - y1
-        t = max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)))
-        if math.hypot(x - (x1 + t * dx), y - (y1 + t * dy)) < width:
-            return True
-    return False
-
-
-def check_images(widget: tk.Misc, palette: dict[str, str]) -> dict[str, tk.PhotoImage]:
-    """Pictures of a check box in the three states, as big as the text needs (and scaled with the theme)."""
+def check_images(widget: tk.Misc, palette: dict[str, str], gap: int = 0, enabled: bool = True) -> dict[str, tk.PhotoImage]:
+    """Pictures of a check box, ``off``, ``on`` and ``mixed``, as big as the text needs and scaled with the
+    theme, with ``gap`` clear pixels at the right."""
     from tkinter import font as tkfont
 
-    size = max(13, px(widget, 16), int(tkfont.nametofont("TkDefaultFont").metrics("linespace") * 0.85))
-    images: dict[str, tk.PhotoImage] = {}
-    for state in ("off", "on", "mixed"):
-        image = tk.PhotoImage(master=widget, width=size, height=size)
-        rows = _box_pixels(size, state, palette)
-        image.put(" ".join("{" + " ".join(pixel or "#000000" for pixel in row) + "}" for row in rows))
-        for y, row in enumerate(rows):
-            for x, pixel in enumerate(row):
-                if not pixel:
-                    image.transparency_set(x, y, True)
-        images[state] = image
-    return images
+    size = max(px(widget, 16), int(tkfont.nametofont("TkDefaultFont", root=widget._root()).metrics("linespace") * 0.95))
+    line = 1.4 * px(widget, 100) / 100
+    accent, mark = (palette["accent"], palette["accent_text"]) if enabled else (palette["text_disabled"], palette["surface"])
+    edge = blend(widget, palette["border"], palette["text_muted"], 0.45) if enabled else palette["border"]
+    looks = {"off": (palette["surface"] if enabled else palette["surface_alt"], edge, ""), "on": (accent, accent, mark), "mixed": (accent, accent, f"-{mark}")}
+    return {
+        state: tk.PhotoImage(master=widget, data=paint.toggle_png(widget, size, gap, "check", fill, border, line, tick), format="png")
+        for state, (fill, border, tick) in looks.items()
+    }
 
 
 def shown_background(entry: tk.Misc) -> str:
@@ -412,6 +491,79 @@ class Hint:
         self.label.configure(background=background, foreground=foreground, font=font)
 
 
+PANEL_STYLES = ("Card.TFrame", "Panel.TFrame")  # drawn from a picture: the style's own background is what is around them
+
+
+def behind(widget: tk.Misc, override: dict[str, str] | None = None) -> str:
+    """The colour that shows behind ``widget``: the background of its parent, a classic or a ttk one."""
+    parent = widget.master
+    if isinstance(parent, ttk.Widget):
+        style = str(parent.cget("style")) or parent.winfo_class()
+        if style.endswith(PANEL_STYLES):
+            return colours(widget, override)["surface"]
+        found = str(ttk.Style(widget).lookup(style, "background"))
+        return found or colours(widget, override)["window"]
+    try:
+        return str(parent.cget("background"))  # type: ignore[union-attr]
+    except (tk.TclError, AttributeError):
+        return colours(widget, override)["window"]
+
+
+class Backing(tk.Canvas):
+    """The rounded box behind the contents of a compound control, such as the entry and icons of a search box.
+
+    It fills ``owner`` (a frame) from behind; the owner's other children go on top with at least
+    ``INSET`` design pixels around them, or they cover the rounded corners. Call ``paint`` with the colours
+    whenever the control restyles itself; a new size is drawn by itself.
+    """
+
+    INSET = 3
+
+    def __init__(self, owner: tk.Misc, radius: int = 8) -> None:
+        super().__init__(owner, highlightthickness=0, borderwidth=0, takefocus=0)
+        self.radius = radius
+        self._look: tuple[str, str, float, str] | None = None
+        self._pictures: list[tk.PhotoImage] = []
+        self.place(x=0, y=0, relwidth=1, relheight=1)
+        tk.Misc.lower(self)
+        self.bind("<Configure>", lambda _event: self._draw())
+
+    def paint(self, fill: str, border: str, width: float = 1) -> None:
+        """Colours of the box; the corners show what is behind the owner."""
+        self._look = (fill, border, width, behind(self.master))
+        self._draw()
+
+    def _draw(self) -> None:
+        if self._look is None or self.winfo_width() < 4 or self.winfo_height() < 4:
+            return
+        fill, border, thick, outside = self._look
+        width, height, radius = self.winfo_width(), self.winfo_height(), px(self, self.radius)
+        self.configure(background=outside)
+        self.delete("all")
+        part, pictures = paint.corners(self, radius, fill, border, thick)
+        if width < 2 * part or height < 2 * part or not fill:
+            self._pictures = [paint.box(self, width, height, radius, fill, border, thick)]
+            self.create_image(0, 0, image=self._pictures[0], anchor="nw")
+            return
+        self._pictures = pictures
+        self.create_rectangle(part, 0, width - part, height, fill=fill, width=0)
+        self.create_rectangle(0, part, width, height - part, fill=fill, width=0)
+        for line in range(math.ceil(thick) if border else 0):  # the last one of a line of 1.5 pixels is half as strong
+            colour = blend(self, fill, border, min(1.0, thick - line))
+            for x, y, right, bottom in ((part, line, width - part, line + 1), (part, height - line - 1, width - part, height - line),
+                                        (line, part, line + 1, height - part), (width - line - 1, part, width - line, height - part)):
+                self.create_rectangle(x, y, right, bottom, fill=colour, width=0)
+        for picture, x, y in zip(pictures, (0, width - part, 0, width - part), (0, 0, height - part, height - part)):
+            self.create_image(x, y, image=picture, anchor="nw")
+
+
+def field_edge(widget: tk.Misc, palette: dict[str, str], focused: bool = False, invalid: bool = False) -> tuple[str, float]:
+    """The colour and thickness of a field's outline, the same for every entry-like control."""
+    if invalid:
+        return palette["danger"], max(1.5, px(widget, 3) / 2)
+    return (palette["accent"], px(widget, 2)) if focused else (palette["border"], px(widget, 1))
+
+
 def unbind(widget: tk.Misc, sequence: str, identifier: str) -> None:
     """Remove one binding and leave the widget's other bindings of the sequence alone (Python before 3.13
     removes every binding of the sequence when asked to remove one)."""
@@ -419,7 +571,9 @@ def unbind(widget: tk.Misc, sequence: str, identifier: str) -> None:
         script = str(widget.tk.call("bind", widget._w, sequence))  # type: ignore[attr-defined]
         kept = "\n".join(line for line in script.split("\n") if identifier not in line)
         widget.tk.call("bind", widget._w, sequence, kept)  # type: ignore[attr-defined]
-        widget.deletecommand(identifier)
+        if identifier in (widget._tclCommands or ()):  # type: ignore[attr-defined]
+            widget._tclCommands.remove(identifier)  # type: ignore[attr-defined]
+        drop_commands(widget, [identifier])
     except tk.TclError:
         pass  # the widget is already gone
 

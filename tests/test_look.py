@@ -35,8 +35,8 @@ def test_check_pictures_have_three_distinct_states(screen: tk.Tk) -> None:
     assert images["off"].get(centre, centre)[:3] == (255, 255, 255)
     assert images["on"].get(2, centre)[:3] == (0, 80, 255)  # a filled box
     assert images["off"].get(2, centre)[:3] == (255, 255, 255)
-    assert images["mixed"].get(centre, centre)[:3] == (0, 80, 255)  # the bar of a mixed box
-    assert images["mixed"].get(2, 3)[:3] == (255, 255, 255)
+    assert images["mixed"].get(centre, centre)[:3] == (255, 255, 255)  # the bar of a mixed box
+    assert images["mixed"].get(centre, 3)[:3] == (0, 80, 255)
 
 
 def test_a_popup_leaves_other_bindings_on_the_window_alone(screen: tk.Tk) -> None:

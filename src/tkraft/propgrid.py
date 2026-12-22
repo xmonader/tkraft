@@ -11,8 +11,8 @@ reported to ``on_change(name, value)``. A value the editor or the target refuses
 reported to ``on_invalid(name, message)``. Fields with the same ``category`` are listed under one heading;
 a ``readonly`` field is shown but cannot be edited.
 
-The editors are the TKRad ones: ``NumberEntry`` for numbers, ``PickerField`` for colours and fonts and
-``DateField`` for dates.
+The editors are ``LabeledEntry`` for text, ``NumberEntry`` for numbers, ``Switch`` for booleans,
+``AutoCombobox`` for choices, ``ColorField``, ``PickerField`` for fonts and ``DateField``.
 """
 
 from __future__ import annotations
@@ -26,7 +26,9 @@ from dataclasses import dataclass
 from tkinter import ttk
 from typing import Any
 
+from . import buttons as buttons
 from . import ctl as ctl
+from . import fieldbox as fieldbox
 from . import fields as fields_module
 from . import look as look
 from . import pickers as pickers
@@ -34,6 +36,7 @@ from . import scroll as scroll
 
 TYPES = ("text", "int", "float", "bool", "choice", "colour", "font", "date")
 MAX_LABEL = 200
+MAX_HEIGHT = 430  # about ten rows; a grid with more of them scrolls
 
 
 @dataclass
@@ -163,27 +166,31 @@ class _Row:
         self.field, self.label, self.editor, self.read, self.write = field, label, editor, read, write
 
 
-class PropertyGrid(look.Watchable, tk.Frame):
+class PropertyGrid(look.StateOption, look.Watchable, tk.Frame):
     """The grid. ``value`` is a dict of the current values by field name."""
 
     on_invalid: Callable[[str, str], Any] | None = None
 
     def __init__(self, master: tk.Misc, fields: Iterable[Any] = (), target: Any = None, label_width: int = 140, state: str = "normal", **options: Any) -> None:
+        self._check_state(state)
         super().__init__(master, borderwidth=0, takefocus=0, **options)
         self._init_watch()
         self.on_change = None  # (name, value)
-        self._state = ctl.check_state(state)
+        self._init_state(state)
+        self.backing = fieldbox.Edge(self)
         self.label_width = ctl.whole(label_width, "label_width", 40, 1000)
         self._override: dict[str, str] | None = None
         self.design_size = False
         self._rows: dict[str, _Row] = {}
         self._headers: list[tk.Label] = []
+        self._strips: list[fieldbox.Edge] = []
+        self._rules: list[tk.Frame] = []
         self._values: dict[str, Any] = {}
         self._target: Any = None
         self._fields: list[Field] = []
         self._busy = False
         self.scroller = scroll.ScrollFrame(self, scrollbars="vertical", fit_width=True, borderwidth=0, highlightthickness=0)
-        self.scroller.pack(fill="both", expand=True)
+        self.scroller.pack(fill="both", expand=True, padx=look.px(self, 3), pady=look.px(self, 3))
         self.body = self.scroller.body
         self.body.columnconfigure(0, minsize=look.px(self, self.label_width))
         self.body.columnconfigure(1, weight=1)
@@ -253,20 +260,25 @@ class PropertyGrid(look.Watchable, tk.Frame):
     # -- editing -------------------------------------------------------------------------------------
 
     def _commit(self, row: _Row, raw: Any) -> None:
-        if self._busy or self._state != "normal" or row.field.readonly:
+        if self._busy or not self.enabled or row.field.readonly:
             return
         field = row.field
         try:
             value = coerce(field, raw)
-            if value == self._values[field.name]:
+            if value == self._values[field.name] or (field.type == "colour" and self._same_colour(value, self._values[field.name])):
                 return
             self._store(field, value)
         except (ValueError, TypeError, AttributeError) as error:
             self._reject(row, str(error))
             return
         self._values[field.name] = value
-        self._show(row, value)
+        if row.read() != value:  # an editor that has it already may be in the middle of a word
+            self._show(row, value)
         self._notify(field.name, value)
+
+    def _same_colour(self, one: str, other: str) -> bool:
+        """The colour editor writes ``red`` as #ff0000: that is no edit."""
+        return pickers.as_colour(self, one) == pickers.as_colour(self, other)
 
     def _reject(self, row: _Row, message: str) -> None:
         self._show(row, self._values[row.field.name])
@@ -291,99 +303,102 @@ class PropertyGrid(look.Watchable, tk.Frame):
     def _rebuild(self) -> None:
         for child in self.body.winfo_children():
             child.destroy()
-        self._rows, self._headers = {}, []
+        self._rows, self._headers, self._strips, self._rules = {}, [], [], []
+        edge, space = look.px(self, 12), look.px(self, 4)
         grid_row = 0
         for category in dict.fromkeys(field.category for field in self._fields):
             if category:
-                header = tk.Label(self.body, text=category, anchor="w", padx=look.px(self, 6))
-                header.grid(row=grid_row, column=0, columnspan=2, sticky="ew", pady=(look.px(self, 6) if grid_row else 0, 0))
+                strip = tk.Frame(self.body, borderwidth=0)
+                strip.grid(row=grid_row, column=0, columnspan=2, sticky="ew", padx=space, pady=space)
+                self._strips.append(fieldbox.Edge(strip, radius=6))
+                header = tk.Label(strip, text=category, anchor="w", padx=0, borderwidth=0)
+                header.pack(fill="x", padx=(edge - space, 0), pady=look.px(self, 6))
                 self._headers.append(header)
                 grid_row += 1
-            for field in (item for item in self._fields if item.category == category):
-                label = tk.Label(self.body, text=field.label or field.name, anchor="w", padx=look.px(self, 6))
-                label.grid(row=grid_row, column=0, sticky="ew", pady=look.px(self, 1))
+            for place, field in enumerate(item for item in self._fields if item.category == category):
+                if place or (grid_row and not category):
+                    rule = tk.Frame(self.body, height=look.px(self, 1), borderwidth=0)
+                    rule.grid(row=grid_row, column=0, columnspan=2, sticky="ew", padx=edge)
+                    self._rules.append(rule)
+                    grid_row += 1
+                label = tk.Label(self.body, text=field.label or field.name, anchor="w", borderwidth=0, padx=0)
+                label.grid(row=grid_row, column=0, sticky="ew", padx=(edge, look.px(self, 8)), pady=space)
                 editor, read, write = self._editor(field)
-                editor.grid(row=grid_row, column=1, sticky="ew", padx=(0, look.px(self, 4)), pady=look.px(self, 1))
+                editor.grid(row=grid_row, column=1, sticky="w" if field.type == "bool" else "ew", padx=(0, look.px(self, 8)), pady=space)
                 row = _Row(field, label, editor, read, write)
                 self._rows[field.name] = row
                 self._wire(row)
                 self._show(row, self._values[field.name])
                 grid_row += 1
         self.restyle()
+        self._ask_for_room()
         self.scroller.refresh()
 
     def _editor(self, field: Field) -> tuple[tk.Misc, Callable[[], Any], Callable[[Any], None]]:
-        on = self._state == "normal" and not field.readonly
-        kind = field.type
+        kind, state = field.type, "normal" if self.enabled and not field.readonly else "disabled"
+        editor: Any
         if kind == "bool":
-            variable = tk.BooleanVar(self)
-            box = tk.Checkbutton(self.body, variable=variable, anchor="w", state="normal" if on else "disabled")
-            box._variable = variable  # type: ignore[attr-defined]
-            return box, variable.get, variable.set
-        if kind == "choice":
-            combo = ttk.Combobox(self.body, values=list(field.choices), state="readonly" if on else "disabled")
-            return combo, combo.get, combo.set
-        if kind in ("int", "float"):
-            number = fields_module.NumberEntry(self.body, mode="integer" if kind == "int" else "decimal", justify="left", state="normal" if on else "disabled")
-            return number, lambda: number.value, lambda value: setattr(number, "value", value)
-        if kind in ("colour", "font"):
-            picker = fields_module.PickerField(self.body, mode="color" if kind == "colour" else "font", state="normal" if on else "disabled")
-            if not on:
-                picker.button.configure(state="disabled")
-            return picker, lambda: picker.value, lambda value: setattr(picker, "value", value)
-        if kind == "date":
-            date = pickers.DateField(self.body, mode="date", state="normal" if on else "disabled")
-            return date, lambda: date.value, lambda value: setattr(date, "value", value)
-        entry = tk.Entry(self.body, state="normal" if on else "readonly")
-        return entry, entry.get, lambda value: (entry.configure(state="normal"), entry.delete(0, "end"), entry.insert(0, str(value)), entry.configure(state="normal" if on else "readonly"))
+            editor = buttons.Switch(self.body, state=state, width=look.px(self, 44), height=look.px(self, fieldbox.HEIGHT))
+        elif kind == "choice":
+            editor = pickers.AutoCombobox(self.body, items=list(dict.fromkeys(field.choices)), state=state, width=4)
+        elif kind in ("int", "float"):
+            editor = fields_module.NumberEntry(self.body, mode="integer" if kind == "int" else "decimal", justify="left", state=state, width=4)
+        elif kind == "colour":
+            editor = pickers.ColorField(self.body, state=state, width=4)
+        elif kind == "font":
+            editor = fields_module.PickerField(self.body, mode="font", state=state, width=4)
+        elif kind == "date":
+            editor = pickers.DateField(self.body, mode="date", state=state, width=4)
+        else:
+            editor = fields_module.LabeledEntry(self.body, clear_button=False, state="readonly" if self.enabled and field.readonly else state, width=4)
+        return editor, lambda: editor.value, lambda value: setattr(editor, "value", value)
 
     def _wire(self, row: _Row) -> None:
         field, editor = row.field, row.editor
-        if field.readonly or self._state != "normal":
+        if field.readonly or not self.enabled:
             return
-        if field.type == "bool":
-            editor.configure(command=lambda: self._commit(row, row.read()))  # type: ignore[attr-defined]
-        elif field.type == "choice":
-            editor.bind("<<ComboboxSelected>>", lambda _e: self._commit(row, row.read()))
-        elif field.type == "date":
-            editor.watch(lambda: self._commit(row, row.read()) if row.read() is not None else None)  # type: ignore[attr-defined]
-        elif field.type in ("colour", "font"):
-            entry = editor.entry  # type: ignore[attr-defined]
-            editor.watch(lambda: None if self._busy or str(entry.focus_get()) == str(entry) else self._commit(row, row.read()))  # type: ignore[attr-defined]
-            entry.bind("<Return>", lambda _e: self._commit(row, row.read()), add="+")
-            entry.bind("<FocusOut>", lambda _e: self._commit(row, row.read()), add="+")
-        else:
-            for sequence in ("<Return>", "<KP_Enter>", "<FocusOut>"):
-                editor.bind(sequence, lambda _e: self._commit(row, row.read()), add="+")
+        if field.type in ("bool", "choice"):
+            editor.watch(lambda: self._commit(row, row.read()))  # type: ignore[attr-defined]
+            return
+        if field.type in ("date", "colour", "font"):  # these also change through their panel or dialog
+            editor.watch(lambda: self._picked(row))  # type: ignore[attr-defined]
+        for sequence in ("<Return>", "<KP_Enter>", "<FocusOut>"):
+            editor.entry.bind(sequence, lambda _e: self._typed(row), add="+")  # type: ignore[attr-defined]
+
+    def _picked(self, row: _Row) -> None:
+        """The value changed: take it at once, unless the user is typing it."""
+        typing = str(self.tk.call("focus")) == str(row.editor.entry) and not getattr(row.editor, "is_open", False)  # type: ignore[attr-defined]
+        if row.read() is not None and (row.field.type == "date" or not typing):
+            self._commit(row, row.read())
+
+    def _typed(self, row: _Row) -> None:
+        """Enter was pressed or the editor was left."""
+        problem = getattr(row.editor, "error", "")
+        if problem:
+            self._reject(row, problem)
+        elif row.field.type != "date" or row.read() is not None:
+            self._commit(row, row.read())
 
     # -- state and look --------------------------------------------------------------------------------
 
-    @property
-    def state(self) -> str:
-        return self._state
-
-    @property
-    def enabled(self) -> bool:
-        return self._state == "normal"
-
-    def set_enabled(self, enabled: bool) -> None:
-        self.configure(state="normal" if enabled else "disabled")
-
     def configure(self, cnf: Any = None, **options: Any) -> Any:  # type: ignore[override]
-        if isinstance(cnf, dict):
-            options, cnf = {**cnf, **options}, None
-        changed = "state" in options
-        if changed:
-            self._state = ctl.check_state(options.pop("state"))
-        result = super().configure(**options) if options else (None if changed else super().configure())
-        if changed and hasattr(self, "scroller"):
-            self._rebuild()
+        result = super().configure(cnf, **options)
+        if {"width", "height"} & {*options, *(cnf if isinstance(cnf, dict) else ())}:
+            self._ask_for_room()
         return result
 
     config = configure  # type: ignore[assignment]
 
-    def cget(self, key: str) -> Any:
-        return self._state if key == "state" else super().cget(key)
+    def _ask_for_room(self) -> None:
+        """Ask for the size of the rows, up to a limit, or for the ``width`` and ``height`` that were set."""
+        self.body.update_idletasks()
+        edge = 2 * look.px(self, 3)
+        width, height = int(str(self.cget("width"))), int(str(self.cget("height")))
+        self.scroller.configure(width=max(1, width - edge) if width else self.body.winfo_reqwidth(),
+                                height=max(1, height - edge) if height else max(1, min(self.body.winfo_reqheight(), look.px(self, MAX_HEIGHT))))
+
+    def _apply_enabled(self) -> None:
+        self._rebuild()
 
     def apply_palette(self, colours: dict[str, str]) -> None:
         self._override = dict(colours)
@@ -394,32 +409,24 @@ class PropertyGrid(look.Watchable, tk.Frame):
         self.restyle()
 
     def restyle(self) -> None:
-        try:
-            if not self.winfo_exists():
-                return
-        except tk.TclError:
+        if not fieldbox.alive(self):
             return
         palette = look.colours(self, self._override)
-        font = look.font(self, "TkDefaultFont")
-        bold = look.font(self, "TkDefaultFont", 1.0, "bold")
-        super().configure(background=palette["window"])
-        self.scroller.configure(background=palette["window"])
-        self.body.configure(background=palette["window"])
-        self.scroller.canvas.configure(background=palette["window"])
+        surface = palette["surface"]
+        font, bold = look.font(self), look.font(self, weight="bold")
+        tk.Frame.configure(self, background=surface)
+        self.backing.paint(surface, palette["border"], look.px(self, 1))
+        for part in (self.scroller, self.body, self.scroller.canvas):
+            part.configure(background=surface)
+        for child in self.scroller.winfo_children():
+            if isinstance(child, ttk.Scrollbar):
+                fieldbox.paint_bar(child, surface)
+        for strip in self._strips:
+            strip.paint(palette["surface_alt"], palette["surface_alt"])
         for header in self._headers:
-            header.configure(background=palette["surface_alt"], foreground=palette["text"], font=bold)
+            header.configure(background=palette["surface_alt"], foreground=palette["text" if self.enabled else "text_disabled"], font=bold)
+        for rule in self._rules:
+            rule.configure(background=look.blend(self, surface, palette["border"], 0.7))
         for row in self._rows.values():
-            muted = row.field.readonly or self._state != "normal"
-            row.label.configure(background=palette["window"], foreground=palette["text_disabled"] if muted else palette["text"], font=font)
-            if row.field.type == "bool":
-                row.editor.configure(background=palette["window"], foreground=palette["text"], activebackground=palette["window"],  # type: ignore[call-arg]
-                                     selectcolor=palette["surface"], highlightbackground=palette["window"])
-            elif row.field.type == "text":
-                try:
-                    row.editor.configure(
-                        background=palette["surface"], foreground=palette["text"], insertbackground=palette["text"],
-                        readonlybackground=palette["surface_alt"], disabledbackground=palette["surface_alt"],
-                        highlightbackground=palette["border"], highlightcolor=palette["accent"],
-                    )
-                except tk.TclError:
-                    pass
+            row.label.configure(background=surface, foreground=palette["text" if self.enabled else "text_disabled"], font=font)
+            row.editor.apply_palette(self._override or {})  # type: ignore[attr-defined]

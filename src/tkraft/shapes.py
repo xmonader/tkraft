@@ -6,16 +6,18 @@
 
 ``shape`` is rectangle, ellipse, rounded or line. Leave ``fill`` or ``outline`` empty for none; the
 word ``text`` or ``border`` (any ``look`` token) takes that colour from the theme, so the shape
-changes with light and dark. The drawing is redone when the control is resized and when the theme
+changes with light and dark. Curves and slanted lines have smooth edges. The drawing is redone when the control is resized and when the theme
 changes.
 """
 
 from __future__ import annotations
 
+import math
 import tkinter as tk
 from typing import Any
 
 from . import look as look
+from . import paint as paint
 
 SHAPES = ("rectangle", "ellipse", "rounded", "line")
 ARROWS = ("", "none", "first", "last", "both")
@@ -30,22 +32,36 @@ def _colour(widget: tk.Misc, value: str) -> str:
     return palette.get(value, value)
 
 
-def _backdrop(widget: tk.Misc) -> str:
-    """The colour behind the control: its parent's background, else the theme's window colour."""
-    try:
-        return str(widget.master.cget("background"))  # type: ignore[union-attr]
-    except (tk.TclError, AttributeError):
-        return look.colours(widget)["window"]
+def ellipse_png(width: int, height: int, fill: paint.RGB | None, border: paint.RGB | None, thickness: float) -> bytes:
+    """An ellipse that fills the picture, with its outline inside it."""
+    half_w, half_h = width / 2, height / 2
+    band = thickness if border is not None else 0.0
+    base = fill or border or (0, 0, 0)
 
+    def edge(x: float, y: float) -> float:
+        """About how far a point is outside the ellipse; exact enough near its edge."""
+        near, slope = math.hypot(x / half_w, y / half_h), math.hypot(x / half_w ** 2, y / half_h ** 2)
+        return near * (near - 1) / slope if slope else -min(half_w, half_h)
 
-def rounded_points(left: float, top: float, right: float, bottom: float, radius: float) -> list[float]:
-    """Corner points for a smoothed polygon that draws a rounded rectangle."""
-    radius = max(0.0, min(radius, (right - left) / 2, (bottom - top) / 2))
-    return [
-        left + radius, top, right - radius, top, right, top, right, top + radius,
-        right, bottom - radius, right, bottom, right - radius, bottom, left + radius, bottom,
-        left, bottom, left, bottom - radius, left, top + radius, left, top,
-    ]
+    def at(x: float, y: float) -> bytes:
+        far = edge(x, y)
+        outer, inner = max(0.0, min(1.0, 0.5 - far)), max(0.0, min(1.0, 0.5 - far - band))
+        if fill is None:
+            alpha, colour = outer - inner, base
+        else:
+            mix = inner / outer if outer else 0.0
+            alpha, colour = outer, tuple(round(a + (b - a) * mix) for a, b in zip(border or fill, fill))
+        return bytes((*colour, round(alpha * 255))) if alpha > 0.002 else paint.CLEAR
+
+    rows = []
+    for row in range(math.ceil(height / 2)):
+        y = row + 0.5 - half_h
+        left, column = [], 0
+        while column < width // 2 and edge(column + 0.5 - half_w, y) > -band - 1:
+            left.append(at(column + 0.5 - half_w, y))
+            column += 1
+        rows.append(b"".join(left) + at(0.0 if column < width // 2 else 0.5, y) * (width - 2 * column) + b"".join(reversed(left)))
+    return paint.png(width, height, rows + rows[:height // 2][::-1])
 
 
 class Shape(tk.Canvas):
@@ -62,6 +78,7 @@ class Shape(tk.Canvas):
         super().__init__(master, **options)
         self.shape, self.fill, self.outline = shape, fill, outline
         self.outline_width, self.radius, self.arrow = outline_width, radius, arrow
+        self._image: tk.PhotoImage | None = None
         self.bind("<Configure>", lambda _event: self.redraw(), add="+")
         look.follow(self, self.redraw)
 
@@ -90,22 +107,37 @@ class Shape(tk.Canvas):
         width, height = self.winfo_width(), self.winfo_height()
         if width < 2 or height < 2:
             return
-        self.configure(background=_backdrop(self))
-        half = self.outline_width / 2
-        left, top, right, bottom = half, half, width - half - 1, height - half - 1
-        fill, outline = _colour(self, self.fill), _colour(self, self.outline)
-        style: dict[str, Any] = {"fill": fill, "outline": outline if self.outline_width else "", "width": self.outline_width, "tags": "shape"}
+        self.configure(background=look.behind(self))
+        fill, outline = _colour(self, self.fill), _colour(self, self.outline) if self.outline_width else ""
+        self._image = None
         if self.shape == "rectangle":
-            self.create_rectangle(left, top, right, bottom, **style)
+            half = self.outline_width / 2
+            self.create_rectangle(half, half, width - half - 1, height - half - 1, fill=fill, outline=outline, width=self.outline_width, tags="shape")
         elif self.shape == "ellipse":
-            self.create_oval(left, top, right, bottom, **style)
+            inside, edge = paint.rgb(self, fill) if fill else None, paint.rgb(self, outline) if outline else None
+            self._image = tk.PhotoImage(master=self, data=ellipse_png(width, height, inside, edge, self.outline_width), format="png")
         elif self.shape == "rounded":
-            self.create_polygon(rounded_points(left, top, right, bottom, self.radius), smooth=True, splinesteps=12, **style)
-        else:
-            arrows = {"first": "first", "last": "last", "both": "both"}.get(self.arrow, "none")
-            margin = max(half, 4 * self.outline_width if arrows != "none" else half)
-            self.create_line(margin, margin, width - margin - 1, height - margin - 1, fill=outline or fill, width=max(1, self.outline_width),
-                             arrow=arrows, capstyle="round", tags="shape")
+            self._image = paint.box(self, width, height, min(self.radius, width / 2, height / 2), fill, outline, self.outline_width)
+        elif outline or fill:
+            data = paint.strokes_png(self, width, height, self._line(width, height, outline or fill))
+            self._image = tk.PhotoImage(master=self, data=data, format="png")
+        if self._image is not None:
+            self.create_image(0, 0, image=self._image, anchor="nw", tags="shape")
+
+    def _line(self, width: int, height: int, colour: str) -> list[paint.Stroke]:
+        """The line from corner to corner, and two short strokes for each arrowhead."""
+        thick = max(1, self.outline_width)
+        inset = thick / 2 + 0.5
+        first, last = (inset, inset), (width - inset, height - inset)
+        lines: list[paint.Stroke] = [([first, last], thick, colour)]
+        way, head = math.atan2(last[1] - first[1], last[0] - first[0]), min(4 + 3 * thick, math.dist(first, last) / 2)
+        for tip, turn, names in ((first, 0.0, ("first", "both")), (last, math.pi, ("last", "both"))):
+            if self.arrow in names:
+                sides = [(tip[0] + head * math.cos(way + turn + bend), tip[1] + head * math.sin(way + turn + bend)) for bend in (-0.5, 0.5)]
+                # The strokes may not leave the picture: a flat line has its arrowhead across a low box.
+                sides = [(min(max(x, inset), width - inset), min(max(y, inset), height - inset)) for x, y in sides]
+                lines.append(([sides[0], tip, sides[1]], thick, colour))
+        return lines
 
 
 class Separator(tk.Canvas):
@@ -141,7 +173,7 @@ class Separator(tk.Canvas):
     def redraw(self) -> None:
         self.delete("rule")
         width, height = self.winfo_width(), self.winfo_height()
-        self.configure(background=_backdrop(self))
+        self.configure(background=look.behind(self))
         colour = _colour(self, self.colour)
         thick = look.px(self, self.thickness)
         if self.orient == "horizontal":
