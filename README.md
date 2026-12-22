@@ -64,7 +64,7 @@ python3 examples/responsive.py
 
 ## Website
 
-The page in `site/` is static. `python3 scripts/site_shots.py` takes its pictures again, and `.github/workflows/pages.yml` publishes it when `main` changes, once GitHub Pages is set to "GitHub Actions" in the settings of the repository.
+The page in `site/` is static. `python3 scripts/site_shots.py` takes its pictures again, and `.github/workflows/pages.yml` publishes it when `main` or `master` changes, once GitHub Pages is set to "GitHub Actions" in the settings of the repository.
 
 ## Test
 
