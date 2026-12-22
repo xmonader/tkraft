@@ -369,12 +369,13 @@ def test_a_long_text_is_cut_and_shown_as_a_tooltip(window: tk.Tk) -> None:
 def test_a_message_passes_and_the_present_text_comes_back(window: tk.Tk) -> None:
     bar = status_bar(window)
     side, ready = bar.add_panel("Side"), bar.add_panel("Ready", width="stretch")
-    bar.show_message("Saved", 60)
+    bar.show_message("Saved", 60_000)
     window.update()
     assert texts(ready) == ["Saved"] and texts(side) == ["Side"] and ready.text == "Ready"
     ready.text = "Editing"
     window.update()
     assert texts(ready) == ["Saved"]
+    bar.show_message("Saved", 1)
     pump(window, lambda: texts(ready) == ["Editing"])
     assert texts(ready) == ["Editing"]
     bar.show_message("First", 40)
