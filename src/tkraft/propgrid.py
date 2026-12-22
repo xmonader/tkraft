@@ -85,14 +85,14 @@ def coerce(field: Field, value: Any) -> Any:
     if kind == "int":
         if isinstance(value, bool):
             raise ValueError("a whole number is needed")
+        if value is None:
+            raise ValueError("a whole number is needed")
         try:
-            number = int(value) if isinstance(value, (int, str)) else value
-        except ValueError:
+            number = int(value)
+        except (TypeError, ValueError, OverflowError):  # OverflowError: infinity
             raise ValueError(f"{value!r} is not a whole number") from None
-        if isinstance(number, float):
-            if number != int(number):
-                raise ValueError(f"{value!r} is not a whole number")
-            number = int(number)
+        if not isinstance(value, str) and number != value:
+            raise ValueError(f"{value!r} is not a whole number")
         return _in_range(field, number)
     if kind == "float":
         if isinstance(value, bool):
@@ -203,7 +203,9 @@ class PropertyGrid(look.Watchable, tk.Frame):
         self._values = {}
         for field in chosen:
             try:
-                self._values[field.name] = coerce(field, self._read(field))
+                found = self._read(field)
+                blank = found is None and field.type == "int"  # shown as an empty box until a number is typed
+                self._values[field.name] = None if blank else coerce(field, found)
             except (KeyError, AttributeError) as error:
                 raise ValueError(f"the target has no {field.name!r}") from error
         self._rebuild()
@@ -412,3 +414,12 @@ class PropertyGrid(look.Watchable, tk.Frame):
             if row.field.type == "bool":
                 row.editor.configure(background=palette["window"], foreground=palette["text"], activebackground=palette["window"],  # type: ignore[call-arg]
                                      selectcolor=palette["surface"], highlightbackground=palette["window"])
+            elif row.field.type == "text":
+                try:
+                    row.editor.configure(
+                        background=palette["surface"], foreground=palette["text"], insertbackground=palette["text"],
+                        readonlybackground=palette["surface_alt"], disabledbackground=palette["surface_alt"],
+                        highlightbackground=palette["border"], highlightcolor=palette["accent"],
+                    )
+                except tk.TclError:
+                    pass

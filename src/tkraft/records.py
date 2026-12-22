@@ -76,6 +76,7 @@ class RecordSet:
         self._current = -1
         self._pending: dict[str, Any] = {}
         self._inserting = -1  # the index of a new row that is not stored yet
+        self._loading = False  # the owner is replacing every row and sets the current row itself
         self._listeners: list[Callable[[str], None]] = []
         self._unsubscribe_model: Callable[[], None] | None = None
         self.row = RowProxy(self)
@@ -90,21 +91,29 @@ class RecordSet:
     def _model_changed(self, change: models.Change) -> None:
         count = self.model.count()
         if change.kind == "reset":
-            return  # the owner of the reset decides the new current row
-        if change.kind == "insert" and change.index <= self._current:
-            self._current += change.count
+            if self._loading:
+                return
+            self._pending, self._inserting = {}, -1  # nothing says which of the new rows they belonged to
+            self._current = min(self._current, count - 1)
+        elif change.kind == "insert":
+            if change.index <= self._current:
+                self._current += change.count
+            if change.index <= self._inserting:
+                self._inserting += change.count
         elif change.kind == "remove":
             if change.index <= self._current < change.index + change.count:
                 self._current = min(change.index, count - 1)
                 self._pending = {}
             elif change.index < self._current:
                 self._current -= change.count
+            if change.index <= self._inserting < change.index + change.count:
+                self._inserting = -1
+            elif change.index < self._inserting:
+                self._inserting -= change.count
         if count == 0:
             self._current = -1
         elif self._current < 0:
             self._current = 0
-        if self._inserting >= count:
-            self._inserting = -1
         self._tell("change")
 
     # -- state ------------------------------------------------------------------------------------------------
@@ -273,7 +282,7 @@ class RecordSet:
         """Store ``_pending`` in the current row. A subclass that has a database overrides this."""
         index = self._current
         if self._pending:
-            self.model.update(index, **self._pending)
+            self.model.set_fields(index, self._pending)
 
     def append(self, **values: Any) -> bool:
         """Start a new row (after the last) and make it current; ``post()`` stores it."""
@@ -301,7 +310,6 @@ class RecordSet:
         except (models.EditRefused, RecordError) as error:
             self._report(error)
             return False
-        self._pending = {} if index == self._current else self._pending
         return True
 
     def _delete(self, index: int) -> None:

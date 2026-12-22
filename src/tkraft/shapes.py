@@ -2,7 +2,7 @@
 
     Shape(parent, shape="rounded", fill="#e8f0fe", outline="#1a73e8", outline_width=2, radius=12)
     Shape(parent, shape="line", arrow="last", outline_width=3)         # corner to corner, arrowhead at the end
-    Separator(parent, orient="horizontal")                              # a thin rule that follows the theme
+    Separator(parent, orient="horizontal")                              # a thin rule: stretch it with fill="x"
 
 ``shape`` is rectangle, ellipse, rounded or line. Leave ``fill`` or ``outline`` empty for none; the
 word ``text`` or ``border`` (any ``look`` token) takes that colour from the theme, so the shape
@@ -67,6 +67,8 @@ class Shape(tk.Canvas):
 
     def configure(self, cnf: Any = None, **options: Any) -> Any:  # type: ignore[override]
         """Canvas options as usual; ``fill`` and ``outline`` set the drawing's colours (a theme binding uses them)."""
+        if isinstance(cnf, dict):  # shape["fill"] = ... arrives as a dictionary
+            cnf, options = None, {**cnf, **options}
         mine = {name: options.pop(name) for name in ("fill", "outline") if name in options}
         result = super().configure(cnf, **options) if (cnf is not None or options) else super().configure()
         if mine:
@@ -114,6 +116,10 @@ class Separator(tk.Canvas):
             raise ValueError("thickness must be at least 1")
         options.setdefault("highlightthickness", 0)
         options.setdefault("borderwidth", 0)
+        # A Canvas asks for 10 by 7 cm; a rule only asks for its thickness and is stretched by its layout.
+        thick = look.px(master, thickness)
+        options.setdefault("width", 1 if orient == "horizontal" else thick)
+        options.setdefault("height", thick if orient == "horizontal" else 1)
         super().__init__(master, **options)
         self.orient, self.thickness, self.colour = orient, thickness, colour
         self.bind("<Configure>", lambda _event: self.redraw(), add="+")
@@ -121,6 +127,8 @@ class Separator(tk.Canvas):
 
     def configure(self, cnf: Any = None, **options: Any) -> Any:  # type: ignore[override]
         """Canvas options as usual; ``colour`` sets the rule's colour."""
+        if isinstance(cnf, dict):
+            cnf, options = None, {**cnf, **options}
         mine = options.pop("colour", None)
         result = super().configure(cnf, **options) if (cnf is not None or options) else super().configure()
         if mine is not None:

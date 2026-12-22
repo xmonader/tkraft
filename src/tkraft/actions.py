@@ -54,7 +54,7 @@ def describe_shortcut(sequence: str) -> str:
         return ""
     parts = sequence.strip("<>").split("-")
     names = {"Control": "Ctrl", "Mod1": "Cmd", "Return": "Enter", "Prior": "PageUp", "Next": "PageDown"}
-    shown = [names.get(part, part) for part in parts[:-1]]
+    shown = [names.get(part, part) for part in parts[:-1] if part not in {"Key", "KeyPress"}]
     key = parts[-1]
     shown.append(names.get(key, key.upper() if len(key) == 1 else key))
     return "+".join(shown)
@@ -166,13 +166,15 @@ class Action:
         for sequence in key_sequences(value) if value else ():
             if sequence not in self._bound:
                 self._bound.add(sequence)
-                self.master.bind(sequence, lambda event, key=sequence: self._pressed(key), add="+")
+                self.master.bind(sequence, lambda event, key=sequence: self._pressed(key, event), add="+")
         self._refresh()
 
-    def _pressed(self, sequence: str) -> str | None:
+    def _pressed(self, sequence: str, event: tk.Event) -> str | None:
         """A shortcut key was pressed: run the action unless it is disabled or was replaced."""
         if sequence not in (key_sequences(self._shortcut) if self._shortcut else ()):
             return None
+        if sequence != self._shortcut and "Shift" not in self._shortcut and event.state & 0x1:
+            return None  # the upper case twin is there for Caps Lock; with Shift it is another shortcut
         return "break" if self.invoke() else None
 
     # -- running ---------------------------------------------------------------------------
@@ -207,8 +209,9 @@ class Action:
         button.configure(command=self.invoke)  # type: ignore[call-arg]
         relief = "" if themed else str(button.cget("relief"))
         compound = "" if themed else str(button.cget("compound"))
-        own = (str(button.cget("text")), button.cget("underline"), str(button.cget("image")))
-        tip = tooltip.Tooltip(button, lambda: self._tooltip)
+        own = (str(button.cget("text")), button.cget("underline"), button.cget("image"))  # ttk gives the image as a tuple
+        tip = getattr(button, "_tkrad_tooltip", None) or tooltip.Tooltip(button, "")
+        own_tip = tip._text if callable(tip._text) else (lambda text=tip._text: text)
 
         def apply(action: Action) -> None:
             options: dict[str, Any] = {}
@@ -234,7 +237,7 @@ class Action:
                 if action.checkable:
                     options["relief"] = "sunken" if action._checked else relief
             button.configure(**options)  # type: ignore[call-arg]
-            tip.set_text(lambda: action._tooltip)
+            tip.set_text(lambda: action._tooltip or own_tip())
 
         self._add(apply, lambda: _exists(button))
 

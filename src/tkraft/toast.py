@@ -57,6 +57,7 @@ class Toast:
         self.master, self.name, self.position = master, name, position
         self.duration, self.max_visible, self.width, self.spacing, self.margin = duration, max_visible, width, spacing, margin
         self._host = master.winfo_toplevel()
+        self._root = master._root()  # owns the timers: one of a destroyed window is an error in Tk
         self._dispatcher = threads.Dispatcher.of(master)
         self._numbers = itertools.count(1)
         self._lock = threading.Lock()
@@ -143,7 +144,11 @@ class Toast:
     def _colours(self, item: _Item) -> dict[str, str]:
         palette = look.colours(self._host)
         dark = _is_dark(self._host, palette["window"])
-        stripe = {"info": palette["accent"], "error": palette["danger"]}.get(item.kind) or (DARK if dark else LIGHT)[item.kind]
+        stripe = {
+            "info": palette["accent"], "error": palette["danger"],
+            "success": palette.get("success") or (DARK if dark else LIGHT)["success"],
+            "warning": palette.get("warning") or (DARK if dark else LIGHT)["warning"],
+        }[item.kind]
         return {"back": palette["surface"], "text": palette["text"], "muted": palette["text_muted"], "stripe": stripe, "border": palette["border"]}
 
     def _build(self, item: _Item) -> None:
@@ -174,14 +179,14 @@ class Toast:
 
     def _arm(self, item: _Item, milliseconds: int) -> None:
         if item.job is not None:
-            self._host.after_cancel(item.job)
+            self._root.after_cancel(item.job)
             item.job = None
         if milliseconds > 0 and item.frame is not None:
-            item.job = self._host.after(milliseconds, lambda: self._remove(item.number))
+            item.job = self._root.after(milliseconds, lambda: self._remove(item.number))
 
     def _pause(self, item: _Item) -> None:
         if item.job is not None:
-            self._host.after_cancel(item.job)
+            self._root.after_cancel(item.job)
             item.job = None
 
     def _resume(self, item: _Item) -> None:
@@ -200,7 +205,7 @@ class Toast:
             if item.number == number:
                 self._shown.remove(item)
                 if item.job is not None:
-                    self._host.after_cancel(item.job)
+                    self._root.after_cancel(item.job)
                 if item.frame is not None and item.frame.winfo_exists():
                     item.frame.destroy()
                 item.frame = None

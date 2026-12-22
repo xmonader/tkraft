@@ -29,6 +29,9 @@ from typing import Any
 
 from .thread import Dispatcher
 
+MAX_BACKLOG = 2000  # events waiting for the Tk thread before reading pauses
+ACCEPT_RETRY_SECONDS = 0.2
+
 
 def _fire(owner: Any, handler: Callable[..., Any] | None, *args: Any) -> None:
     if handler is None:
@@ -48,6 +51,13 @@ class _Component:
         self._closed = False
         self._backlog = 0
         self._dispatcher.on_close(self.close)
+        master.bind("<Destroy>", self._master_destroyed, add="+")
+
+    def _master_destroyed(self, event: Any) -> None:
+        if event.widget is self.master:
+            self._dispatcher.remove_close_hook(self.close)
+            if not self._closed:
+                self.close()
 
     def _start(self, target: Callable[..., None], *args: Any, label: str = "") -> threading.Thread:
         thread = threading.Thread(target=target, args=args, name=f"{type(self).__name__}:{self.name}:{label}", daemon=True)
@@ -69,8 +79,9 @@ class _Component:
         if not self._closed:
             _fire(self, handler, *args)
 
-    def _wait_for_the_ui(self, limit: int = 2000) -> None:
-        while self._backlog > limit and not self._closed:
+    def _wait_for_the_ui(self, wanted: Callable[[], bool], limit: int = MAX_BACKLOG) -> None:
+        """Hold a reading thread while the Tk thread is behind and ``wanted`` still says the socket is in use."""
+        while self._backlog > limit and not self._closed and wanted():
             time.sleep(0.005)
 
     def _join(self, seconds: float = 3.0) -> None:
@@ -81,9 +92,14 @@ class _Component:
                 if remaining > 0:
                     thread.join(remaining)
 
+    def stop(self) -> None:
+        raise NotImplementedError
+
     def close(self) -> None:
+        """Stop for good; no event follows."""
         self._closed = True
-        self._join(0.5)
+        self.stop()
+
 
 FRAMINGS = ("lines", "bytes", "json")
 MAX_DATAGRAM = 65507
@@ -214,7 +230,7 @@ class _Stream(_Component):
                     on_error(str(message))
                 else:
                     on_message(message)
-                self._wait_for_the_ui()
+                self._wait_for_the_ui(lambda: connection.open)
         return "closed"
 
     def _send(self, connection: _Connection, data: Any) -> bool:
@@ -291,13 +307,22 @@ class TcpServer(_Stream):
         return True
 
     def _accept(self, listener: socket.socket) -> None:
+        failing = False
         while self._listener is listener and not self._closed:
             try:
                 sock, address = listener.accept()
             except TimeoutError:
                 continue
-            except OSError:
-                return
+            except OSError as error:
+                if self._listener is not listener or self._closed:
+                    return
+                # Out of file descriptors, or a peer that left at once: the next connection may work.
+                if not failing:
+                    failing = True
+                    self._post(self.failed, f"Cannot accept a connection, trying again: {error}")
+                time.sleep(ACCEPT_RETRY_SECONDS)
+                continue
+            failing = False
             with self._lock:
                 full = len(self._connections) >= self.max_clients
                 ident = self._next
@@ -332,6 +357,7 @@ class TcpServer(_Stream):
         return sum(1 for ident in self.clients if self.send(ident, data))
 
     def disconnect(self, client_id: int) -> None:
+        """Drop a client at once; messages to it that are still waiting to be sent are lost."""
         connection = self._connections.get(client_id)
         if connection is not None:
             connection.close()
@@ -347,10 +373,6 @@ class TcpServer(_Stream):
         for connection in list(self._connections.values()):
             connection.close()
         self._join()
-
-    def close(self) -> None:
-        super().close()
-        self.stop()
 
 
 class TcpClient(_Stream):
@@ -384,7 +406,7 @@ class TcpClient(_Stream):
     def _run(self, attempt: int) -> None:
         try:
             sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
-        except (OSError, OverflowError) as error:
+        except (OSError, OverflowError, UnicodeError) as error:  # UnicodeError: not a possible host name
             self._post(self.failed, f"Cannot connect to {self.host}:{self.port}: {error}")
             return
         sock.settimeout(None)
@@ -406,13 +428,14 @@ class TcpClient(_Stream):
         return connection is not None and connection.open and self._send(connection, data)
 
     def disconnect(self) -> None:
+        """Close the connection at once; messages that are still waiting to be sent are lost."""
         self._attempt += 1  # a connect still in progress is dropped when it finishes
         connection = self._connection
         if connection is not None:
             connection.close()
 
-    def close(self) -> None:
-        super().close()
+    def stop(self) -> None:
+        """Disconnect and wait for the threads to end."""
         self.disconnect()
         self._join()
 
@@ -464,8 +487,9 @@ class UdpSocket(_Component):
                 data = self._decode(block)
             except (ValueError, RecursionError) as error:
                 self._post(self.failed, f"A datagram from {address[0]} is not valid {self.framing}: {error}")
-                continue
-            self._post(self.message, data, address)
+            else:
+                self._post(self.message, data, address)
+            self._wait_for_the_ui(lambda: self._sock is sock)  # the system drops what does not fit its buffer
 
     def _decode(self, block: bytes) -> Any:
         if self.framing == "bytes":
@@ -496,10 +520,6 @@ class UdpSocket(_Component):
             except OSError:
                 pass
         self._join()
-
-    def close(self) -> None:
-        super().close()
-        self.stop()
 
 
 __all__ = ["TcpClient", "TcpServer", "UdpSocket", "encode"]

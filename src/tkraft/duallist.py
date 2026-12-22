@@ -19,6 +19,7 @@ from typing import Any
 from . import ctl as ctl
 from . import look as look
 from . import model as models
+from . import tooltip as tooltip
 
 
 class DualList(look.Watchable, models.ModelClient, tk.Frame):
@@ -83,7 +84,12 @@ class DualList(look.Watchable, models.ModelClient, tk.Frame):
         return box
 
     def _button(self, parent: tk.Misc, text: str, command: Callable[[], None], tip: str) -> tk.Button:
-        return tk.Button(parent, text=text, command=command, width=3, takefocus=1)
+        button = tk.Button(parent, text=text, command=command, width=3, takefocus=1)
+        # Tk lights a button under the pointer on X11 only
+        button.bind("<Enter>", lambda _e: button.configure(background=button.cget("activebackground")) if button.cget("state") != "disabled" else None)
+        button.bind("<Leave>", lambda _e: button.configure(background=self._button_colour))
+        tooltip.Tooltip(button, tip)
+        return button
 
     def _model_host(self) -> tk.Misc:
         return self
@@ -91,11 +97,13 @@ class DualList(look.Watchable, models.ModelClient, tk.Frame):
     def _model_changed(self, change: models.Change) -> None:
         source = self._model
         if source is None:
+            self.set_items([])
             return
         key = models.first_key(source, self.column)
         names = [source.text(index, key) for index in range(source.count())] if key else []
-        keep = [item for item in self._selected if item in names]
-        self.set_items(names, keep)
+        names = list(dict.fromkeys(names))  # the same text twice is one choice, as in a MultiCombobox
+        known = set(names)
+        self.set_items(names, [item for item in self._selected if item in known])
 
     # -- the lists -----------------------------------------------------------------------------------
 
@@ -105,7 +113,8 @@ class DualList(look.Watchable, models.ModelClient, tk.Frame):
 
     @property
     def available(self) -> list[str]:
-        return [item for item in self._items if item not in self._selected]
+        taken = set(self._selected)
+        return [item for item in self._items if item not in taken]
 
     @property
     def value(self) -> list[str]:
@@ -118,27 +127,33 @@ class DualList(look.Watchable, models.ModelClient, tk.Frame):
     def set_items(self, items: Iterable[str], selected: Iterable[str] = ()) -> None:
         """Replace the items and the selected ones. Raises ValueError for a repeated item or a selected one that is not an item."""
         names = [str(item) for item in items]
-        if len(set(names)) != len(names):
+        known = set(names)
+        if len(known) != len(names):
             raise ValueError("the items must all be different")
         chosen = [str(item) for item in selected]
-        unknown = next((item for item in chosen if item not in names), None)
+        unknown = next((item for item in chosen if item not in known), None)
         if unknown is not None:
             raise ValueError(f"{unknown!r} is selected but is not one of the items")
-        if len(set(chosen)) != len(chosen):
+        picked = set(chosen)
+        if len(picked) != len(chosen):
             raise ValueError("an item cannot be selected twice")
         before = list(self._selected)
         self._items = names
-        self._selected = [item for item in names if item in chosen] if self.keep_order else chosen
+        self._selected = [item for item in names if item in picked] if self.keep_order else chosen
         self._fill()
         if self._selected != before:
             self._changed()
 
     def _fill(self) -> None:
         for box, contents in ((self.available_box, self.available), (self.selected_box, self._selected)):
+            top, active = box.nearest(0), box.index("active")
             box.configure(state="normal")  # a disabled list cannot be filled
             box.delete(0, "end")
             for item in contents:
                 box.insert("end", item)
+            if contents:
+                box.yview(max(0, top))
+                box.activate(max(0, min(active, len(contents) - 1)))
             box.configure(state=self._state)
         self._update_buttons()
 
@@ -155,7 +170,8 @@ class DualList(look.Watchable, models.ModelClient, tk.Frame):
         """Select the given available items."""
         if self._state != "normal":
             return
-        wanted = [name for name in names if name in self.available]
+        free = set(self.available)
+        wanted = [name for name in names if name in free]
         if not wanted:
             return
         if self.keep_order:
@@ -170,7 +186,7 @@ class DualList(look.Watchable, models.ModelClient, tk.Frame):
         """Take the given items out of the selected list."""
         if self._state != "normal":
             return
-        gone = {name for name in names if name in self._selected}
+        gone = set(names) & set(self._selected)
         if gone:
             self._selected = [item for item in self._selected if item not in gone]
             self._fill()
@@ -259,8 +275,10 @@ class DualList(look.Watchable, models.ModelClient, tk.Frame):
             box.master.configure(background=palette["window"])
         for child in self.grid_slaves(row=1, column=1):
             child.configure(background=palette["window"])
+        hover = look.blend(self, palette["surface_alt"], palette["accent"], 0.18)
+        self._button_colour = palette["surface_alt"]
         for button in self.buttons.values():
-            button.configure(background=palette["surface_alt"], foreground=palette["text"], activebackground=palette["border"],
+            button.configure(background=palette["surface_alt"], foreground=palette["text"], activebackground=hover,
                              activeforeground=palette["text"], disabledforeground=palette["text_disabled"], highlightbackground=palette["border"],
-                             highlightcolor=palette["accent"], font=font)
+                             highlightcolor=palette["accent"], font=font, relief="flat", borderwidth=1, cursor="hand2")
         self._update_buttons()

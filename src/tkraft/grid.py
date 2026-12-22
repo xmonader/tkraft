@@ -103,6 +103,10 @@ class DataGrid(look.Watchable, tk.Frame):
         self._holding = False
         self._column_hint = ""
         self._editor: cells.CellEditor | None = None
+        self._edit_row: int | None = None  # where the edited record is now: rows move under an open editor
+        self._edit_key = ""
+        self._committing = False
+        self._carried: dict[str, bool] = {}  # what the row that is changing place was
         self._filter_entries: dict[str, tk.Entry] = {}
         self._filter_hints: list[look.Hint] = []
         self._filter_job: str | None = None
@@ -122,6 +126,8 @@ class DataGrid(look.Watchable, tk.Frame):
         self.model = model if model is not None else models.TableModel(columns, rows, coerce=True)
         self.bind("<Destroy>", self._destroyed, add="+")
         look.follow(self, self._restyle)
+        if self._state == "disabled":
+            self.set_enabled(False)
 
     # -- construction
     def _build(self) -> None:
@@ -255,12 +261,13 @@ class DataGrid(look.Watchable, tk.Frame):
         if not self._filter_row:
             return
         for column in self.view.columns:
-            variable = tk.StringVar(self)
-            entry = tk.Entry(self.filters, borderwidth=0, highlightthickness=1, relief="flat", textvariable=variable)
+            variable = tk.StringVar(self, self.view.text_filters.get(column.key, ""))
+            entry = tk.Entry(self.filters, borderwidth=look.px(self, 3), highlightthickness=1, relief="flat", textvariable=variable)
             self._filter_hints.append(look.Hint(entry, variable, "Filter"))
             entry.bind("<KeyRelease>", lambda _e: self._filter_soon())
             entry.bind("<Escape>", lambda _e, key=column.key: self.set_filter_text(key, ""))
             entry.bind("<Down>", lambda _e: self.tree.focus_set())
+            entry.configure(state="normal" if self.enabled else "disabled")
             self._filter_entries[column.key] = entry
         self.filters.configure(height=look.px(self, 26))
         self.after_idle(self._layout_filters)
@@ -564,9 +571,10 @@ class DataGrid(look.Watchable, tk.Frame):
     def _view_changed(self, change: models.Change) -> None:
         if self._holding:
             return
-        self._close_editor(False)
         self._totals_soon()
         count = self.view.count()
+        if change.kind == "reset" or self._committing:  # its value is in the model: on_edit must find it closed
+            self._close_editor(False)
         if change.kind == "reset":
             self._selected.clear()
             self._cursor = self._anchor = -1
@@ -577,16 +585,25 @@ class DataGrid(look.Watchable, tk.Frame):
             self._selection_changed()
             return
         if change.kind == "update":
+            if change.index == self._edit_row and (change.keys is None or self._edit_key in change.keys):
+                self._close_editor(False)  # the cell being edited got another value
             position = change.index - self._first
             if 0 <= position < self._fit and position < len(self._iids) and change.index < count:
                 self._draw_row(position, self._iids[position])
             return
         self._shift_selection(change)
-        if change.index < self._first + self._fit:
+        if self.editor is not None and self._edit_row is not None:
+            self._reveal(self._edit_row)
+            self._render()
+            box = cells.cell_box(self.tree, self._iids[self._edit_row - self._first], self._edit_key)
+            if box is not None:
+                self.editor.move_to(box)
+        elif change.index < self._first + self._fit:
             self._render()
         else:
             self._scrollbar()
-        self._selection_changed()
+        if not self._carried:  # the row is on its way to its new place: tell once, when it is there
+            self._selection_changed()
 
     def _shift_selection(self, change: models.Change) -> None:
         low, amount = change.index, change.count
@@ -596,8 +613,26 @@ class DataGrid(look.Watchable, tk.Frame):
                 value = getattr(self, name)
                 if value >= low:
                     setattr(self, name, value + amount)
+            if self._edit_row is not None and self._edit_row >= low:
+                self._edit_row += amount
+            carried, self._carried = self._carried, {}
+            if carried.get("selected"):
+                self._selected.add(low)
+            for name in ("_cursor", "_anchor", "_edit_row"):
+                if carried.get(name):
+                    setattr(self, name, low)
             return
         high = low + amount
+        if self.view.moving:
+            self._carried = {name: getattr(self, name) == low for name in ("_cursor", "_anchor", "_edit_row")}
+            self._carried["selected"] = low in self._selected
+        if self._edit_row is not None:
+            if self._edit_row >= high:
+                self._edit_row -= amount
+            elif self._edit_row >= low:
+                self._edit_row = None
+                if not self.view.moving:
+                    self._close_editor(False)
         self._selected = {row - amount if row >= high else row for row in self._selected if not low <= row < high}
         for name in ("_cursor", "_anchor"):
             value = getattr(self, name)
@@ -777,8 +812,10 @@ class DataGrid(look.Watchable, tk.Frame):
         if key == "space" and self._cursor >= 0:
             if control:
                 self.select(self._cursor, toggle=True)
-            elif self.editable and self._column_hint and self._is_check(self._column_hint):
-                self.toggle_cell(self._cursor, self._column_hint)
+            elif self.editable:
+                target = self._check_key()
+                if target is not None:
+                    self.toggle_cell(self._cursor, target)
             return "break"
         if key in {"F2", "Return", "KP_Enter"} and self._cursor >= 0:
             if self.editable:
@@ -799,6 +836,11 @@ class DataGrid(look.Watchable, tk.Frame):
     # -- editing
     def _editable_keys(self) -> list[str]:
         return [column.key for column in self.view.columns if self._can_edit(column.key) and column.editor_kind != "check"]
+
+    def _check_key(self) -> str | None:
+        """The check box column Space toggles: the one last clicked, else the first."""
+        keys = [key for key in self._keys if self._is_check(key)]
+        return self._column_hint if self._column_hint in keys else keys[0] if keys else None
 
     def _first_editable_key(self) -> str | None:
         keys = self._editable_keys()
@@ -831,15 +873,34 @@ class DataGrid(look.Watchable, tk.Frame):
         self._render()
         self.tree.update_idletasks()
         iid = self._iids[row - self._first]
-        box = self.tree.bbox(iid, key)
-        if not box:
+        box = cells.cell_box(self.tree, iid, key)
+        if box is None:
             return False
         self._column_hint = key
+        self._edit_row, self._edit_key = row, key
+        stored: list[int | None] = []  # where the record went when the value was stored
         self._editor = cells.CellEditor(
-            self.tree, box, column, self.view.value(row, key), lambda value: self._store(row, key, value), lambda: None,
-            lambda step: self._move_edit(row, key, step), self._override, self.first_weekday,
+            self.tree, box, column, self.view.value(row, key), lambda value: self._accept_edit(value, stored), lambda: None,
+            lambda step: self._move_edit(step, stored[-1] if stored else self._edit_row, key), self._override, self.first_weekday,
         )
         return True
+
+    def _accept_edit(self, value: Any, stored: list[int | None]) -> str:
+        """What the open editor calls with its value; Tab then goes on from where the record is now."""
+        if self._edit_row is None:
+            return ""
+        editor = self._editor
+        source = self.view.source_index(self._edit_row)
+        self._committing = True
+        try:
+            message = self._store(self._edit_row, self._edit_key, value)
+        finally:
+            self._committing = False
+        if not message:
+            stored.append(self.view.view_index(source))
+            if self._editor is None or self._editor is editor:  # on_edit may have opened the next one
+                self._edit_row = stored[-1]
+        return message
 
     def _store(self, row: int, key: str, value: Any) -> str:
         """Take an edited value: ``on_validate`` may refuse it, then it goes to the model, then ``on_edit``."""
@@ -854,6 +915,8 @@ class DataGrid(look.Watchable, tk.Frame):
             self.view.set_value(row, key, value)  # the model announces it and the row redraws
         except models.EditRefused as refusal:
             return str(refusal)  # the editor stays open with what was typed, and shows why
+        finally:
+            self._committing = False
         moved = self.view.view_index(source)
         if moved is not None and moved != row:
             self.select(moved)  # a sort on this column moved the row: the selection goes with it
@@ -861,10 +924,10 @@ class DataGrid(look.Watchable, tk.Frame):
             self.on_edit(moved if moved is not None else row, key, value)
         return ""
 
-    def _move_edit(self, row: int, key: str, step: int) -> None:
+    def _move_edit(self, step: int, row: int | None, key: str) -> None:
         keys = self._editable_keys()
         count = self.view.count()
-        if not keys or not count:
+        if not keys or not count or row is None:  # None: a filter hid the record because of the edit
             return
         spot = row * len(keys) + (keys.index(key) if key in keys else 0) + step
         if not 0 <= spot < count * len(keys):

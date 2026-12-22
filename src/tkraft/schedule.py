@@ -13,7 +13,8 @@ default) drops it and waits for the next regular time; ``missed="run_once"`` run
 Several missed runs are never made up. A handler that is still running (an async handler) at the next
 time is skipped, and a handler that takes longer than the interval delays the next run by a full
 interval after it ended, so runs never pile up. A clock set back never repeats a run that already
-happened. Every check runs on the Tk thread from an ``after`` timer; the handler needs no locking.
+happened. ``every`` and ``idle`` measure real time, so a change to or from daylight saving time does not
+move them; ``daily`` and ``at`` follow the local clock. Every check runs on the Tk thread from an ``after`` timer; the handler needs no locking.
 Standard library only.
 """
 
@@ -109,8 +110,9 @@ class Scheduler:
         missed: str = "skip",
         enabled: bool = True,
         *,
-        wall: Callable[[], dt.datetime] = dt.datetime.now,
+        wall: Callable[[], dt.datetime] | None = None,
         mono: Callable[[], float] = time.monotonic,
+        utc: Callable[[], float] | None = None,
         watcher: Any = None,
     ) -> None:
         self.seconds, self._clock, self._target = check_settings(mode, seconds, at, idle_seconds, missed)
@@ -124,7 +126,10 @@ class Scheduler:
         self.runs = 0
         self.missed_runs = 0
         self.skipped_runs = 0
-        self._wall = wall
+        self._wall = wall or dt.datetime.now
+        # Seconds that no time zone change can move. A test that brings only its own wall clock is
+        # measured by that clock.
+        self._utc = utc or (time.time if wall is None else None)
         self._mono = mono
         self.watcher = watcher if watcher is not None else (IdleWatcher.of(master) if mode == "idle" else None)
         self._job: str | None = None
@@ -134,8 +139,7 @@ class Scheduler:
         self._last_target: dt.datetime | None = None
         self._armed = True
         self._reset = 0.0
-        self._last_wall = wall()
-        self._last_mono = mono()
+        self._note_clocks()
         master.bind("<Destroy>", self._master_destroyed, add="+")
         if enabled:
             self.start()
@@ -164,8 +168,7 @@ class Scheduler:
     def start(self) -> None:
         """Start (or restart) the schedule from now."""
         self.stop()
-        now_wall, now_mono = self._wall(), self._mono()
-        self._last_wall, self._last_mono = now_wall, now_mono
+        now_wall, now_mono = self._note_clocks()
         self._enabled = True
         if self.mode == "every":
             self._due = now_mono + self.seconds
@@ -229,6 +232,12 @@ class Scheduler:
             candidate += dt.timedelta(days=1)
         return candidate
 
+    def _note_clocks(self) -> tuple[dt.datetime, float]:
+        """Read the clocks and remember them for the next check."""
+        self._last_wall, self._last_mono = self._wall(), self._mono()
+        self._last_utc = self._utc() if self._utc is not None else 0.0
+        return self._last_wall, self._last_mono
+
     def _busy(self) -> bool:
         return bool(getattr(self.run, "running", False))
 
@@ -254,10 +263,11 @@ class Scheduler:
         """Run the handler if it is due. Called by the timer; tests call it directly."""
         if not self._enabled:
             return
-        wall, mono = self._wall(), self._mono()
-        # The wall clock ran ahead of the monotonic one: the computer slept (or the clock was set forward).
-        ahead = (wall - self._last_wall).total_seconds() - (mono - self._last_mono)
-        self._last_wall, self._last_mono = wall, mono
+        last_wall, last_mono, last_utc = self._last_wall, self._last_mono, self._last_utc
+        wall, mono = self._note_clocks()
+        passed = self._last_utc - last_utc if self._utc is not None else (wall - last_wall).total_seconds()
+        # The clock ran ahead of the monotonic one: the computer slept (or the clock was set forward).
+        ahead = passed - (mono - last_mono)
         if ahead <= LATE_SECONDS:
             ahead = 0.0
         if self.mode == "every":

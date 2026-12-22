@@ -17,9 +17,11 @@ from __future__ import annotations
 import builtins
 import io
 import keyword
+import re
 import tkinter as tk
 import tokenize
 from collections.abc import Callable
+from tkinter import ttk
 from typing import Any
 
 from . import look as look
@@ -31,6 +33,7 @@ MAX_HIGHLIGHT_LINES = 6000
 SYNTAX_LIGHT = {"keyword": "#0033b3", "builtin": "#00627a", "string": "#067d17", "comment": "#8c8c8c", "number": "#1750eb", "definition": "#8a2be2", "decorator": "#9e880d"}
 SYNTAX_DARK = {"keyword": "#cf8e6d", "builtin": "#56a8f5", "string": "#6aab73", "comment": "#7a7e85", "number": "#2aacb8", "definition": "#ffc66d", "decorator": "#bbb529"}
 TAGS = tuple(SYNTAX_LIGHT)
+STRING_OR_COMMENT = re.compile(r"""('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")|#.*""")
 
 Span = tuple[str, int, int, int, int]  # tag, start line, start column, end line, end column
 
@@ -131,7 +134,7 @@ def bracket_partner(source: str, position: int, skip: list[tuple[int, int]]) -> 
 def indent_after(line: str, unit: str) -> str:
     """The indentation a new line gets after ``line``: its own, plus one level when it ends with a colon."""
     indent = line[: len(line) - len(line.lstrip(" \t"))]
-    code = line.split("#", 1)[0].rstrip()
+    code = STRING_OR_COMMENT.sub(lambda match: "''" if match.group(1) else "", line).rstrip()
     return indent + unit if code.endswith(":") else indent
 
 
@@ -150,7 +153,7 @@ class CodeEditor(tk.Frame):
         self._skip: list[tuple[int, int]] = []
         self.gutter = tk.Text(self, width=4, padx=6, pady=0, borderwidth=0, highlightthickness=0, state="disabled", takefocus=0, cursor="arrow", wrap="none")
         self.text = tk.Text(self, undo=True, borderwidth=0, highlightthickness=0, wrap=text_options.pop("wrap", "none"), padx=6, pady=0, **text_options)
-        self.scroll = tk.Scrollbar(self, orient="vertical", command=self._scroll_both)
+        self.scroll = ttk.Scrollbar(self, orient="vertical", command=self._scroll_both)
         self.text.configure(yscrollcommand=self._on_scroll)
         self.gutter.configure(yscrollcommand=lambda *_: None)
         self.scroll.pack(side="right", fill="y")
@@ -166,6 +169,9 @@ class CodeEditor(tk.Frame):
         self.text.bind("<ButtonRelease-1>", lambda _event: self._cursor_moved(), add="+")
         self.text.bind("<Configure>", lambda _event: self._numbers(), add="+")
         self.gutter.bind("<MouseWheel>", lambda event: self._scroll_both("scroll", -1 if event.delta > 0 else 1, "units") or "break")
+        if self.tk.call("tk", "windowingsystem") == "x11":
+            for number, lines in ((4, -3), (5, 3)):
+                self.gutter.bind(f"<Button-{number}>", lambda _e, lines=lines: self._scroll_both("scroll", lines, "units") or "break")
         self.bind("<Destroy>", self._destroyed, add="+")
         self._override: dict[str, str] | None = None
         look.follow(self, self._restyle)
@@ -230,8 +236,8 @@ class CodeEditor(tk.Frame):
         self.text.tag_configure("currentline", background=look.blend(self, colours["surface"], colours["accent"], 0.12))
         self.text.tag_configure("bracket", background=look.blend(self, colours["surface"], colours["accent"], 0.35))
         self.text.tag_configure("badbracket", background=colours["danger"], foreground=colours["accent_text"])
-        self.text.tag_lower("currentline")
         self.text.tag_lower("bracket")
+        self.text.tag_lower("currentline")  # lowest: the bracket is always on the current line
         self.text.tag_configure("sel", background=colours["accent"], foreground=colours["accent_text"])
         self.text.tag_raise("sel")
         unit = font.measure(" " * self.tab_width)
@@ -364,9 +370,9 @@ class CodeEditor(tk.Frame):
         if lines is not None and lines[0] != lines[1]:
             self.indent(*lines)
         else:
-            column = int(self.text.index("insert").split(".")[1])
             if lines is not None:
                 self.text.delete("sel.first", "sel.last")
+            column = int(self.text.index("insert").split(".")[1])
             self.text.insert("insert", " " * (self.tab_width - column % self.tab_width))
         return "break"
 

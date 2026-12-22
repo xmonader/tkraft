@@ -4,7 +4,8 @@
 rules (``Column.check``, the rules of batch 6) and asks the owner to accept it. A value that is not
 accepted keeps the editor open with the reason under it. Enter accepts, Escape cancels, Tab accepts and
 asks the owner to move to the next cell, Shift+Tab to the previous one. Leaving the cell accepts a value
-that is good and cancels one that is not.
+that is good and cancels one that is not. Text that was not changed is never written back: the cell shows
+the value as formatted, which may have fewer digits than the value.
 
 The editor is a text entry, a drop-down list of the column's choices, or a date field, by the column's
 ``editor_kind``. A check box has no editor: the grid toggles it.
@@ -20,6 +21,20 @@ from typing import Any
 from . import look as look
 from . import model as models
 from . import pickers as pickers
+
+
+def cell_box(tree: ttk.Treeview, iid: str, key: str) -> tuple[int, int, int, int] | None:
+    """Where a cell is, after scrolling sideways when its column is not all in view; None when it is not shown."""
+    box = tree.bbox(iid, key)
+    if not box:
+        return None
+    if box[0] < 0 or (box[0] > 0 and box[0] + box[2] > tree.winfo_width()):
+        shown = [*(["#0"] if "tree" in str(tree.cget("show")) else []), *tree.tk.splitlist(tree.cget("displaycolumns"))]
+        total = sum(int(tree.column(column, "width")) for column in shown)
+        tree.xview_moveto((box[0] + tree.xview()[0] * total) / total)
+        tree.update_idletasks()
+        box = tree.bbox(iid, key)
+    return box or None
 
 
 class CellEditor:
@@ -68,7 +83,6 @@ class CellEditor:
                 value = None
             field = pickers.DateField(tree, mode=column.type, value=value, format=fmt, first_weekday=first_weekday)
             field.apply_palette(palette or look.colours(tree))
-            field.entry.bind("<Return>", lambda _e: self.finish(True), add="+")
             self.widget = field
         else:
             self.widget = tk.Entry(
@@ -78,10 +92,11 @@ class CellEditor:
             )
             self.widget.insert(0, shown)
             self.widget.select_range(0, tk.END)
-            self.widget.bind("<Return>", lambda _e: self.finish(True))
-            self.widget.bind("<KP_Enter>", lambda _e: self.finish(True))
         self.widget.place(x=x, y=y, width=width, height=height)
         target = self._focus_target()
+        self._initial = target.get()  # type: ignore[attr-defined]
+        for sequence in ("<Return>", "<KP_Enter>"):
+            target.bind(sequence, lambda _e: self.finish(True), add="+")
         for widget in {self.widget, target}:
             widget.bind("<Escape>", self._escape)
             widget.bind("<Tab>", lambda _e: self._tab(1))
@@ -93,6 +108,13 @@ class CellEditor:
 
     def _focus_target(self) -> tk.Widget:
         return self.widget.entry if isinstance(self.widget, pickers.DateField) else self.widget  # type: ignore[attr-defined]
+
+    def move_to(self, box: tuple[int, int, int, int]) -> None:
+        """Put the editor (and its message) over the cell's new place."""
+        x, y, width, height = box
+        self.widget.place(x=x, y=y, width=width, height=height)
+        if self._message is not None:
+            self._message.place(x=x, y=y + height)
 
     # -- reading
     def read(self) -> Any:
@@ -112,6 +134,9 @@ class CellEditor:
         if not commit:
             self.close()
             self._cancelled()
+            return True
+        if self._focus_target().get() == self._initial:  # type: ignore[attr-defined]
+            self.close()
             return True
         try:
             value = self.read()
@@ -158,6 +183,8 @@ class CellEditor:
         if self._closed:
             return
         self._closed = True
+        if str(self.tree.tk.call("focus")).startswith(str(self.widget)):
+            self.tree.focus_set()  # Tk would give the keyboard to the window, and the arrow keys would be dead
         for part in (self._message, self.widget):
             if part is not None:
                 try:

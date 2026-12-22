@@ -17,6 +17,8 @@ import tkinter as tk
 from collections.abc import Callable
 from typing import Any
 
+from . import look as look
+
 ORIENTS = ("horizontal", "vertical")
 ARROW_OPEN, ARROW_CLOSED = "\u25be", "\u25b8"
 
@@ -90,9 +92,23 @@ class Panes(tk.PanedWindow):
     def add_pane(self, pane: tk.Widget, size: int = 0, minsize: int = 0, weight: float = 0) -> None:
         if size < 0 or minsize < 0 or weight < 0:
             raise ValueError("a pane's size, minimum size and weight cannot be negative")
+        if self._settled:  # already on show: the panes there keep their proportions and make room
+            size = max(size or pane.winfo_reqwidth() if self.horizontal else size or pane.winfo_reqheight(), minsize)
+            gap = int(self.cget("sashwidth")) + 2 * int(self.cget("sashpad"))
+            room = max(0, self._extent() - self._gaps() - gap - size)
+            shared = distribute(
+                self.sizes(), [row["minsize"] for row in self._rows], [row["weight"] for row in self._rows], room,
+            ) if self._rows else []
+            for row, now in zip(self._rows, shared):
+                row["size"] = now
         self.add(pane, minsize=minsize, stretch="always")
         self._rows.append({"pane": pane, "size": size, "minsize": minsize, "weight": float(weight)})
+        pane.bind("<Destroy>", lambda event: self._forget(pane) if event.widget is pane else None, add="+")
         self._settled = False
+        self._arrange_later()
+
+    def _forget(self, pane: tk.Widget) -> None:
+        self._rows = [row for row in self._rows if row["pane"] is not pane]
 
     # -- sizes -----------------------------------------------------------------------------
 
@@ -138,10 +154,13 @@ class Panes(tk.PanedWindow):
                 self._busy = False
 
     def _resized(self, _event: tk.Event) -> None:
+        self._arrange_later()
+
+    def _arrange_later(self) -> None:
         if self._busy or self._extent() <= 1 or len(self._rows) < 2 or self._queued:
             return
         self._queued = True
-        self.after_idle(self._arrange)  # Tk lays the panes out at idle: the splitters exist only then
+        self._root().after_idle(self._arrange)  # Tk lays the panes out at idle: the splitters exist only then
 
     def _arrange(self) -> None:
         self._queued = False
@@ -202,8 +221,9 @@ class Collapsible(tk.Frame):
         self.header_height = header_height
         self.full_height = height
         self.on_toggle: Callable[[Collapsible, bool], None] | None = None
-        self._place_height: dict[str, Any] = {}
-        self.header = tk.Frame(self, height=header_height, cursor="hand2" if interactive else "")
+        self._place_height: dict[str, Any] | None = None
+        self._before: tuple[bool, int, int] | None = None  # what collapse() has to give back
+        self.header = tk.Frame(self, height=header_height, cursor="hand2" if interactive else "", highlightthickness=1 if interactive else 0)
         self.header.pack_propagate(False)
         self.header.pack(side="top", fill="x")
         self.arrow = tk.Label(self.header, text=ARROW_OPEN, anchor="center", width=2)
@@ -212,15 +232,28 @@ class Collapsible(tk.Frame):
         self.title.pack(side="left", fill="x", expand=True)
         self.body = tk.Frame(self)
         self.body.pack(side="top", fill="both", expand=True)
+        self._hover = False
         if theme is not None:
-            theme.bind(self.header, background="surface_alt")
             for part in (self.arrow, self.title):
-                theme.bind(part, background="surface_alt", foreground="text")
+                theme.bind(part, foreground="text")
+        self._paint_header()
+        look.follow(self, self._paint_header)
         if interactive:
+            self.header.configure(takefocus=1)
             for part in (self.header, self.arrow, self.title):
                 part.bind("<Button-1>", lambda _event: self.toggle(), add="+")
+            self.header.bind("<Return>", lambda _event: self.toggle())
+            self.header.bind("<space>", lambda _event: self.toggle())
+            self.header.bind("<Enter>", lambda _event: self._set_hover(True))
+            self.header.bind("<Leave>", self._left_header)
         if isinstance(master, Accordion):
             master.sections.append(self)
+            self.bind("<Destroy>", self._leave_accordion, add="+")
+
+    def _leave_accordion(self, event: tk.Event) -> None:
+        if event.widget is self and self in self.master.sections:
+            # a new list: the program may be destroying the sections in a loop over this one
+            self.master.sections = [section for section in self.master.sections if section is not self]
 
     def set_caption(self, caption: str) -> None:
         self.caption = caption
@@ -237,10 +270,10 @@ class Collapsible(tk.Frame):
     def collapse(self) -> None:
         if not self.expanded:
             return
+        self._before = (bool(self.pack_propagate()), self.cget("height"), self.full_height)
         self.full_height = self._height_now()
-        if self.winfo_manager() == "place":
-            info = self.place_info()
-            self._place_height = {key: info[key] for key in ("height", "relheight") if info.get(key) not in (None, "")}
+        placed = self.place_info() if self.winfo_manager() == "place" else None
+        self._place_height = None if placed is None else {key: placed.get(key, "") for key in ("height", "relheight")}
         self.expanded = False
         self.arrow.configure(text=ARROW_CLOSED)
         self.body.pack_forget()
@@ -255,7 +288,12 @@ class Collapsible(tk.Frame):
         self.arrow.configure(text=ARROW_OPEN)
         self.body.pack(side="top", fill="both", expand=True)
         self._resize(self.full_height)
-        if self.winfo_manager() == "place" and self._place_height:
+        if self._before is not None:
+            propagate, height, self.full_height = self._before
+            if propagate:  # sized by its content: keep following it
+                self.configure(height=height)
+                self.pack_propagate(True)
+        if self.winfo_manager() == "place" and self._place_height is not None:
             self.place_configure(**self._place_height)
         if isinstance(self.master, Accordion):
             self.master._opened(self)
@@ -263,6 +301,23 @@ class Collapsible(tk.Frame):
 
     def toggle(self) -> None:
         self.collapse() if self.expanded else self.expand()
+
+    def _left_header(self, event: tk.Event) -> None:
+        """Moving onto the arrow or the title also leaves the frame, but the pointer is still over the header."""
+        if not (0 <= event.x < self.header.winfo_width() and 0 <= event.y < self.header.winfo_height()):
+            self._set_hover(False)
+
+    def _set_hover(self, hover: bool) -> None:
+        if hover != self._hover:
+            self._hover = hover
+            self._paint_header()
+
+    def _paint_header(self) -> None:
+        palette = look.colours(self)
+        background = look.blend(self, palette["surface_alt"], palette["accent"], 0.12) if self._hover else palette["surface_alt"]
+        self.header.configure(background=background, highlightbackground=background, highlightcolor=palette["accent"])
+        for part in (self.arrow, self.title):
+            part.configure(background=background)
 
     def _fire(self) -> None:
         if self.on_toggle is not None:

@@ -8,23 +8,29 @@
 Columns have a type (text, int, float, bool, date, time, datetime). A CSV file holds text, so each cell
 is read as its column's type and a cell that does not fit is an error that names the row and the column.
 With no columns defined, the first row names them and each column gets the narrowest type that fits
-every value (whole numbers, then numbers, then ISO dates, then yes/no, else text). A JSON file is a list
+every value (whole numbers, then numbers, then ISO dates, then yes/no, else text). Digits with a leading
+zero, a comma or an underscore (``00501``) are a code and not a quantity: such a column stays text.
+A JSON file is a list
 of objects, or ``{"columns": [...], "rows": [...]}``; numbers and booleans keep their type, dates are
 written and read as ISO text. A calculated column (``formula``) is not stored in the file.
 
 A relative file name is looked for next to the application. Saving writes a temporary file and then
-replaces the target, so a failure cannot leave half a file. ``autosave`` saves after changes.
+replaces the target, so a failure cannot leave half a file; the file keeps its permissions, and a link keeps
+pointing to it. An edit that waits to be posted is posted first. ``autosave`` saves after changes.
 """
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import datetime
 import json
 import os
-import tempfile
+import re
+import secrets
+import stat
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, TextIO
 
 from . import model as models
 from . import records as records
@@ -32,6 +38,7 @@ from . import records as records
 FORMATS = ("auto", "csv", "json")
 _TRUE = {"true", "yes", "y", "1"}
 _FALSE = {"false", "no", "n", "0"}
+_CODE = re.compile(r"[+-]?0\d|.*[,_]")  # text that a number would not give back
 
 
 class TableFileError(records.RecordError):
@@ -61,6 +68,8 @@ def infer_type(cells: Iterable[str]) -> str:
         return "text"
     for kind in ("int", "float", "bool", "date", "datetime"):
         column = models.Column("probe", type=kind)
+        if kind in {"int", "float"} and any(_CODE.match(cell) for cell in present):
+            continue
         try:
             if kind == "bool":
                 if not all(cell.lower() in _TRUE | _FALSE and cell not in {"0", "1"} for cell in present):
@@ -141,6 +150,8 @@ class MemoryTable(records.RecordSet):
             raise TableFileError(f"Cannot read {target}: {error.strerror or error}") from error
         except UnicodeDecodeError as error:
             raise TableFileError(f"{os.path.basename(target)} is not {self.encoding} text ({error.reason})") from error
+        except (csv.Error, LookupError) as error:  # LookupError: an encoding that does not exist
+            raise TableFileError(f"Cannot read {target}: {error}") from error
         self._replace(columns, rows)
         return len(rows)
 
@@ -155,7 +166,11 @@ class MemoryTable(records.RecordSet):
         old = self.model
         old.columns = list(columns)
         old._index_columns()
-        old.reset(rows)
+        self._loading = True
+        try:
+            old.reset(rows)
+        finally:
+            self._loading = False
         self._pending = {}
         self._inserting = -1
         self._current = 0 if old.count() else -1
@@ -261,34 +276,47 @@ class MemoryTable(records.RecordSet):
         """Write every row (not the calculated columns). Returns the path written."""
         target = self.path(path)
         kind = self._format_of(target, format)
-        keys = [column.key for column in self.model.columns if not column.formula]
-        directory = os.path.dirname(target) or "."
+        if self.modified and not self.post():
+            raise TableFileError(f"Cannot write {target}: {self.error}")
+        real = os.path.realpath(target)  # replacing a link would leave the file it points to unchanged
+        directory = os.path.dirname(real)
+        temporary = os.path.join(directory, f".tkrad-{secrets.token_hex(8)}.tmp")
         try:
             os.makedirs(directory, exist_ok=True)
-            descriptor, temporary = tempfile.mkstemp(prefix=".tkrad-", suffix=".tmp", dir=directory)
-        except OSError as error:
-            raise TableFileError(f"Cannot write {target}: {error.strerror or error}") from error
-        try:
-            with os.fdopen(descriptor, "w", newline="", encoding=self.encoding) as handle:
-                if kind == "csv":
-                    writer = csv.writer(handle, delimiter=self.delimiter, lineterminator="\n")
-                    writer.writerow(keys)
-                    for index in range(self.model.count()):
-                        writer.writerow([_cell_text(self.model.value(index, key)) for key in keys])
-                else:
-                    document = [
-                        {key: _iso(self.model.value(index, key)) for key in keys} for index in range(self.model.count())
-                    ]
-                    json.dump(document, handle, indent=2, ensure_ascii=False)
-                    handle.write("\n")
-            os.replace(temporary, target)
-        except (OSError, TypeError) as error:
-            try:
+            with open(temporary, "x", newline="", encoding=self.encoding) as handle:
+                self._copy_mode(real, temporary)
+                self._write_rows(handle, kind)
+            os.replace(temporary, real)
+        except BaseException as error:
+            with contextlib.suppress(OSError):
                 os.unlink(temporary)
-            except OSError:
-                pass
-            raise TableFileError(f"Cannot write {target}: {getattr(error, 'strerror', None) or error}") from error
+            if isinstance(error, OSError | TypeError | ValueError | LookupError | csv.Error):
+                raise TableFileError(f"Cannot write {target}: {getattr(error, 'strerror', None) or error}") from error
+            raise
         return target
+
+    @staticmethod
+    def _copy_mode(source: str, target: str) -> None:
+        try:
+            mode = stat.S_IMODE(os.stat(source).st_mode)
+        except FileNotFoundError:
+            return  # a new file has the permissions the system gives one
+        if mode != stat.S_IMODE(os.stat(target).st_mode):
+            os.chmod(target, mode)
+
+    def _write_rows(self, handle: TextIO, kind: str) -> None:
+        keys = [column.key for column in self.model.columns if not column.formula]
+        if kind == "csv":
+            writer = csv.writer(handle, delimiter=self.delimiter, lineterminator="\n")
+            writer.writerow(keys)
+            for index in range(self.model.count()):
+                writer.writerow([_cell_text(self.model.value(index, key)) for key in keys])
+        else:
+            document = [
+                {key: _iso(self.model.value(index, key)) for key in keys} for index in range(self.model.count())
+            ]
+            json.dump(document, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
 
     def save_csv(self, path: str | None = None) -> str:
         return self.save(path, "csv")
@@ -306,6 +334,8 @@ class MemoryTable(records.RecordSet):
 
     def _autosave_now(self) -> None:
         self._save_job = None
+        if self.modified:
+            return  # save() would post an edit that can still be cancelled; its post or cancel asks again
         try:
             self.save()
         except records.RecordError as error:

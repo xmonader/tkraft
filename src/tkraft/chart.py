@@ -5,8 +5,9 @@
     chart.bind_model(self.orders.model, x="month", y=["north", "south"])    # a batch 7 model or a list of dicts
 
 The chart redraws when it is resized, when its model changes and when the theme goes light or dark.
-Hover a point, bar or wedge for its value. A value that is empty or not a number leaves a gap (line)
-or is skipped (bar, pie) and is counted in ``chart.skipped``; a pie ignores negative values the same way.
+Hover a point, bar or wedge for its value. A value that is empty or not a number leaves a gap (line) or is
+left out (bar, pie). Those that are not numbers are counted in ``chart.skipped``, empty ones are not; a pie
+leaves out and counts negative values too.
 """
 
 from __future__ import annotations
@@ -36,18 +37,29 @@ def nice_ticks(low: float, high: float, target: int = 5) -> list[float]:
     magnitude = 10 ** math.floor(math.log10(raw))
     step = next(m * magnitude for m in (1, 2, 2.5, 5, 10) if m * magnitude >= raw)
     first = math.floor(low / step) * step
-    ticks = []
-    value = first
-    while value < high + step * 0.999:
-        ticks.append(round(value, 10))
-        if value >= high - 1e-12:
-            break
-        value += step
-    return ticks
+    count = max(1, math.ceil((high - first) / step - 1e-9))
+    digits = max(0, 2 - math.floor(math.log10(step)))
+    return [round(first + number * step, digits) + 0.0 for number in range(count + 1)]  # + 0.0: no minus zero
 
 
 def shown(value: float) -> str:
-    return f"{value:,.2f}".rstrip("0").rstrip(".") if abs(value) < 1e6 else f"{value:.3g}"
+    if value and (abs(value) < 0.1 or abs(value) >= 1e6):
+        return f"{value:.3g}"
+    return f"{value:,.2f}".rstrip("0").rstrip(".")
+
+
+def tick_labels(ticks: Sequence[float]) -> list[str]:
+    """Labels for evenly spaced ``ticks``, with as many digits as it takes to tell them apart."""
+    step = min((abs(b - a) for a, b in zip(ticks, ticks[1:])), default=0.0) or 1.0
+    if step < 1e-4 or max(map(abs, ticks), default=0.0) >= 1e6:
+        for digits in range(3, 18):
+            labels = [f"{tick:.{digits}g}" for tick in ticks]
+            if len(set(labels)) == len(ticks):
+                break
+        return labels
+    decimals = next(d for d in range(8) if d == 7 or all(abs(round(t, d) - t) < step * 1e-3 for t in ticks))
+    labels = [f"{tick:,.{decimals}f}" for tick in ticks]
+    return [label.rstrip("0").rstrip(".") if "." in label else label for label in labels]
 
 
 class _Rows:
@@ -287,8 +299,9 @@ class Chart(tk.Canvas):
         low, high = ticks[0], ticks[-1]
         probe = self.create_text(0, 0, text="", font=font)
         label_width = 0
-        for tick in ticks:
-            self.itemconfigure(probe, text=shown(tick))
+        tick_texts = tick_labels(ticks)
+        for text in tick_texts:
+            self.itemconfigure(probe, text=text)
             label_width = max(label_width, self.bbox(probe)[2] - self.bbox(probe)[0])
         self.itemconfigure(probe, text="Ag")
         line = self.bbox(probe)[3] - self.bbox(probe)[1]
@@ -303,11 +316,11 @@ class Chart(tk.Canvas):
         def y_at(value: float) -> float:
             return base - (value - low) / span * (base - top)
 
-        for tick in ticks:
+        for tick, text in zip(ticks, tick_texts):
             y = y_at(tick)
             if self.grid_lines:
                 self.create_line(left, y, right, y, fill=colours["border"], dash=(look.px(self, 2), look.px(self, 3)) if tick else ())
-            self.create_text(left - look.px(self, 6), y, text=shown(tick), anchor="e", fill=colours["text_muted"], font=font)
+            self.create_text(left - look.px(self, 6), y, text=text, anchor="e", fill=colours["text_muted"], font=font)
         zero = y_at(0.0)
         self.create_line(left, top, left, base, fill=colours["text_muted"])
         self.create_line(left, zero, right, zero, fill=colours["text_muted"])
@@ -317,7 +330,8 @@ class Chart(tk.Canvas):
             self.create_text((left + right) / 2, bottom, text=self.x_label, anchor="s", fill=colours["text"], font=font)
         count = len(self.labels)
         slot = (right - left) / count
-        step = max(1, math.ceil(count / max(1, int((right - left) / (label_width * 1.2 + 14)))))
+        widest = max(font.measure(label) for label in sorted(set(self.labels), key=len)[-8:])
+        step = max(1, math.ceil((widest + look.px(self, 8)) / slot))
         for index, label in enumerate(self.labels):
             if index % step == 0:
                 self.create_text(left + slot * (index + 0.5), base + look.px(self, 4), text=label, anchor="n", fill=colours["text_muted"], font=font)

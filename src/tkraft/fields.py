@@ -26,6 +26,7 @@ from tkinter import font as tkfont
 from typing import Any
 
 from . import input
+from . import look as look
 from . import theme as theme_api
 
 ORIENTATIONS = ("vertical", "horizontal")
@@ -185,7 +186,7 @@ class RadioGroup(_Group):
         self._variable = tk.StringVar(master, value="")
         super().__init__(master, **options)
         self.value = self._initial
-        self._variable.trace_add("write", lambda *_args: self._changed())
+        look.trace(self, self._variable, self._changed)
 
     def _selected_for(self, texts: list[str]) -> str:
         if not self._built:  # the first assignment, from the constructor
@@ -236,11 +237,11 @@ class CheckGroup(_Group):
         self._variables = {}
         for text in self._items:
             variable = tk.BooleanVar(self, value=False)
-            variable.trace_add("write", lambda *_args: self._changed())
             self._variables[text] = variable
             button = tk.Checkbutton(
                 self, text=text, variable=variable, anchor="w", state=self._state, **self._button_options
             )
+            look.trace(button, variable, self._changed)  # new items replace the button and its variable
             self._decorate(button)
             self._buttons.append(button)
 
@@ -276,18 +277,15 @@ class _EntryField(_Watchable, tk.Frame):
 
     def _style_box(self) -> None:
         """One border around the whole field that follows the entry's colours and the focus."""
-        theme = _theme(self)
         entry = self.entry
         background = str(entry.cget("background"))
         self.configure(background=background, highlightthickness=1, borderwidth=0)
-        if theme is not None:
-            ring = theme.colour("accent") if self._focused else theme.colour("border")
-        else:
-            ring = "#3b82f6" if self._focused else "#a0a0a0"
+        palette = look.colours(self)
+        ring = palette["accent"] if self._focused else palette["border"]
         self.configure(highlightbackground=ring, highlightcolor=ring)
         for piece in self._pieces:
             piece.configure(background=background)
-        muted = theme.colour("text_muted") if theme is not None else "#6b7280"
+        muted = palette["text_muted"]
         for piece in self._muted:
             piece.configure(foreground=muted)
 
@@ -327,14 +325,14 @@ class LabeledEntry(_EntryField):
         )
         self.prefix_label = tk.Label(self, text=prefix, borderwidth=0, padx=_px(self, 6), **self._label_font(entry_options))
         self.suffix_label = tk.Label(self, text=suffix, borderwidth=0, padx=_px(self, 6), **self._label_font(entry_options))
-        self.clear_button = tk.Label(self, text="\u00d7", cursor="arrow", borderwidth=0, padx=_px(self, 6), **self._label_font(entry_options))
+        self.clear_button = tk.Label(self, text="\u00d7", cursor="hand2", borderwidth=0, padx=_px(self, 6), **self._label_font(entry_options))
         self._pieces = [self.prefix_label, self.suffix_label, self.clear_button]
         self._muted = [self.prefix_label, self.suffix_label, self.clear_button]
         self._show_clear = bool(clear_button)
         self.clear_button.bind("<Button-1>", self._clear)
         self.entry.bind("<FocusIn>", lambda _e: self._on_focus(True), add="+")
         self.entry.bind("<FocusOut>", lambda _e: self._on_focus(False), add="+")
-        self.variable.trace_add("write", lambda *_args: self._text_changed())
+        look.trace(self, self.variable, self._text_changed)
         self._arrange()
         if input_mask:
             input.attach_mask(self.entry, input_mask)
@@ -342,17 +340,11 @@ class LabeledEntry(_EntryField):
         if placeholder:
             input.attach_placeholder(self.entry, placeholder)
         self._style_box()
-        theme = _theme(self)
-        if theme is not None:
-            theme.on_change(lambda _appearance: self._restyle())
+        look.follow(self, self._style_box)
 
     @staticmethod
     def _label_font(entry_options: dict[str, Any]) -> dict[str, Any]:
         return {"font": entry_options["font"]} if "font" in entry_options else {}
-
-    def _restyle(self) -> None:
-        if self.winfo_exists():
-            self.after_idle(self._style_box)
 
     def _arrange(self) -> None:
         for piece in (self.prefix_label, self.entry, self.suffix_label, self.clear_button):
@@ -383,7 +375,7 @@ class LabeledEntry(_EntryField):
         self.variable.set("" if text is None else str(text))
 
     def set_enabled(self, enabled: bool) -> None:
-        self.entry.configure(state="normal" if enabled else "disabled")
+        input.values.switch_state(self.entry, enabled)
         self._arrange()
 
     @property
@@ -420,7 +412,7 @@ class NumberEntry(_Watchable, tk.Entry):
             decimals=decimals, thousands=bool(thousands), symbol=symbol,
         )
         self._behaviour.set(value if value != "" else None)
-        self._variable.trace_add("write", lambda *_args: self._changed())
+        look.trace(self, self._variable, self._changed)
         if placeholder:
             input.attach_placeholder(self, placeholder)
 
@@ -434,7 +426,7 @@ class NumberEntry(_Watchable, tk.Entry):
         self._behaviour.set(number)
 
     def set_enabled(self, enabled: bool) -> None:
-        self.configure(state="normal" if enabled else "disabled")
+        input.values.switch_state(self, enabled)
 
     @property
     def enabled(self) -> bool:
@@ -506,14 +498,12 @@ class PickerField(_EntryField):
         self.entry.pack(side="left", fill="both", expand=True, padx=_px(self, 4), pady=_px(self, 3))
         self.entry.bind("<FocusIn>", lambda _e: self._on_focus(True), add="+")
         self.entry.bind("<FocusOut>", lambda _e: self._on_focus(False), add="+")
-        self.variable.trace_add("write", lambda *_args: self._text_changed())
+        look.trace(self, self.variable, self._text_changed)
         if placeholder:
             input.attach_placeholder(self.entry, placeholder)
         self._style_box()
         self._paint_swatch()
-        theme = _theme(self)
-        if theme is not None:
-            theme.on_change(lambda _appearance: self._restyle())
+        look.follow(self, self._after_theme)
 
     @staticmethod
     def _button_font(entry_options: dict[str, Any]) -> dict[str, Any]:
@@ -521,10 +511,6 @@ class PickerField(_EntryField):
 
     def _default_button(self) -> str:
         return {"file": "Browse...", "save": "Browse...", "folder": "Browse...", "color": "Choose...", "font": "Choose..."}[self.mode]
-
-    def _restyle(self) -> None:
-        if self.winfo_exists():
-            self.after_idle(self._after_theme)
 
     def _after_theme(self) -> None:
         self._style_box()
@@ -596,7 +582,7 @@ class PickerField(_EntryField):
         self.variable.set("" if text is None else str(text))
 
     def set_enabled(self, enabled: bool) -> None:
-        self.entry.configure(state="normal" if enabled else "disabled")
+        input.values.switch_state(self.entry, enabled)
         self.button.configure(state="normal" if enabled else "disabled")
 
     @property
@@ -689,7 +675,6 @@ KEY_NAMES = {
 }
 NAME_KEYS = {name: key for key, name in KEY_NAMES.items() if key != "KP_Enter"}
 MODIFIER_NAMES = (("Ctrl", "Control"), ("Alt", "Alt"), ("Shift", "Shift"))
-SHORTCUT_PATTERN = re.compile(r"^(?:(?:Ctrl|Alt|Shift)\+)*[^\s+]+$|^(?:(?:Ctrl|Alt|Shift)\+)*\+$")
 CLEARING_KEYS = frozenset({"BackSpace", "Delete"})
 NEEDS_MODIFIER_UNLESS = frozenset({"Return", "KP_Enter", "Escape", "Tab", "Insert", "Home", "End", "Prior", "Next",
                                    "Up", "Down", "Left", "Right", "BackSpace", "Delete"}) | {f"F{n}" for n in range(1, 25)}
@@ -731,6 +716,10 @@ def sequence_of(shortcut: str) -> str:
     if not key or any(item not in names for item in modifiers) or len(set(modifiers)) != len(modifiers):
         raise ValueError(f"{shortcut!r} is not a shortcut such as Ctrl+Shift+S")
     keysym = NAME_KEYS.get(key, key)
+    if len(keysym) > 1 and not re.fullmatch(r"\w+", keysym, re.ASCII):
+        raise ValueError(f"{shortcut!r} is not a shortcut such as Ctrl+Shift+S")
+    if len(keysym) == 1 and keysym.isdigit():
+        keysym = f"Key-{keysym}"  # a bare digit is a mouse button in a Tk sequence
     if len(keysym) == 1 and keysym.isalpha():
         keysym = keysym.upper() if "Shift" in modifiers else keysym.lower()
     sequence = "-".join([*(names[item] for item in modifiers), keysym])
@@ -743,7 +732,7 @@ def shortcut_of(sequence: str) -> str:
     if not match:
         raise ValueError(f"{sequence!r} is not a key sequence such as <Control-s>")
     reverse = {tk_name: short for short, tk_name in MODIFIER_NAMES}
-    modifiers = [part for part in match.group(1).split("-") if part]
+    modifiers = [part for part in match.group(1).split("-") if part and part not in {"Key", "KeyPress"}]
     if any(part not in reverse for part in modifiers):
         raise ValueError(f"{sequence!r} has a modifier a shortcut cannot hold")
     keysym = match.group(2)
@@ -770,7 +759,7 @@ class ShortcutEntry(_Watchable, tk.Entry):
             self.configure(state="disabled")
         if placeholder:
             input.attach_placeholder(self, placeholder)
-        self._variable.trace_add("write", lambda *_args: self._changed())
+        look.trace(self, self._variable, self._changed)
 
     def _record(self, event: tk.Event) -> str | None:
         if not self._enabled:
@@ -802,7 +791,7 @@ class ShortcutEntry(_Watchable, tk.Entry):
 
     def set_enabled(self, enabled: bool) -> None:
         self._enabled = enabled
-        self.configure(state="normal" if enabled else "disabled")
+        input.values.switch_state(self, enabled)
 
     @property
     def enabled(self) -> bool:

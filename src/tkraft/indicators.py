@@ -335,6 +335,11 @@ class Badge(ctl.Control):
                  colour: str = "danger", corner: str = "ne", state: str = "normal", **options: Any) -> None:
         if corner not in self.CORNERS:
             raise ValueError(f"corner must be one of {', '.join(self.CORNERS)}, not {corner!r}")
+        if colour:
+            try:
+                master.winfo_rgb(status_colour(master, look.colours(master), str(colour)))
+            except tk.TclError:
+                raise ValueError(f"colour must be a colour of the theme or one Tk knows, not {colour!r}") from None
         self._count = ctl.whole(count, "count", 0)
         self.max_count = ctl.whole(max_count, "max_count", 1)
         self.text, self.dot, self.hide_zero, self.colour = str(text), bool(dot), bool(hide_zero), str(colour)

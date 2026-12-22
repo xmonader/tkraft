@@ -27,7 +27,7 @@ import re
 import sys
 import tkinter as tk
 import traceback
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,6 +40,7 @@ DEFAULT_FORMATS = {"date": "%Y-%m-%d", "time": "%H:%M", "datetime": "%Y-%m-%d %H
 TRUE_WORDS = frozenset({"1", "true", "yes", "y", "on", "x", "\u2611", "\u2713"})
 FALSE_WORDS = frozenset({"", "0", "false", "no", "n", "off", "\u2610"})
 CHECKED, UNCHECKED = "\u2611", "\u2610"
+_GROUPED = re.compile(r"[+-]?\d{1,3}(,\d{3})+(\.\d*)?([eE][+-]?\d+)?")
 
 Callback = Callable[["Change"], None]
 
@@ -65,6 +66,13 @@ def report_error(error: BaseException) -> None:
 class EditRefused(ValueError):
     """A change a model will not take (the database refused it, the column is calculated). The message is
     shown to the person who typed the value, and what they typed stays in the editor."""
+
+
+def _ungroup(text: str) -> str:
+    """``text`` without its thousands commas; ValueError when a comma is anything else (``3,50``)."""
+    if "," in text and not _GROUPED.fullmatch(text):
+        raise ValueError("a comma only separates thousands")
+    return text.replace(",", "")
 
 
 def _title(text: Any) -> str:
@@ -135,7 +143,8 @@ def summarize(function: str, values: Iterable[Any]) -> Any:
         if function == "avg":
             return None if not numbers else summarize("sum", numbers) / len(numbers)
         if any(isinstance(v, decimal.Decimal) for v in numbers):
-            return sum(numbers, decimal.Decimal(0))
+            exact = [decimal.Decimal(str(v)) if isinstance(v, float) else v for v in numbers]  # the two do not add up
+            return sum(exact, decimal.Decimal(0))
         return sum(numbers) if all(isinstance(v, int) for v in numbers) else math.fsum(numbers)
     if not present:
         return None
@@ -282,7 +291,9 @@ class Column:
         return str(value)
 
     def parse(self, text: str) -> Any:
-        """The typed value of text a person typed; ``ValueError`` with a message to show when it is wrong."""
+        """The typed value of text a person typed; ``ValueError`` with a message to show when it is wrong.
+
+        A comma in a number only separates thousands: ``1,234.5`` is read, ``3,50`` is refused."""
         text = text.strip() if self.type != "text" else text
         if self.type == "text":
             return text
@@ -297,12 +308,12 @@ class Column:
             return None
         if self.type == "int":
             try:
-                return int(text.replace(",", "").replace("_", ""))
+                return int(_ungroup(text).replace("_", ""))
             except ValueError:
                 raise ValueError("Enter a whole number.") from None
         if self.type == "float":
             try:
-                return float(text.replace(",", ""))
+                return float(_ungroup(text))
             except ValueError:
                 raise ValueError("Enter a number.") from None
         pattern = self.format if isinstance(self.format, str) and self.format else DEFAULT_FORMATS[self.type]
@@ -745,6 +756,11 @@ class TableModel(Model):
             self._rows[index] = self._row_from(row, False)
             self._emit(Change("update", index, 1))
             return
+        self.set_fields(index, fields)
+
+    def set_fields(self, index: int, fields: Mapping[str, Any]) -> None:
+        """Set some columns of a row. Unlike ``update`` it takes any column name, ``index`` and ``row`` included."""
+        self._index(index, len(self._rows) - 1)
         for key, value in fields.items():
             self._store(index, key, value)
         self._emit(Change("update", index, 1, self._with_dependents(tuple(fields))))
@@ -840,6 +856,7 @@ class ModelView(Model):
         self._texts: dict[str, str] = {}
         self._predicate: Callable[[Record], bool] | None = None
         self._predicate_failed = False
+        self.moving = False  # the remove and the insert being told are one row that changes place
         self._order: list[int] | range = range(self.source.count())
         self._unsubscribe = self.source.subscribe(self._source_changed)
 
@@ -975,6 +992,10 @@ class ModelView(Model):
         return self.source.order(self.sort_state, dict(self._texts), self._predicate)
 
     def _rebuild(self) -> None:
+        known = set(self.source.keys)  # a reset may bring other columns: a sort or filter on one that went is over
+        if self.sort_state is not None and self.sort_state[0] not in known:
+            self.sort_state = None
+        self._texts = {key: text for key, text in self._texts.items() if key in known}
         try:
             order = self._compute()
         except Exception as error:  # noqa: BLE001 - a filter that fails on the data is dropped
@@ -1062,6 +1083,7 @@ class ModelView(Model):
         if shown is not None:
             order.pop(shown)
             self._order = order
+            self.moving = passes
             self.notify(Change("remove", shown, 1))
         if passes:
             position = (
@@ -1071,6 +1093,7 @@ class ModelView(Model):
             order.insert(position, source_index)
             self._order = order
             self.notify(Change("insert", position, 1))
+            self.moving = False
 
 
 def _runs(positions: list[int]) -> list[tuple[int, int]]:
@@ -1148,15 +1171,6 @@ class _Feed(ModelClient):
             self._unsubscribe_model = None
 
 
-def _column_of(model: Model, column: str) -> str:
-    if column:
-        model.column(column)
-        return column
-    if not model.columns:
-        raise ValueError("The model has no columns")
-    return model.columns[0].key
-
-
 def first_key(model: Model, column: str = "") -> str:
     """The column a one column view shows: ``column``, else the first one; "" when a model has no columns yet
     (an empty list), which has no rows to show either."""
@@ -1171,7 +1185,7 @@ def feed_listbox(listbox: tk.Listbox, model: Any, column: str = "") -> _Feed:
     change only their lines, and the selection follows its rows."""
     def apply(feed: _Feed, change: Change) -> None:
         source: Model = feed.model  # type: ignore[assignment]
-        key = _column_of(source, feed.column)
+        key = first_key(source, feed.column)
         if change.kind == "reset":
             listbox.delete(0, tk.END)
             for index in range(source.count()):
@@ -1195,7 +1209,7 @@ def feed_combobox(combobox: Any, model: Any, column: str = "") -> _Feed:
     """Make a Combobox's drop-down list one column of ``model``. The text in the box stays."""
     def apply(feed: _Feed, _change: Change) -> None:
         source: Model = feed.model  # type: ignore[assignment]
-        key = _column_of(source, feed.column)
+        key = first_key(source, feed.column)
         combobox.configure(values=[source.text(index, key) for index in range(source.count())])
 
     return _Feed(combobox, model, column, apply)

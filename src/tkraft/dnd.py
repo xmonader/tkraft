@@ -90,6 +90,7 @@ class DragSource:
         self._press: tuple[int, int] | None = None
         self._ghost: tk.Toplevel | None = None
         self._cancel = False
+        self._cursor = ""
         self._over: DropTarget | None = None
         self._bound: list[tuple[str, str]] = []
         if source and not isinstance(source, str):
@@ -166,6 +167,7 @@ class DragSource:
         label.pack()
         self._ghost = ghost
         try:
+            self._cursor = str(self._source.cget("cursor"))
             self._source.configure(cursor="hand2")
         except tk.TclError:
             pass
@@ -183,7 +185,7 @@ class DragSource:
         except tk.TclError:
             pass
         try:
-            self._source.configure(cursor="")
+            self._source.configure(cursor=self._cursor)
         except tk.TclError:
             pass
         if over is not None:

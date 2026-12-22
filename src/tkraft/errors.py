@@ -65,6 +65,17 @@ def summary_of(error: BaseException) -> str:
     return line if len(line) <= 300 else line[:297] + "..."
 
 
+def _to_stderr(text: str) -> None:
+    """Write to stderr if there is one that works: a windowed program has none, and a closed terminal
+    makes every write fail. The log and the dialog must still be reached."""
+    try:
+        if sys.stderr is not None:
+            sys.stderr.write(text)
+            sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+
+
 def _signature(kind: type, trace: TracebackType | None) -> tuple:
     """What makes two errors 'the same': the type and the innermost place it was raised."""
     place = ("", 0)
@@ -215,7 +226,7 @@ class ErrorReporter:
                 folder / LOG_NAME, maxBytes=max(1, max_kb) * 1024, backupCount=max(0, backups), encoding="utf-8"
             )
         except OSError as error:
-            print(f"{self.app_name}: cannot write the log file in {folder}: {error}", file=sys.stderr)
+            _to_stderr(f"{self.app_name}: cannot write the log file in {folder}: {error}\n")
             return
         handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
         self._logger.addHandler(handler)
@@ -227,7 +238,7 @@ class ErrorReporter:
         try:
             self._logger.error(text)
         except Exception as error:  # noqa: BLE001 - a log that stops working must not stop the report
-            print(f"{self.app_name}: writing the log file failed: {error}", file=sys.stderr)
+            _to_stderr(f"{self.app_name}: writing the log file failed: {error}\n")
 
     def report_text(self, details: str) -> str:
         """What Copy puts on the clipboard: the traceback with what a bug report needs."""
@@ -255,15 +266,13 @@ class ErrorReporter:
         try:
             self._report(kind, error, trace, thread)
         except Exception:  # noqa: BLE001 - the last line of defence
-            traceback.print_exc()
+            _to_stderr(traceback.format_exc())
         finally:
             self._busy = False
 
     def _write_plain(self, kind: type, error: BaseException, trace: TracebackType | None, origin: str) -> str:
         details = "".join(traceback.format_exception(kind, error, trace))
-        if sys.stderr is not None:  # a windowed program (pythonw) has none; the dialog and log still work
-            sys.stderr.write(details)
-            sys.stderr.flush()
+        _to_stderr(details)
         self._log(f"[{origin}]\n{details}")
         return details
 
@@ -276,7 +285,7 @@ class ErrorReporter:
             self._repeats[signature] = self._repeats.get(signature, 0) + 1
             self.suppressed += 1
             line = f"{summary_of(error)} (repeat {self._repeats[signature]})"
-            print(line, file=sys.stderr)
+            _to_stderr(line + "\n")
             self._log(f"[{thread or 'main'}] {line}")
             if self.dialog is not None and self.dialog.winfo_exists():
                 self.dialog.add_more()

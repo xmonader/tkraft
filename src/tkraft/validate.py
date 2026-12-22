@@ -22,6 +22,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
+from . import look as look
 from . import theme as theme_api
 from . import value as value_module
 
@@ -122,16 +123,32 @@ class Field:
         self.pattern = re.compile(pattern) if pattern else None
         self.message = message
         self.trigger = trigger
-        self._reported = ""
         self.position = position
         self.shown = ""  # the text of the visible message
         self.touched = False  # validated at least once: from now on a change re-checks at once
         self._label: tk.Label | None = None
         self._reported = ""
+        self._bindings: list[tuple[tk.Misc, str, str]] = []
         for target in _with_descendants(widget):  # a field made of several controls loses focus from any of them
-            target.bind("<FocusOut>", self._left, add="+")
+            self._bind(target, "<FocusOut>", self._left)
         value_module.watch(widget, self._changed)
-        widget.bind("<Destroy>", self._destroyed, add="+")
+        self._bind(widget, "<Destroy>", self._destroyed)
+
+    def _bind(self, target: tk.Misc, sequence: str, handler: Callable[[tk.Event], None]) -> None:
+        self._bindings.append((target, sequence, target.bind(sequence, handler, add="+")))
+
+    def release(self) -> None:
+        """Stop checking the control and take the message away."""
+        for target, sequence, identifier in self._bindings:
+            look.unbind(target, sequence, identifier)
+        self._bindings = []
+        value_module.unwatch(self.widget, self._changed)
+        self._remove_label()
+
+    def _remove_label(self) -> None:
+        label, self._label, self.shown = self._label, None, ""
+        if label is not None and label.winfo_exists():
+            label.destroy()
 
     # -- the rules -----------------------------------------------------------------------
 
@@ -262,9 +279,8 @@ class Field:
 
     def _destroyed(self, event: tk.Event) -> None:
         if event.widget is self.widget:
-            self.validator.drop(self.widget)
-            if self._label is not None and self._label.winfo_exists():
-                self._label.destroy()
+            self._remove_label()
+            self.validator.forget(self)
 
 
 class Validator:
@@ -276,9 +292,7 @@ class Validator:
         self._listeners: list[Callable[[], None]] = []
         self._guards: list[tuple[tk.Misc, str]] = []
         self._last_valid: bool | None = None
-        theme = theme_api.get(form) if theme_api is not None else None
-        if theme is not None:
-            theme.on_change(lambda _appearance: form.after_idle(self.restyle))
+        look.follow(form, self.restyle)
 
     def report(self, kind: type, error: BaseException, trace: Any) -> None:
         """An exception in a custom rule goes the way a handler's exception goes (the error dialog and log)."""
@@ -287,15 +301,29 @@ class Validator:
     def add(self, widget: tk.Misc, **rules: Any) -> Field:
         """Attach rules to a control: ``required``, ``minimum``, ``maximum``, ``pattern``, ``message``,
         ``trigger`` ("focus_out" or "key") and ``position`` ("below" or "right")."""
+        added = Field(self, widget, **rules)
         existing = self.field(widget)
         if existing is not None:
-            self.drop(widget)
-        added = Field(self, widget, **rules)
+            existing.release()
+            self.fields = [item for item in self.fields if item is not existing]
         self.fields.append(added)
+        if existing is not None:
+            self.changed()
         return added
 
     def drop(self, widget: tk.Misc) -> None:
-        self.fields = [item for item in self.fields if item.widget is not widget]
+        """Remove the rules of a control, and the message it shows."""
+        field = self.field(widget)
+        if field is not None:
+            field.release()
+            self.fields = [item for item in self.fields if item is not field]
+            self.changed()
+
+    def forget(self, field: Field) -> None:
+        """A control was destroyed. The form is asked again when idle, so not at all when it is closing."""
+        if field in self.fields:
+            self.fields = [item for item in self.fields if item is not field]
+            look.later(self.form, self.changed)
 
     def field(self, widget: tk.Misc) -> Field | None:
         return next((item for item in self.fields if item.widget is widget), None)

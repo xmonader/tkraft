@@ -1,4 +1,4 @@
-"""Look, dark mode, tokens and high-DPI support for TKRad applications (standard library only).
+"""Look, dark mode, tokens and high-DPI support for TKraft applications (standard library only).
 
 Generated projects copy this file next to the forms when the project theme is switched on. The
 IDE imports it too, for the built-in token defaults and for validating token values.
@@ -219,7 +219,11 @@ def merged_tokens(config: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     config = config or {}
     colors = {name: dict(pair) for name, pair in BUILTIN_COLORS.items()}
     for name, pair in config.get("colors", {}).items():
-        colors[name] = {**colors.get(name, {}), **pair}
+        merged = {**colors.get(name, {}), **pair}
+        for given, other in (APPEARANCES, APPEARANCES[::-1]):
+            if given in merged:
+                merged.setdefault(other, merged[given])  # a token with one colour has it in both appearances
+        colors[name] = merged
     fonts = {name: dict(spec) for name, spec in BUILTIN_FONTS.items()}
     for name, spec in config.get("fonts", {}).items():
         fonts[name] = {**fonts.get(name, BUILTIN_FONTS["body"]), **spec}
@@ -292,16 +296,17 @@ def _xft_dpi(display: str = "") -> float | None:
 def detect_scale(root: tk.Misc) -> float:
     """The DPI scale factor: 1.0 is 96 dpi, 2.0 is 192 dpi.
 
-    ``TKRAD_SCALE`` overrides everything (useful for testing and for users who want a size).
+    ``TKRAFT_SCALE`` overrides everything (useful for testing and for users who want a size).
+    ``TKRAD_SCALE`` is still accepted.
     """
-    override = os.environ.get("TKRAD_SCALE", "").strip()
+    override = os.environ.get("TKRAFT_SCALE", "").strip() or os.environ.get("TKRAD_SCALE", "").strip()
     if override:
         try:
             value = float(override)
         except ValueError as error:
-            raise ThemeError(f"TKRAD_SCALE must be a number, not {override!r}") from error
+            raise ThemeError(f"TKRAFT_SCALE must be a number, not {override!r}") from error
         if not 0.5 <= value <= 4:
-            raise ThemeError(f"TKRAD_SCALE must be between 0.5 and 4, not {override!r}")
+            raise ThemeError(f"TKRAFT_SCALE must be between 0.5 and 4, not {override!r}")
         return value
     if sys.platform == "win32":
         value = root.winfo_fpixels("1i") / 96
@@ -866,7 +871,8 @@ class Theme:
         return found
 
     def _style_tree(self, previous: dict[str, str] | None) -> None:
-        """Repaint existing widgets; only options still holding the previous theme value change.
+        """Repaint existing widgets; only options still holding the previous theme value change. When the
+        theme is attached there is no previous one: widgets whose colours are all Tk's own defaults change.
 
         A colour set explicitly differs from the previous theme value, so it is left alone, and one
         that happens to be equal is protected with :meth:`keep` (generated forms call it).
@@ -875,18 +881,28 @@ class Theme:
         current = self.palette()
         for widget in self._walk(self.root):
             try:
-                widget_class = widget.winfo_class()
-                if previous is not None:
-                    kept = self._kept.get(widget, ())
-                    for option, token in COLOR_RULES.get(widget_class, ()):
-                        if option in kept:
-                            continue
-                        try:
-                            value = str(widget.cget(option))
-                        except tk.TclError:
-                            continue  # this Tk version's widget has no such option
-                        if _same_color(widget, value, previous[token]):
-                            widget.configure(**{option: current[token]})
+                widget_class = "Tk" if widget is self.root else widget.winfo_class()  # Tk(className=...) renames it
+                kept = self._kept.get(widget, ())
+                unchanged: dict[str, str] = {}
+                styled = False
+                for option, token in COLOR_RULES.get(widget_class, ()):
+                    if option in kept:
+                        continue
+                    try:
+                        value = str(widget.cget(option))
+                        old = previous[token] if previous is not None else str(tk.Misc.configure(widget, option)[3])
+                    except tk.TclError:
+                        continue  # this Tk version's widget has no such option
+                    if value and old and _same_color(widget, value, old):
+                        unchanged[option] = current[token]
+                    elif value != old:
+                        styled = True
+                # Black text the program put on its own yellow must not turn white: a default beside a
+                # chosen colour was chosen too.
+                if unchanged and not (previous is None and styled):
+                    widget.configure(**unchanged)
+                if isinstance(widget, ttk.Combobox):
+                    self._style_drop_down(widget, previous)
                 if widget.winfo_toplevel() is widget:
                     _set_titlebar_dark(widget, self.appearance == "dark")
             except tk.TclError:
@@ -907,6 +923,17 @@ class Theme:
             for key, image in self._indicator_images.items()
             if key.startswith(f"{self.appearance}-")
         }
+
+    def _style_drop_down(self, box: ttk.Combobox, previous: dict[str, str] | None) -> None:
+        """Repaint the list of a Combobox that was opened before; Tcl made it, so the tree walk misses it."""
+        listbox, call = f"{box}.popdown.f.l", box.tk.call
+        if not int(call("winfo", "exists", listbox)):
+            return
+        for option, token in COLOR_RULES["Listbox"]:
+            value = str(call(listbox, "cget", f"-{option}"))
+            old = previous[token] if previous is not None else str(call(listbox, "configure", f"-{option}")[3])
+            if value and old and _same_color(box, value, old):
+                call(listbox, "configure", f"-{option}", self.colour(token))
 
     def indicator(self, widget: tk.Misc) -> None:
         """Draw the box of a Checkbutton or Radiobutton with the theme's colours and scale.

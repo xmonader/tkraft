@@ -23,6 +23,7 @@ kept enabled or disabled, and their text reads "Undo <step>" and "Redo <step>". 
 from __future__ import annotations
 
 import contextlib
+import os
 import sys
 import time
 import tkinter as tk
@@ -246,7 +247,7 @@ class UndoManager:
                                         (self._redo_action, "Redo", self.redo_name, self.can_redo)):
             if action is not None:
                 action.enabled = can
-                action.text = f"{word} {name}" if name else word
+                action.text = f"{word} {name.replace('&', '&&')}" if name else word  # a caption's single & underlines
         if self.changed is not None:
             try:
                 self.changed(self)
@@ -288,9 +289,19 @@ class UndoManager:
 
     @staticmethod
     def _write(widget: Any, value: str) -> None:
-        if isinstance(widget, tk.Text):
-            widget.delete("1.0", "end")
+        if isinstance(widget, tk.Text) and (widget.image_names() or widget.window_names()):
+            widget.delete("1.0", "end")  # ``_read`` leaves embedded objects out, so its offsets are not positions
             widget.insert("1.0", value)
+        elif isinstance(widget, tk.Text):
+            # Only the part that differs, so tags, marks and the view elsewhere stay as they are.
+            old = UndoManager._read(widget)
+            start = len(os.path.commonprefix((old, value)))
+            tail = len(os.path.commonprefix((old[start:][::-1], value[start:][::-1])))
+            first, last = f"1.0 + {start} chars", f"1.0 + {len(old) - tail} chars"
+            widget.mark_set("insert", last)  # inserting there carries the cursor to the end of the new part
+            widget.delete(first, last)
+            widget.insert("insert", value[start:len(value) - tail])
+            widget.see("insert")
         else:
             widget.delete(0, "end")
             widget.insert(0, value)

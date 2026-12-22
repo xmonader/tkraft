@@ -61,7 +61,7 @@ def read(widget: tk.Misc) -> Any:
         return widget.get("1.0", "end-1c")  # type: ignore[attr-defined]
     if name in {"Checkbutton", "TCheckbutton"}:
         variable = _variable_name(widget, "variable")
-        return _truthy(widget.tk.globalgetvar(variable)) if variable else False
+        return _is_checked(widget, variable) if variable else False
     if name in {"Scale", "TScale"}:
         return float(widget.get())  # type: ignore[attr-defined]
     if name in {"Label", "TLabel", "Button", "TButton"}:
@@ -77,6 +77,14 @@ def _truthy(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().lower() not in {"", "0", "false", "no", "off"}
     return bool(value)
+
+
+def _is_checked(widget: tk.Misc, variable: str) -> bool:
+    held = widget.tk.globalgetvar(variable)
+    text = str(int(held)) if isinstance(held, bool) else str(held)
+    if text == str(widget.cget("onvalue")):
+        return True
+    return text != str(widget.cget("offvalue")) and _truthy(held)
 
 
 def write(widget: tk.Misc, value: Any) -> None:
@@ -103,7 +111,7 @@ def write(widget: tk.Misc, value: Any) -> None:
     elif name in {"Checkbutton", "TCheckbutton"}:
         variable = _variable_name(widget, "variable")
         if variable:
-            widget.tk.globalsetvar(variable, 1 if _truthy(value) else 0)
+            widget.tk.globalsetvar(variable, str(widget.cget("onvalue" if _truthy(value) else "offvalue")))
     elif name in {"Scale", "TScale"}:
         widget.set(float(value))  # type: ignore[attr-defined]
     elif name in {"Label", "TLabel"}:
@@ -125,6 +133,11 @@ def _notify(widget: tk.Misc) -> None:
         callback()
 
 
+def _notify_if_alive(widget: tk.Misc) -> None:
+    if widget.winfo_exists():
+        _notify(widget)
+
+
 def watch(widget: tk.Misc, callback: Callback) -> None:
     """Call ``callback()`` whenever the control's value changes (typing, setting, or a variable write)."""
     if has_own_value(widget):
@@ -143,12 +156,28 @@ def watch(widget: tk.Misc, callback: Callback) -> None:
     if variable:
         command = widget.register(lambda *_args: _notify(widget))
         widget.tk.call("trace", "add", "variable", variable, "write", command)
+
+        def forget(event: tk.Event) -> None:  # the variable may outlive the widget, whose command goes with it
+            if event.widget is widget:
+                try:
+                    widget.tk.call("trace", "remove", "variable", variable, "write", command)
+                except tk.TclError:
+                    pass  # the variable went first
+
+        widget.bind("<Destroy>", forget, add="+")
         return
     if name == "Text":
         for sequence in ("<KeyRelease>", "<<Paste>>", "<<Cut>>", "<<Undo>>", "<<Redo>>"):
-            widget.bind(sequence, lambda _event: widget.after_idle(_notify, widget), add="+")
+            widget.bind(sequence, lambda _event: widget._root().after_idle(_notify_if_alive, widget), add="+")
     elif name in {"Scale", "TScale"}:
-        widget.configure(command=lambda _value: _notify(widget))  # a scale made without a variable
+        own = str(widget.cget("command"))  # a scale made without a variable: its command is the only news
+
+        def moved(position: str) -> None:
+            if own:
+                widget.tk.call("uplevel", "#0", own, position)
+            _notify(widget)
+
+        widget.configure(command=moved)
     elif name in TEXT_VARIABLE_KINDS:
         widget.bind("<KeyRelease>", lambda _event: _notify(widget), add="+")
 
@@ -186,17 +215,25 @@ def set_enabled(widget: tk.Misc, enabled: bool, reason: str = "") -> None:
         return
     options = widget.keys() if hasattr(widget, "keys") else []
     if "state" in options:
-        state = str(widget.cget("state"))
-        if not enabled and state == "readonly":
-            widget._tkrad_readonly = True  # type: ignore[attr-defined]
-        if enabled:
-            widget.configure(state="readonly" if getattr(widget, "_tkrad_readonly", False) else "normal")
-            widget._tkrad_readonly = False  # type: ignore[attr-defined]
-        else:
-            widget.configure(state="disabled")
+        switch_state(widget, enabled)
         return
     for child in widget.winfo_children():
         set_enabled(child, enabled, f"in:{widget}")
+
+
+def switch_state(widget: tk.Misc, enabled: bool) -> None:
+    """Set the ``state`` option; a read-only control is read-only again after it was disabled."""
+    state = str(widget.cget("state"))
+    if not enabled:
+        if state != "disabled":
+            widget._tkrad_readonly = state == "readonly"  # type: ignore[attr-defined]
+        widget.configure(state="disabled")
+    elif state == "disabled":
+        widget.configure(state="readonly" if getattr(widget, "_tkrad_readonly", False) else "normal")
+        widget._tkrad_readonly = False  # type: ignore[attr-defined]  # the program may change it before the next time
+    placeholder = getattr(widget, "_tkrad_placeholder", None)
+    if placeholder is not None:
+        placeholder.refresh()  # its background is the one the entry shows in this state
 
 
 def is_enabled(widget: tk.Misc) -> bool:
@@ -218,10 +255,15 @@ def set_visible(widget: tk.Misc, visible: bool) -> None:
             return
         manager, info, later = hidden
         widget._tkrad_hidden = None  # type: ignore[attr-defined]
+        if not info["in"].winfo_exists():
+            info = {key: value for key, value in info.items() if key != "in"}
         if manager == "pack":
-            master = widget.master
+            container = info.get("in", widget.master)
             neighbour = next(
-                (item for item in later if item.winfo_exists() and item.winfo_manager() == "pack" and item.master is master),
+                (
+                    item for item in later
+                    if item.winfo_exists() and item.winfo_manager() == "pack" and item.pack_info()["in"] is container
+                ),
                 None,
             )
             if neighbour is not None:
@@ -236,10 +278,10 @@ def set_visible(widget: tk.Misc, visible: bool) -> None:
     info = dict(getattr(widget, f"{manager}_info")())
     later: list[tk.Misc] = []
     if manager == "pack":
-        slaves = widget.master.pack_slaves()  # type: ignore[union-attr]
+        slaves = info["in"].pack_slaves()
         later = slaves[slaves.index(widget) + 1 :] if widget in slaves else []
     forget = {"place": "place_forget", "pack": "pack_forget", "grid": "grid_forget"}[manager]
-    widget._tkrad_hidden = (manager, {key: value for key, value in info.items() if key != "in"}, later)  # type: ignore[attr-defined]
+    widget._tkrad_hidden = (manager, info, later)  # type: ignore[attr-defined]
     getattr(widget, forget)()
 
 
@@ -320,12 +362,15 @@ NUMBER_CONTEXT = Context(prec=2 * MAX_DIGITS)  # the default 28 digits is too fe
 
 
 def round_number(value: Decimal | int | float, decimals: int) -> Decimal:
-    """``value`` rounded half up to ``decimals`` places; a NaN or an infinity is a ValueError."""
+    """``value`` rounded half up to ``decimals`` places; a NaN, an infinity or a number too long to hold is a ValueError."""
     number = Decimal(str(value))
     if not number.is_finite():
         raise ValueError(f"{value!r} is not a finite number")
     with localcontext(NUMBER_CONTEXT):
-        return number.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
+        try:
+            return number.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
+        except InvalidOperation:
+            raise ValueError(f"{value!r} has too many digits") from None
 
 
 def format_number(value: Decimal | int | float, decimals: int = 0, thousands: bool = False) -> str:

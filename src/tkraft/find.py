@@ -22,7 +22,10 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Any
 
+from . import look
 from . import theme as theme_api
+
+OBJECT = "\ufffc"  # Unicode's stand-in for an embedded object
 
 
 class FindError(ValueError):
@@ -86,7 +89,12 @@ class Searcher:
         return before + len(row)
 
     def _content(self) -> str:
-        return self.text.get("1.0", "end-1c")
+        text = self.text
+        if not text.image_names() and not text.window_names():
+            return text.get("1.0", "end-1c")
+        # Tk indices count an embedded image or window as one character, but ``get`` leaves it out.
+        parts = text.dump("1.0", "end-1c", text=True, image=True, window=True)
+        return "".join(value if kind == "text" else OBJECT for kind, value, _index in parts)
 
     # -- finding -------------------------------------------------------------------------
 
@@ -146,15 +154,15 @@ class Searcher:
         content = self._content()
         start = self._offset(content, "sel.first")
         end = self._offset(content, "sel.last")
-        match = pattern.fullmatch(content, start, end) if start < end else None
+        # Not ``fullmatch(content, start, end)``: its end position hides the text after it from look-arounds.
+        match = next((m for m in pattern.finditer(content) if m.span() == (start, end)), None) if start < end else None
         if match is None:
-            # ``fullmatch`` with an end position still lets look-arounds see the whole text, as they should
             return False
         text = self._expand(match, replacement, regex)
         first = self.text.index("sel.first")
         self.text.delete("sel.first", "sel.last")
         self.text.insert(first, text)
-        self.text.mark_set("insert", f"{first}+{self._units(text)}c")
+        self.text.mark_set("insert", f"{first}+{len(text)}c")
         self.text.tag_remove("sel", "1.0", "end")
         self._sync("Replace")
         return True
@@ -201,6 +209,9 @@ class FindReplace:
         self._attached: Any = None
         self._undo: Any = None
         self._window: tk.Toplevel | None = None
+        self._query = self._replacement = ""
+        self._bind_keys = bool(bind_keys)
+        self._text_keys: list[tuple[tk.Text, str, str]] = []
         self.status = ""
         if bind_keys:
             window = master.winfo_toplevel()
@@ -221,11 +232,16 @@ class FindReplace:
 
     @attach_to.setter
     def attach_to(self, widget: Any) -> None:
-        if isinstance(widget, str) or widget is None:
-            self._attached = None
-            return
-        text_widget(widget)  # refuse anything else at once
-        self._attached = widget
+        text = None if isinstance(widget, str) or widget is None else text_widget(widget)  # refuses anything else
+        for bound, sequence, identifier in self._text_keys:
+            look.unbind(bound, sequence, identifier)
+        self._text_keys = []
+        self._attached = None if text is None else widget
+        if text is not None and self._bind_keys:
+            # Tk's own Text keys (Ctrl+H deletes, Ctrl+F drops the selection) run before the window's bindings.
+            for sequence, replace in (("<Control-f>", False), ("<Control-h>", True)):
+                handler = text.bind(sequence, lambda _e, replace=replace: self._key(replace), add="+")
+                self._text_keys.append((text, sequence, handler))
 
     @property
     def undo(self) -> Any:
@@ -241,18 +257,30 @@ class FindReplace:
         return Searcher(self._attached, self._undo)
 
     def _pattern(self) -> re.Pattern[str]:
-        return build_pattern(self._find_text(), self.match_case, self.whole_word, self.regex)
+        return build_pattern(self.query, self.match_case, self.whole_word, self.regex)
 
     # -- state shared with the window ---------------------------------------------------------------
 
-    def _find_text(self) -> str:
-        return self._vars["find"].get() if self._window is not None else self.query
+    @property
+    def query(self) -> str:
+        """What is searched for: the window's field while it is open."""
+        return self._vars["find"].get() if self._window is not None else self._query
 
-    query = ""
-    replacement = ""
+    @query.setter
+    def query(self, text: str) -> None:
+        self._query = text
+        if self._window is not None:
+            self._vars["find"].set(text)
 
-    def _replace_text(self) -> str:
-        return self._vars["replace"].get() if self._window is not None else self.replacement
+    @property
+    def replacement(self) -> str:
+        return self._vars["replace"].get() if self._window is not None else self._replacement
+
+    @replacement.setter
+    def replacement(self, text: str) -> None:
+        self._replacement = text
+        if self._window is not None:
+            self._vars["replace"].set(text)
 
     def _say(self, message: str) -> None:
         self.status = message
@@ -278,7 +306,7 @@ class FindReplace:
         """Replace the selected match and select the next one."""
         try:
             searcher, pattern = self._searcher(), self._pattern()
-            if not searcher.replace_selection(pattern, self._replace_text(), self.regex):
+            if not searcher.replace_selection(pattern, self.replacement, self.regex):
                 return self.find_next()
         except FindError as error:
             self._say(str(error))
@@ -289,7 +317,7 @@ class FindReplace:
 
     def replace_all(self) -> int:
         try:
-            count = self._searcher().replace_all(self._pattern(), self._replace_text(), self.regex)
+            count = self._searcher().replace_all(self._pattern(), self.replacement, self.regex)
         except FindError as error:
             self._say(str(error))
             return 0
@@ -322,7 +350,6 @@ class FindReplace:
         theme = theme_api.get(self.master) if theme_api is not None else None
         px = theme.px if theme is not None else (lambda value: value)
         window = tk.Toplevel(self.master)
-        self._window = window
         window.title("Find and replace")
         window.resizable(False, False)
         owner = self.master.winfo_toplevel()
@@ -346,6 +373,7 @@ class FindReplace:
             "regex": tk.BooleanVar(master=window, value=self.regex),
             "wrap": tk.BooleanVar(master=window, value=self.wrap),
         }
+        self._window = window
         self._entries: dict[str, ttk.Entry] = {}
         ttk.Label(body, text="Find").grid(row=0, column=0, sticky="w", padx=(0, px(8)), pady=(0, px(6)))
         self._entries["find"] = ttk.Entry(body, textvariable=self._vars["find"], width=34)
@@ -361,7 +389,7 @@ class FindReplace:
             check.pack(side="left", padx=(0, px(10)))
         status = ttk.Label(body, textvariable=self._vars["status"], wraplength=px(380))
         if theme is not None:
-            status.configure(foreground=theme.colour("text_muted"))
+            theme.bind(status, foreground="text_muted")
         status.grid(row=3, column=0, columnspan=3, sticky="w", pady=(0, px(6)))
         buttons = ttk.Frame(body)
         buttons.grid(row=4, column=0, columnspan=3, sticky="e")
@@ -374,6 +402,7 @@ class FindReplace:
         }
         for button in self._buttons.values():
             button.pack(side="left", padx=(px(6), 0))
+            button.bind("<Return>", self._button_return)
         body.columnconfigure(1, weight=1)
         window.bind("<Return>", lambda _e: self.find_next())
         window.bind("<Shift-Return>", lambda _e: self.find_previous())
@@ -399,14 +428,22 @@ class FindReplace:
                 else:
                     widget.grid_remove()
 
+    @staticmethod
+    def _button_return(event: tk.Event) -> str | None:
+        """Enter presses the focused button instead of finding; Shift+Enter still finds the previous match."""
+        if event.state & 0x1:
+            return None
+        event.widget.invoke()
+        return "break"
+
     def _options_changed(self) -> None:
         self.match_case, self.whole_word = self._vars["case"].get(), self._vars["word"].get()
         self.regex, self.wrap = self._vars["regex"].get(), self._vars["wrap"].get()
 
     def close(self) -> None:
+        self._query, self._replacement = self.query, self.replacement
         window, self._window = self._window, None
         if window is not None:
-            self.query, self.replacement = self._vars["find"].get(), self._vars["replace"].get()
             try:
                 window.destroy()
             except tk.TclError:

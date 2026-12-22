@@ -19,6 +19,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
+from . import look as look
 from . import theme as theme_api
 from . import value as values
 
@@ -75,9 +76,7 @@ class Placeholder:
         entry.bind("<Configure>", lambda _event: self.refresh(), add="+")
         entry.bind("<Destroy>", self._destroyed, add="+")
         values.watch(entry, self.refresh)
-        theme = _theme(entry)
-        if theme is not None:
-            theme.on_change(lambda _appearance: self.refresh() if self.entry.winfo_exists() else None)
+        look.follow(entry, self.refresh)
         self.refresh()
 
     @property
@@ -127,14 +126,10 @@ class Placeholder:
     def _paint(self) -> None:
         theme = _theme(self.entry)
         colour = theme.colour("text_muted") if theme is not None else PLACEHOLDER_COLOUR
-        background = str(self.entry.cget("background"))
         try:
-            if str(self.entry.cget("state")) == "readonly":
-                background = str(self.entry.cget("readonlybackground")) or background
-            elif str(self.entry.cget("state")) == "disabled":
-                background = str(self.entry.cget("disabledbackground")) or background
-        except tk.TclError:
-            pass
+            background = look.shown_background(self.entry)
+        except tk.TclError:  # an entry class without these options
+            background = str(self.entry.cget("background"))
         self.label.configure(foreground=colour, background=background, font=str(self.entry.cget("font")))
 
     def _clicked(self, _event: tk.Event) -> str:

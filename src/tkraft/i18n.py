@@ -19,7 +19,8 @@ time the language changes (call ``tr`` where you set it to be right at once).
 Right to left: for Arabic, Hebrew, Persian, Urdu and a few more, ``rtl="auto"`` mirrors every window: widgets
 placed with ``place``, ``pack`` and ``grid`` swap sides, and the justification and anchor of texts flip. The
 mirroring is reversible and is undone when you switch to a left to right language. A widget placed with an
-anchor other than the top left corner is left where it is and listed in ``rtl_skipped``.
+anchor other than the top left corner is left where it is and listed in ``rtl_skipped``. After you open a window
+in a right to left language, call ``apply(window)`` to translate and mirror it.
 """
 
 from __future__ import annotations
@@ -193,8 +194,14 @@ def write_po(entries: list[dict[str, Any]]) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
+def _utf8_header(header: str) -> str:
+    """The header with the charset the compiled file has, whatever the .po file said (xgettext writes ``CHARSET``)."""
+    lines = [line for line in header.split("\n") if line and not line.lower().startswith("content-type:")]
+    return "\n".join(["Content-Type: text/plain; charset=UTF-8", *lines]) + "\n"
+
+
 def compile_mo(entries: list[dict[str, Any]]) -> bytes:
-    """A GNU .mo file for the usable entries (translated, not fuzzy; the header always)."""
+    """A GNU .mo file for the usable entries (translated, not fuzzy; the header always), in UTF-8."""
     table: dict[bytes, bytes] = {}
     for entry in entries:
         forms = entry["msgstr"]
@@ -209,6 +216,8 @@ def compile_mo(entries: list[dict[str, Any]]) -> bytes:
         if entry["msgid"] == "" and entry["msgctxt"] is None:
             value = forms[0] if forms else ""
         table[key.encode("utf-8")] = value.encode("utf-8")
+    if table:
+        table[b""] = _utf8_header(table.get(b"", b"").decode("utf-8")).encode("utf-8")
     keys = sorted(table)
     count = len(keys)
     header = 7 * 4
@@ -243,7 +252,7 @@ def read_catalog(path: str) -> gettext.GNUTranslations:
         if path.endswith(".po"):
             raw = compile_mo(parse_po(raw.decode("utf-8-sig"), os.path.basename(path)))
         return gettext.GNUTranslations(io.BytesIO(raw))
-    except (OSError, UnicodeDecodeError, ValueError, struct.error, SyntaxError, RecursionError, KeyError, IndexError) as error:
+    except (OSError, UnicodeDecodeError, ValueError, struct.error, SyntaxError, RecursionError, LookupError) as error:
         raise CatalogError(f"{path}: {error}") from None
 
 
@@ -479,11 +488,16 @@ class Translator:
             return
         if last is None:
             return
+        # Entries are remembered by position, and the program may have inserted or removed some since.
+        moved = {shown: original for key, (original, shown) in self._seen.get(menu, {}).items() if key.startswith("entry:")}
         for index in range(last + 1):
             if menu.type(index) in ("separator", "tearoff"):
                 continue
-            self._text(menu, f"entry:{index}", lambda i=index: str(menu.entrycget(i, "label")),
-                       lambda value, i=index: self._put_label(menu, i, value))
+            key, label = f"entry:{index}", str(menu.entrycget(index, "label"))
+            known = self._seen.get(menu, {}).get(key)
+            if label in moved and (known is None or known[1] != label):
+                self._set(menu, key, moved[label], label)
+            self._text(menu, key, lambda text=label: text, lambda value, i=index: self._put_label(menu, i, value))
 
     @staticmethod
     def _put_label(menu: tk.Menu, index: int, value: str) -> None:
@@ -507,13 +521,16 @@ class Translator:
     # -- direction -------------------------------------------------------------------------------------------
 
     def _set_direction(self, start: tk.Misc, rtl: bool) -> None:
-        if rtl == self._direction and not rtl:
+        if not rtl and not self._direction:
             return
-        self.rtl_skipped = []
-        if rtl and not self._direction:
+        if not self._direction or not rtl:
+            self.rtl_skipped = []
+        if rtl:
             for widget in self._walk(start):
-                self._mirror(widget)
-        elif not rtl and self._direction:
+                # Windows opened since the last switch still have to be mirrored, the others only once.
+                if widget not in self._mirrored and widget not in self._flipped:
+                    self._mirror(widget)
+        else:
             for widget in self._walk(start):
                 self._restore(widget)
         self._direction = rtl
@@ -527,7 +544,7 @@ class Translator:
             info = {k: v for k, v in widget.place_info().items() if v not in ("", None) and k != "in"}
             saved = {"manager": "place", "info": info}
             if info.get("anchor", "nw") != "nw":
-                self.rtl_skipped.append(str(widget))
+                self._skip(widget)
                 saved = {}
             else:
                 relx, relwidth = float(info.get("relx", 0)), float(info.get("relwidth", 0))
@@ -561,6 +578,9 @@ class Translator:
             last = self._columns[parent]["last"]
             first = int(info["column"])
             span = int(info.get("columnspan", 1))
+            if first + span - 1 > last:  # added to a mirrored grid later, beyond its old last column
+                self._skip(widget)
+                return
             changes = {"column": last - (first + span - 1)}
             sticky = str(info.get("sticky", ""))
             if sticky:
@@ -581,6 +601,10 @@ class Translator:
                     widget.configure(**{option: swapped})
         if flips:
             self._flipped[widget] = flips
+
+    def _skip(self, widget: Any) -> None:
+        if str(widget) not in self.rtl_skipped:
+            self.rtl_skipped.append(str(widget))
 
     def _restore(self, widget: Any) -> None:
         saved = self._mirrored.pop(widget, None)

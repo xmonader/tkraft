@@ -22,6 +22,7 @@ import struct
 import tkinter as tk
 import zlib
 from collections.abc import Callable, Sequence
+from tkinter import ttk
 from typing import Any
 
 from . import look as look
@@ -303,17 +304,19 @@ def image(master: tk.Misc, name: str, size: int = 16, colour: str = "#000000", o
 # -- following a widget ---------------------------------------------------------------------
 
 
-def _blend(widget: tk.Misc, front: str, back: str, amount: float) -> str:
-    fr, fg, fb = _hex(widget, front)
-    br, bg, bb = _hex(widget, back)
-    return f"#{round(fr + (br - fr) * amount):02x}{round(fg + (bg - fg) * amount):02x}{round(fb + (bb - fb) * amount):02x}"
-
-
 def _option(widget: tk.Misc, name: str) -> str:
     try:
         return str(widget.cget(name))
     except tk.TclError:
         return ""
+
+
+def _style_colour(widget: tk.Misc, state: tuple[str, ...]) -> str:
+    """The text colour a ttk widget gets from its style; empty for a classic widget."""
+    if not isinstance(widget, ttk.Widget):
+        return ""
+    style = _option(widget, "style") or widget.winfo_class()
+    return str(ttk.Style(widget).lookup(style, "foreground", state) or "")
 
 
 class Icon:
@@ -328,12 +331,23 @@ class Icon:
 
         def configure(cnf: Any = None, **options: Any) -> Any:
             result = original(cnf, **options) if cnf is not None else original(**options)
-            if options and {"state", "foreground", "fg", "background", "bg", "disabledforeground"} & set(options):
+            changed = {*options, *cnf} if isinstance(cnf, dict) else set(options)  # widget["state"] = ... is a dict
+            if {"state", "style", "foreground", "fg", "background", "bg", "disabledforeground"} & changed:
                 self.refresh()
             return result
 
         widget.configure = configure  # type: ignore[method-assign]
         widget.config = configure  # type: ignore[method-assign]
+        if isinstance(widget, ttk.Widget):
+            change_state = widget.state
+
+            def state(statespec: Any = None) -> Any:
+                result = change_state(statespec)
+                if statespec is not None:
+                    self.refresh()
+                return result
+
+            widget.state = state  # type: ignore[method-assign]
         if look is not None:
             look.follow(widget, self.refresh)  # forgotten when the widget is destroyed
         self.refresh()
@@ -345,7 +359,8 @@ class Icon:
     def current_colour(self) -> tuple[str, float]:
         """The colour to draw in and its opacity, for the widget as it is now."""
         widget = self.widget
-        disabled = _option(widget, "state") == "disabled"
+        themed = isinstance(widget, ttk.Widget)
+        disabled = widget.instate(["disabled"]) if themed else _option(widget, "state") == "disabled"
         base = self.colour
         theme = theme_api.get(widget) if theme_api is not None else None
         if base.startswith("@"):
@@ -356,10 +371,10 @@ class Icon:
             except Exception:  # noqa: BLE001 - not a token: leave it to Tk as a colour name
                 pass
         if not base:
-            base = _option(widget, "foreground") or "#000000"
+            base = _option(widget, "foreground") or _style_colour(widget, ()) or "#000000"
         if disabled:
-            muted = _option(widget, "disabledforeground")
-            if muted and not self.colour:
+            muted = _option(widget, "disabledforeground") or _style_colour(widget, ("disabled",))
+            if muted and muted != base and not self.colour:
                 return muted, 1.0
             return base, 0.4
         return base, 1.0

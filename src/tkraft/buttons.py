@@ -43,9 +43,13 @@ class Switch(ctl.Control):
         self._animation: str | None = None
         self._variable: tk.Variable | None = None
         self._trace: str | None = None
+        self._hover = False
         super().__init__(master, state=state, **options)
         self.listen("<space>", self._key)
         self.listen("<ButtonRelease-1>", self._click)
+        self.listen("<Enter>", lambda _e: self._set_hover(True))
+        self.listen("<Motion>", lambda _e: self._set_hover(True))  # enabled again while the pointer is on it
+        self.listen("<Leave>", lambda _e: self._set_hover(False))
         self.listen("<Destroy>", self._release)
         if variable is not None:
             self.variable = variable
@@ -83,6 +87,17 @@ class Switch(ctl.Control):
         if 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
             self.toggle()
 
+    def _set_hover(self, hover: bool) -> None:
+        wanted = bool(hover) and self.enabled
+        if wanted != self._hover:
+            self._hover = wanted
+            self.configure(cursor="hand2" if wanted else "")
+            self.invalidate()
+
+    def _apply_enabled(self) -> None:
+        if not self.enabled:
+            self._set_hover(False)
+
     def _set(self, on: bool) -> None:
         if on == self._on:
             return
@@ -92,15 +107,18 @@ class Switch(ctl.Control):
         self._changed()
 
     def _move(self) -> None:
-        if self._animation is not None:
-            self.after_cancel(self._animation)
-            self._animation = None
+        self._stop_animation()
         target = 1.0 if self._on else 0.0
         if not self.animated:
             self._position = target
             self.invalidate()
             return
         self._step(target)
+
+    def _stop_animation(self) -> None:
+        if self._animation is not None:
+            look.cancel_later(self, self._animation)
+            self._animation = None
 
     def _step(self, target: float) -> None:
         self._animation = None
@@ -109,7 +127,7 @@ class Switch(ctl.Control):
             self._position = target
         else:
             self._position += (1.0 / ANIMATION_STEPS) * (1 if distance > 0 else -1)
-            self._animation = self.after(ANIMATION_MS, self._step, target)
+            self._animation = look.later(self, lambda: self._step(target), ANIMATION_MS)
         self.redraw()
 
     # -- the bound variable --------------------------------------------------------------------------
@@ -155,6 +173,7 @@ class Switch(ctl.Control):
     def _release(self, event: tk.Event) -> None:
         if event.widget is self:
             self._release_variable()
+            self._stop_animation()
 
     # -- drawing -----------------------------------------------------------------------------------
 
@@ -169,6 +188,9 @@ class Switch(ctl.Control):
             track = look.blend(self, palette["surface_alt"], palette["accent"], t)
             knob = look.blend(self, palette["text_muted"], palette["accent_text"], t)
             edge = look.blend(self, palette["border"], palette["accent"], t)
+            if self._hover:
+                track = look.blend(self, track, palette["accent"], 0.25)
+                edge = palette["accent"]
         else:
             track = look.blend(self, palette["surface_alt"], look.blend(self, palette["accent"], palette["window"], 0.55), t)
             knob = palette["text_disabled"] if t < 0.5 else palette["surface"]
@@ -268,6 +290,11 @@ class SplitButton(ctl.Control):
             self.configure(cursor="hand2" if part else "")
             self.invalidate()
 
+    def _apply_enabled(self) -> None:
+        if not self.enabled:
+            self._pressed = ""
+            self._set_hover("")
+
     def _press(self, event: tk.Event) -> None:
         if self.enabled:
             self._pressed = self._part(event.x)
@@ -351,8 +378,11 @@ class ButtonGroup(ctl.Control):
     def _parse(self, value: Any) -> set[str]:
         if value in (None, ""):
             return set()
-        names = ctl.text_list(value, "value") if isinstance(value, str) or isinstance(value, (list, tuple, set)) else None
-        if names is None:
+        if isinstance(value, str) and value in self._items:
+            names = [value]  # a button's own text may hold a comma
+        elif isinstance(value, (str, list, tuple, set)):
+            names = ctl.text_list(list(value) if isinstance(value, set) else value, "value")
+        else:
             raise ValueError(f"value must be text or a list of text, not {value!r}")
         unknown = [name for name in names if name not in self._items]
         if unknown:
@@ -402,6 +432,10 @@ class ButtonGroup(ctl.Control):
             self._hover = index
             self.configure(cursor="hand2" if index >= 0 else "")
             self.invalidate()
+
+    def _apply_enabled(self) -> None:
+        if not self.enabled:
+            self._set_hover(-1)
 
     def _click(self, event: tk.Event) -> None:
         if 0 <= event.y < self.winfo_height():

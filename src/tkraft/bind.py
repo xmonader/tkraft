@@ -9,8 +9,9 @@ the object changes the control. The object can be a dataclass, any object with a
                 has now), "str", "int", "float", "decimal", "bool", "date", "datetime" or "list"
 
 Nothing loops: a write from the control is remembered, so the check that looks for changes made to
-the object does not write it back. A control whose validation rules fail does not write: the object
-keeps its last good value. The object is looked at every ``POLL_MS`` milliseconds (and ``sync()``
+the object does not write it back. A control whose validation rules fail does not write, and neither does
+one whose value the object refuses (a property setter that raises ValueError): the object keeps its last
+good value. The object is looked at every ``POLL_MS`` milliseconds (and ``sync()``
 looks right away), because a plain object cannot tell anyone that an attribute changed.
 
 An expression binding makes ``enabled`` or ``visible`` of a control follow a Python expression
@@ -20,11 +21,25 @@ has ``.value``, ``.text``, ``.checked``, ``.enabled``, ``.visible``, ``.valid`` 
 when any of it changes. An expression that raises is reported (the error dialog and log) once until
 it works again, and leaves the control as it was.
 
+An expression is a limited form of Python, checked when it is added (BindingError). It may use names,
+constants, attributes, indexes and slices, lists and tuples, ``and or not``, comparisons (``in`` and ``is``
+too), ``a if b else c``, and the operators ``+ - * / // % & | ^ ~ << >>``. Refused are:
+
+    calls and methods       ``len(x)``, ``x.strip()``; use ``self.<control>.length`` or ``.empty``
+    ``**`` and ``@``        and assignments with ``:=``
+    set and dict displays   ``{1, 2}``; use a tuple: ``x in ('a', 'b')``
+    f-strings, ``lambda``, comprehensions, ``*`` unpacking, ``await`` and ``yield``
+    private names           any name or attribute that starts with an underscore
+    the names               ``eval``, ``exec``, ``open``, ``getattr`` and ``setattr``
+
+No builtins are there either: only ``self`` and ``model`` have a value, any other name fails when it runs.
+
 Standard library only.
 """
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import datetime
 import tkinter as tk
@@ -61,6 +76,11 @@ def _step(owner: Any, part: str) -> Any:
     if part.isdigit() and isinstance(owner, Sequence) and not isinstance(owner, str):
         return owner[int(part)]
     return getattr(owner, part)
+
+
+def _snapshot(value: Any) -> Any:
+    """``value`` to compare with later: a list, dict or set is copied, because it can change in place."""
+    return value.copy() if type(value) in (list, dict, set) else value
 
 
 def resolve(owner: Any, path: str) -> Any:
@@ -300,7 +320,7 @@ class ObjectView:
     def __getattr__(self, name: str) -> Any:
         path = f"{self._path}.{name}" if self._path else name
         found = resolve(self._binder.model, path)
-        self._recorder.objects[path] = found
+        self._recorder.objects[path] = _snapshot(found)
         if _is_plain(found):
             return found
         return ObjectView(path, self._recorder, self._binder)
@@ -337,6 +357,34 @@ class FormView:
         return found
 
 
+_EXPRESSION_NODES = (
+    ast.Expression, ast.BoolOp, ast.UnaryOp, ast.BinOp, ast.Compare, ast.IfExp,
+    ast.Name, ast.Attribute, ast.Constant, ast.Load, ast.Subscript, ast.Slice,
+    ast.List, ast.Tuple, ast.And, ast.Or, ast.Not, ast.UAdd, ast.USub, ast.Invert,
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
+    ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Is, ast.IsNot, ast.In, ast.NotIn,
+    ast.BitAnd, ast.BitOr, ast.BitXor, ast.LShift, ast.RShift,
+)
+
+
+def compile_expression(source: str, owner: str = "") -> Any:
+    """Compile a binding expression after refusing calls, imports and private names."""
+    where = f"{owner}: " if owner else ""
+    text = source.strip()
+    try:
+        tree = ast.parse(text, mode="eval")
+    except SyntaxError as error:
+        raise BindingError(f"{where}{error.msg} in {source!r}") from error
+    for node in ast.walk(tree):
+        if not isinstance(node, _EXPRESSION_NODES):
+            raise BindingError(f"{where}the expression may not use {type(node).__name__}")
+        if isinstance(node, ast.Name) and (node.id.startswith("_") or node.id in {"eval", "exec", "open", "getattr", "setattr"}):
+            raise BindingError(f"{where}the expression may not use the name {node.id!r}")
+        if isinstance(node, ast.Attribute) and node.attr.startswith("_"):
+            raise BindingError(f"{where}the expression may not read {node.attr!r}")
+    return compile(tree, f"<{owner or 'expression'}>", "eval")
+
+
 class Expression:
     """One expression bound to ``enabled`` or ``visible`` of one control."""
 
@@ -344,10 +392,7 @@ class Expression:
         if prop not in PROPERTIES:
             raise BindingError(f"An expression can drive {', '.join(PROPERTIES)}, not {prop!r}")
         self.widget, self.prop, self.source = widget, prop, source
-        try:
-            self.code = compile(source.strip(), f"<{prop} of {widget.winfo_name()}>", "eval")
-        except SyntaxError as error:
-            raise BindingError(f"{widget.winfo_name()} {prop}: {error.msg} in {source!r}") from error
+        self.code = compile_expression(source, f"{widget.winfo_name()} {prop}")
         self.recorder = Recorder()
         self.failed = ""  # the message of the failure already reported, until it works again
         self.last: bool | None = None
@@ -421,7 +466,7 @@ class Binder:
         except BindingError as error:
             self._report(error)
             return
-        entry.object_seen = current
+        entry.object_seen = _snapshot(current)
         shown = to_control(current, entry.widget)
         self._busy = True
         try:
@@ -467,10 +512,13 @@ class Binder:
             return False
         try:
             assign(self.model, entry.path, converted)
+        except ValueError as error:  # the object's own setter refused it
+            entry.problem = str(error) or self._conversion_message(entry, current)
+            return False
         except BindingError as error:
             self._report(error)
             return False
-        entry.object_seen = converted
+        entry.object_seen = _snapshot(converted)
         return True
 
     @staticmethod
@@ -562,7 +610,7 @@ class Binder:
             return  # waits for bind(): a form starts before the program has an object to show
         recorder = Recorder()
         try:
-            answer = bool(eval(expression.code, {"__builtins__": __builtins__, **self._namespace(recorder)}))  # noqa: S307
+            answer = bool(eval(expression.code, {"__builtins__": {}}, self._namespace(recorder)))  # noqa: S307
         except Exception as error:  # noqa: BLE001 - reported with the expression named, the control keeps its state
             message = f"{expression.widget.winfo_name()} {expression.prop} = {expression.source!r}: {type(error).__name__}: {error}"
             if message != expression.failed:

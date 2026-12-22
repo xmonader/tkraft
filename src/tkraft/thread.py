@@ -16,6 +16,9 @@ The rules, which every caller can rely on:
 - The Tk thread runs queued work every ``TICK_MS`` milliseconds, for at most ``BATCH_SECONDS`` at a
   time, so a flood of posts cannot freeze the window. ``post_latest`` replaces work that has not
   run yet under the same key, which is how a worker can report progress a thousand times a second.
+- Work runs in the order it was posted, one item after the other, also when an item calls ``update()``.
+  An item that opens a modal window (one with a grab) does not hold up the rest: later items run while
+  that window is open, up to ``MAX_NESTED`` levels deep.
 - An exception in posted work goes to ``root.report_callback_exception``, the same path as an
   exception in a button handler.
 """
@@ -33,6 +36,7 @@ from typing import Any
 TICK_MS = 20
 BATCH_SECONDS = 0.008
 CALL_POLL_SECONDS = 0.05
+MAX_NESTED = 10  # handlers that run an event loop inside each other; more would exhaust the stack
 
 NOT_TK_THREAD_MESSAGE = (
     "Dispatcher.of() was first called on thread {name!r}, which is not the main thread, so TKRad cannot tell "
@@ -101,6 +105,8 @@ class Dispatcher:
         self._closed = False
         self.closing_since: float | None = None  # when close() began; tasks share one exit deadline
         self._after: str | None = None
+        self._depth = 0  # ticks that are running now, one inside the other
+        self._grab = ""  # the window that had the grab when the innermost of them began
         self._close_hooks: list[Callable[[], None]] = []
         root.bind("<Destroy>", self._destroyed, add="+")
         self._schedule(self.tick_ms)
@@ -263,11 +269,29 @@ class Dispatcher:
         self._after = None
         if self._closed:
             return
+        # The next tick is set first, so that a dialog opened by an item keeps the queue moving.
+        self._schedule(self.tick_ms)
+        grab = str(self.root.tk.call("grab", "current"))
+        if self._depth and (self._depth >= MAX_NESTED or grab in ("", self._grab)):
+            return  # an item is only updating the window: the next one waits until it ends
+        outer, self._grab = self._grab, grab
+        self._depth += 1
         try:
             self.pump()
         finally:
-            if not self._closed:
-                self._schedule(1 if self._items else self.tick_ms)
+            self._depth -= 1
+            self._grab = outer
+            if self._items and not self._closed:
+                self._hurry()
+
+    def _hurry(self) -> None:
+        """Move the next tick forward: more work is waiting."""
+        if self._after is not None:
+            try:
+                self.root.after_cancel(self._after)
+            except Exception:  # noqa: BLE001 - the root is going away; _schedule finds out
+                pass
+        self._schedule(1)
 
     def _destroyed(self, event: Any) -> None:
         if event.widget is self.root:
@@ -293,7 +317,7 @@ class Dispatcher:
             except Exception:  # noqa: BLE001 - nothing left to cancel
                 pass
             self._after = None
-        for hook in self._close_hooks:
+        for hook in list(self._close_hooks):  # a hook may remove itself
             try:
                 hook()
             except Exception:  # noqa: BLE001 - one failing hook must not stop the others

@@ -16,6 +16,8 @@ from __future__ import annotations
 import tkinter as tk
 from typing import Any
 
+from . import icons as icons
+from . import look as look
 from . import model as models
 from . import pickers as pickers
 
@@ -101,6 +103,17 @@ class LookupCombo(pickers.AutoCombobox):
         return super()._canonical(text)
 
 
+COLOUR_OPTIONS = {"background": "background", "bg": "background", "foreground": "foreground", "fg": "foreground"}
+
+
+class _BoxIcon(icons.Icon):
+    """The icon of an empty ``ImageBox``: a theme or colour change must not draw it over a picture."""
+
+    def refresh(self) -> None:
+        if self.widget._image is None and self.widget._source is None:  # type: ignore[attr-defined]
+            super().refresh()
+
+
 class ImageBox(tk.Label):
     """A picture shown from a file path (``value``), scaled down to fit ``max_width`` by ``max_height``.
     PNG, GIF and PPM load with tkinter alone; JPEG and WebP need Pillow. A path that cannot be read
@@ -109,12 +122,13 @@ class ImageBox(tk.Label):
     ``fit`` (none, stretch, contain, cover, centre, tile) draws the picture into the box the layout gives
     the control and again whenever that box changes; empty keeps the older scale-down behaviour. ``icon``
     (a name from ``icons``) is shown at ``icon_size`` in ``icon_color`` (the foreground when empty)
-    while there is no picture."""
+    while there is no picture. The background and foreground come from the theme unless you set them."""
 
     def __init__(self, master: tk.Misc, value: str = "", max_width: int = 160, max_height: int = 160,
                  missing_text: str = "(no image)", base_dir: str = "", fit: str = "", icon: str = "",
                  icon_size: int = 24, icon_color: str = "", **options: Any) -> None:
         super().__init__(master, **options)
+        self._own_colours = {COLOUR_OPTIONS[name] for name in options if name in COLOUR_OPTIONS}
         if max_width < 1 or max_height < 1:
             raise ValueError("max_width and max_height must be at least 1")
         if fit not in {"", "none", "stretch", "contain", "cover", "centre", "tile"}:
@@ -132,9 +146,38 @@ class ImageBox(tk.Label):
         self.on_change: Any = None
         self.error = ""
         self._render_job: str | None = None
+        self._enabled = True
         if fit:
             self.bind("<Configure>", self._resized, add="+")
+        look.follow(self, self._show)
         self.value = value
+
+    def configure(self, cnf: Any = None, **options: Any) -> Any:  # type: ignore[override]
+        if isinstance(cnf, str):
+            return super().configure(cnf)
+        options = {**(cnf or {}), **options}
+        if not options:
+            return super().configure()
+        result = super().configure(**options)
+        themed = look.colours(self).values()  # the theme repaints widgets through configure too: that is no choice
+        self._own_colours |= {
+            COLOUR_OPTIONS[name] for name, colour in options.items() if name in COLOUR_OPTIONS and colour not in themed
+        }
+        if "state" in options:
+            self._enabled = str(options["state"]) != "disabled"
+            self._show()
+        return result
+
+    config = configure  # type: ignore[assignment]
+
+    def _paint(self, foreground: str, **options: Any) -> None:
+        """Set ``options`` and the theme's colours, except a colour that was chosen for this control."""
+        theme = look.theme_of(self)
+        chosen = self._own_colours | set(theme._bound.get(self, ()) if theme is not None else ())
+        palette = look.colours(self)
+        colours = {"background": palette["surface" if self._enabled else "surface_alt"], "foreground": foreground}
+        options.update({name: colour for name, colour in colours.items() if name not in chosen})
+        super().configure(**options)
 
     def watch(self, callback: Any) -> None:
         if callback not in self._watchers:
@@ -202,11 +245,11 @@ class ImageBox(tk.Label):
     def _resized(self, event: Any) -> None:
         box = (event.width, event.height)
         if self._source is not None and box != self._drawn_box and self._render_job is None:
-            self._render_job = self.after_idle(self._render_now)
+            self._render_job = look.later(self, self._render_now)
 
     def _render_now(self) -> None:
         self._render_job = None
-        if self._source is not None and self.winfo_exists():
+        if self._source is not None:
             self._show()
 
     def _show(self) -> None:
@@ -218,30 +261,35 @@ class ImageBox(tk.Label):
                     return  # drawn when the layout gives the box a size
                 self._drawn_box = (width, height)
                 self._image = self._source.render(self.fit, width, height, self._scale())
-                self.configure(image=self._image, text="", width=1, height=1, compound="center")
+                super().configure(image=self._image, text="", width=1, height=1, compound="center")
                 return
             scale = self._scale()  # a scaled app draws the picture, and its size limit, at the window scale
             factor = min(1.0, self.max_width / self._source.width, self.max_height / self._source.height) * scale
             box = (max(1, round(self._source.width * factor)), max(1, round(self._source.height * factor)))
             self._image = self._source.render("stretch", box[0], box[1], 1.0, at_most=True)
+        palette = look.colours(self)
         if self._image is not None:
-            self.configure(image=self._image, text="", width=0, height=0)
+            self._paint(palette["text"], image=self._image, text="", width=0, height=0)
             return
         if self.icon:
             self._show_icon()
             return
         reason = self.error if (self.fit or "Pillow" in self.error) else ""
-        self.configure(image="", text=reason or self.missing_text, width=0, height=0)
+        muted = palette["text_muted" if self._enabled else "text_disabled"]
+        self._paint(muted, image="", text=reason or self.missing_text, width=0, height=0)
 
     def _show_icon(self) -> None:
-        from . import icons as icons
         if getattr(self, "_tkrad_icon", None) is None:
-            icons.attach(self, self.icon, size=self.icon_size, colour=self.icon_color)
-        self.configure(text="", width=0, height=0)
+            self._tkrad_icon = _BoxIcon(self, self.icon, size=self.icon_size, colour=self.icon_color)
+        super().configure(image="", text="", width=0, height=0)  # the picture it showed is already deleted
         self._tkrad_icon.refresh()
 
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
     def set_enabled(self, enabled: bool) -> None:
-        pass
+        self.configure(state="normal" if enabled else "disabled")
 
 
 __all__ = ["ImageBox", "LookupCombo"]

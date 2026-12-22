@@ -130,13 +130,15 @@ class BackgroundTask:
             return self._dispatcher.post(self.start, *args, **kwargs)
         if self._closed or self._dispatcher.closed:
             return False
-        if self._run is not None:
+        # Requests can be waiting with nothing running: in an event handler, before the next one is launched.
+        if self._run is not None or self._waiting:
             if self.when_started_again == "ignore":
                 return False
             if self.when_started_again == "restart":
                 self._waiting.clear()
                 self._waiting.append((args, kwargs))
-                self._run.token.cancel()
+                if self._run is not None:
+                    self._run.token.cancel()
             else:
                 self._waiting.append((args, kwargs))
             return True
@@ -197,9 +199,13 @@ class BackgroundTask:
                 self._finish_error(run, payload)
             else:
                 self._deliver(self.cancelled, run)
+        if self._run is not None:
+            return  # the handler started a run itself; what waits follows when that one ends
         if self._waiting and not self._closed and not self._dispatcher.closed:
             args, kwargs = self._waiting.popleft()
             self._launch(args, kwargs)
+        else:
+            self._set_busy(False)  # the handler may have dropped the requests that were waiting
 
     def _finish_error(self, run: Run, error: BaseException) -> None:
         if self.error is not None:
@@ -234,6 +240,8 @@ class BackgroundTask:
 
     def _master_destroyed(self, event: Any) -> None:
         if event.widget is self.master:
+            if self._busy:  # the other windows live on and need their cursors back
+                self._dispatcher.post(cursor.end, self._dispatcher.root)
             self._stop_for_good()
             self._dispatcher.remove_close_hook(self._app_closing)
 

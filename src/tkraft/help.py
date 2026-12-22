@@ -22,7 +22,9 @@ import tkinter as tk
 import webbrowser
 from collections.abc import Callable
 from pathlib import Path
+from tkinter import ttk
 from typing import Any
+from urllib.parse import unquote
 
 from . import markdown
 from . import theme as theme_api
@@ -55,6 +57,7 @@ class ContextHelp:
         self._mode = False
         self._tagged: list[tk.Misc] = []
         self._popup: tk.Toplevel | None = None
+        self._popup_job: str | None = None
         self._viewers: list[tk.Toplevel] = []
         if bind_keys:
             self.window.bind("<F1>", self._f1, add="+")
@@ -138,13 +141,47 @@ class ContextHelp:
         window.geometry(f"{px(560)}x{px(420)}")
         if theme is not None:
             theme.bind(window, background="window")
-        view = markdown.MarkdownView(window, text=text, base_dir=str(path.parent), on_link=lambda url: self.opener(url))
-        scroll = tk.Scrollbar(window, command=view.yview)
+        view = markdown.MarkdownView(
+            window, text=text, base_dir=str(path.parent),
+            on_link=lambda url, base=path.parent: self._follow_link(url, base),
+        )
+        scroll = ttk.Scrollbar(window, command=view.yview)
         view.configure(yscrollcommand=scroll.set, state="disabled")
         scroll.pack(side="right", fill="y")
         view.pack(side="left", fill="both", expand=True)
         window.bind("<Escape>", lambda _e: window.destroy())
         self._viewers = [v for v in self._viewers if v.winfo_exists()] + [window]
+
+    def _help_root(self) -> Path:
+        root = Path(self.folder if os.path.isabs(self.folder) or not self.base_dir else os.path.join(self.base_dir, self.folder))
+        return root.resolve()
+
+    def _follow_link(self, url: str, base: Path) -> None:
+        raw = str(url).strip()
+        address, hash_mark, section = raw.partition("#")
+        scheme = address.split(":", 1)[0].lower() if ":" in address else ""
+        if scheme in {"http", "https", "mailto"}:
+            self.opener(raw)
+            return
+        if scheme or address.startswith("//"):
+            return
+        path = unquote(address.partition("?")[0])
+        if not path or "\x00" in path:
+            return
+        try:
+            root = self._help_root()
+            target = (base / path).resolve()  # after unquoting, so an escaped ".." is checked too
+            target.relative_to(root)
+        except (OSError, ValueError):
+            return
+        if target.suffix.lower() == ".md" and target.is_file():
+            if target.stat().st_size > MAX_FILE:
+                self._say(f"The help page {target.name!r} is too large to show.")
+                return
+            self._show_markdown(target, target.stem)
+            return
+        if target.is_file() and target.suffix.lower() in {".html", ".htm"}:
+            self.opener(target.as_uri() + hash_mark + section)
 
     # -- "What's This?" ---------------------------------------------------------------------------------
 
@@ -246,9 +283,15 @@ class ContextHelp:
         self._popup = box
         for sequence in ("<ButtonPress>", "<Key>"):
             box.bind(sequence, lambda _e: self.hide_popup())
-        self.window.after(10000, self.hide_popup)
+        self._popup_job = self.window._root().after(10000, self.hide_popup)
 
     def hide_popup(self) -> None:
+        job, self._popup_job = self._popup_job, None
+        if job is not None:
+            try:
+                self.window._root().after_cancel(job)
+            except tk.TclError:
+                pass  # the application is going away
         box, self._popup = self._popup, None
         if box is not None:
             try:

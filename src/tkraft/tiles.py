@@ -33,21 +33,35 @@ PICTURE_CACHE = 600
 WHEEL_STEP = 40
 
 
-def _break(font: tkfont.Font, text: str, width: int) -> list[str]:
-    """Every line of ``text`` broken at spaces to ``width`` pixels (a word wider than that is cut)."""
+def _fitting(font: tkfont.Font, word: str, width: int) -> int:
+    """How many characters of ``word`` fit in ``width`` pixels (at least one), in few measurements."""
+    low, high = 1, 2
+    while high < len(word) and font.measure(word[:high]) <= width:
+        low, high = high, high * 2
+    high = min(high, len(word))
+    while low < high:
+        middle = (low + high + 1) // 2
+        if font.measure(word[:middle]) <= width:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+def _break(font: tkfont.Font, text: str, width: int, limit: int) -> list[str]:
+    """The first ``limit`` lines of ``text`` broken at spaces to ``width`` pixels (a word wider than that is cut)."""
     lines: list[str] = []
     current = ""
     for word in text.split():
-        while font.measure(word) > width:
+        while len(lines) < limit and word and font.measure(word) > width:
             if current:
                 lines.append(current)
                 current = ""
-            cut = word
-            while cut and font.measure(cut) > width:
-                cut = cut[:-1]
-            cut = cut or word[:1]
-            lines.append(cut)
-            word = word[len(cut):]
+            cut = _fitting(font, word, width)
+            lines.append(word[:cut])
+            word = word[cut:]
+        if len(lines) >= limit:
+            return lines[:limit]
         if not word:
             continue
         trial = f"{current} {word}".strip()
@@ -63,7 +77,7 @@ def _break(font: tkfont.Font, text: str, width: int) -> list[str]:
 
 def wrap_caption(font: tkfont.Font, text: str, width: int, lines: int = CAPTION_LINES) -> str:
     """``text`` in at most ``lines`` lines of ``width`` pixels; what does not fit ends the last line with an ellipsis."""
-    parts = _break(font, text, width)
+    parts = _break(font, text, width, lines + 1)  # one line more than fits says that there is more
     if len(parts) <= lines:
         return "\n".join(parts)
     kept = parts[:lines]
@@ -119,6 +133,8 @@ class TileView(look.Watchable, models.ModelClient, tk.Frame):
         self._top = 0
         self._cols = 1
         self._font = tkfont.Font(font="TkDefaultFont")
+        # Never shown. Tk drops a font nothing uses, and then loads it again for every measurement of a redraw.
+        self._font_user = tk.Label(self, font=self._font)
         self.on_select: Callable[[list[int]], Any] | None = None
         self.on_activate: Callable[[int], Any] | None = None
         self.columnconfigure(0, weight=1)
@@ -140,6 +156,8 @@ class TileView(look.Watchable, models.ModelClient, tk.Frame):
         else:
             self.items = list(items)
         self._restyle()
+        if self._state == "disabled":
+            self.set_enabled(False)
 
     # -- items
     @property
@@ -186,13 +204,17 @@ class TileView(look.Watchable, models.ModelClient, tk.Frame):
             self._items[at:at] = [self._row_item(source, at + n, caption, picture) for n in range(amount)]
             self._pictures = {(i + amount if i >= at else i): pic for i, pic in self._pictures.items()}
             self._selected = {i + amount if i >= at else i for i in self._selected}
-            self._cursor = self._cursor + amount if self._cursor >= at else self._cursor
+            for name in ("_cursor", "_anchor"):
+                spot = getattr(self, name)
+                setattr(self, name, spot + amount if spot >= at else spot)
         elif change.kind == "remove":
             at, amount = change.index, change.count
             del self._items[at:at + amount]
             self._pictures = {(i - amount if i >= at + amount else i): pic for i, pic in self._pictures.items() if not at <= i < at + amount}
             self._selected = {i - amount if i >= at + amount else i for i in self._selected if not at <= i < at + amount}
-            self._cursor = -1 if at <= self._cursor < at + amount else (self._cursor - amount if self._cursor >= at + amount else self._cursor)
+            for name in ("_cursor", "_anchor"):
+                spot = getattr(self, name)
+                setattr(self, name, -1 if at <= spot < at + amount else spot - amount if spot >= at + amount else spot)
         else:
             self._items[change.index] = self._row_item(source, change.index, caption, picture)
             self._pictures.pop(change.index, None)
@@ -239,6 +261,7 @@ class TileView(look.Watchable, models.ModelClient, tk.Frame):
         palette = look.colours(self, self._override)
         self.canvas.configure(background=palette["surface"])
         self._font = tkfont.Font(font="TkDefaultFont")
+        self._font_user.configure(font=self._font)
         self._layout()
 
     @property

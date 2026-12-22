@@ -83,7 +83,7 @@ class AutoBars:
 
     def _schedule(self) -> None:
         if self._pending is None:
-            self._pending = self.host.after_idle(self._evaluate)
+            self._pending = self.host._root().after_idle(self._evaluate)  # on the root: it may outlive the host
 
     def _unmapped(self, _event: tk.Event) -> None:
         self._latched.clear()
@@ -177,6 +177,8 @@ class ScrollFrame(tk.Frame):
         if isinstance(cnf, dict):
             options = {**cnf, **options}
             cnf = None
+        if "bg" in options:
+            options["background"] = options.pop("bg")
         if cnf is None and "background" in options:
             for part in (self.canvas, self.body):
                 part.configure(background=options["background"])
@@ -186,7 +188,7 @@ class ScrollFrame(tk.Frame):
 
     def _schedule(self) -> None:
         if self._pending is None:
-            self._pending = self.after_idle(self.refresh)
+            self._pending = self._root().after_idle(self.refresh)  # on the root: it may outlive this frame
 
     def refresh(self) -> None:
         """Size the scrollable area to its content (call after adding or moving children)."""
@@ -210,7 +212,9 @@ class ScrollFrame(tk.Frame):
         width, height = max(width, self.content_width), max(height, self.content_height)
         view_width, view_height = self.canvas.winfo_width(), self.canvas.winfo_height()
         if self.fit_width:
-            width = max(width if packed else self.content_width, view_width)
+            # a body wider than the view could only be reached with a horizontal bar: without one, fit it
+            wanted = width if packed and "x" in self.bars.bars else self.content_width
+            width = max(wanted, view_width) if view_width > 1 else width
         height = max(height, view_height)
         self.canvas.itemconfigure(self._item, width=width, height=height)
         self.canvas.configure(scrollregion=(0, 0, width, height))
@@ -266,6 +270,11 @@ def _is_own_canvas(widget: tk.Misc) -> bool:
     return isinstance(widget.master, ScrollFrame) and widget is widget.master.canvas
 
 
+def _outer(widget: tk.Misc) -> tk.Misc | None:
+    """The widget around this one in the same window: a dialog is not inside the widget that owns it."""
+    return None if widget.winfo_toplevel() is widget else widget.master
+
+
 def _wheel_units(event: tk.Event, windowing: str) -> int:
     number = getattr(event, "num", 0)
     if number == 4:
@@ -297,7 +306,7 @@ def _wheel(event: tk.Event) -> str | None:
                 return "break"
         elif not _is_own_canvas(node) and _scrolls_itself(node, horizontal):
             return None  # the widget scrolls itself
-        node = node.master
+        node = _outer(node)
     return None
 
 
@@ -305,11 +314,11 @@ def _focused(event: tk.Event) -> None:
     widget = event.widget
     if not isinstance(widget, tk.Misc):
         return
-    node: tk.Misc | None = widget.master
+    node = _outer(widget)
     while node is not None:
         if isinstance(node, ScrollFrame) and node.body.winfo_ismapped():
             node.see(widget)  # type: ignore[arg-type]
-        node = node.master
+        node = _outer(node)
 
 
 def install(widget: tk.Misc) -> None:

@@ -6,8 +6,9 @@ holds one picture and draws it into a box with a fit mode (``FIT_MODES``); the r
 file, modification time, mode, box and display scale, so a resize that repeats a size costs nothing.
 
 Tk can only enlarge and shrink by whole-number ratios, so without Pillow a picture is scaled by the
-closest ratio ``zoom / subsample`` (at most 8 and 64) and cut or padded to the exact box: the box is
-exact, the picture inside it is within about 3 percent of the true scale. Pillow resamples exactly.
+closest ratio ``zoom / subsample`` (at most 8 and 64; whole steps beyond that) and cut or padded to the
+exact box: the box is exact, the picture inside it is within about 3 percent of the true scale (more beyond
+those limits). Pillow resamples exactly.
 """
 
 from __future__ import annotations
@@ -95,7 +96,14 @@ def plan(mode: str, source: tuple[int, int], box: tuple[int, int], scale: float 
 def ratio(target: int, source: int, at_least: bool = False, at_most: bool = False) -> tuple[int, int]:
     """The ``(zoom, subsample)`` pair nearest to ``target / source``; with ``at_least`` it is never
     smaller, with ``at_most`` never larger."""
-    wanted = target / max(1, source)
+    target, source = max(1, target), max(1, source)
+    if target > source * MAX_ZOOM:
+        zoom = -(-target // source) if at_least else target // source if at_most else round(target / source)
+        return zoom, 1
+    if target * MAX_SUBSAMPLE < source:
+        subsample = source // target if at_least else -(-source // target) if at_most else round(source / target)
+        return 1, subsample
+    wanted = target / source
     best = (1, 1)
     best_error = float("inf")
     for zoom in range(1, MAX_ZOOM + 1):
@@ -109,6 +117,13 @@ def ratio(target: int, source: int, at_least: bool = False, at_most: bool = Fals
             if error < best_error - 1e-12:
                 best, best_error = (zoom, subsample), error
     return best
+
+
+def _shown_part(offset: int, box: int, source: int, zoom: int) -> tuple[int, int]:
+    """The source pixels (first, past the last) of one axis that end up in the box; all of them up to MAX_ZOOM."""
+    if zoom <= MAX_ZOOM or offset >= 0:
+        return 0, source
+    return min(source - 1, -offset // zoom), min(source, -(-(box - offset) // zoom))
 
 
 _cache: OrderedDict[tuple[Any, ...], tk.PhotoImage] = OrderedDict()
@@ -176,13 +191,13 @@ class Source:
 
     def _draw_tk(self, placed: Plan, box: tuple[int, int], at_most: bool = False) -> tk.PhotoImage:
         assert self._photo is not None
-        scaled = self._scaled_photo(placed, at_most)
+        scaled, cut_x, cut_y = self._scaled_photo(placed, box, at_most)
         out = tk.PhotoImage(master=self.master, width=box[0], height=box[1])
         call = out.tk.call
         if placed.tiled:
             call(out, "copy", scaled, "-to", 0, 0, box[0], box[1])
             return out
-        sx, sy = max(0, -placed.x), max(0, -placed.y)
+        sx, sy = max(0, -placed.x) - cut_x, max(0, -placed.y) - cut_y
         dx, dy = max(0, placed.x), max(0, placed.y)
         width = min(scaled.width() - sx, box[0] - dx)
         height = min(scaled.height() - sy, box[1] - dy)
@@ -190,18 +205,24 @@ class Source:
             call(out, "copy", scaled, "-from", sx, sy, sx + width, sy + height, "-to", dx, dy)
         return out
 
-    def _scaled_photo(self, placed: Plan, at_most: bool = False) -> tk.PhotoImage:
+    def _scaled_photo(
+        self, placed: Plan, box: tuple[int, int], at_most: bool = False
+    ) -> tuple[tk.PhotoImage, int, int]:
+        """The picture at its drawn size, and how many drawn pixels were left off its left and top."""
         assert self._photo is not None
         photo = self._photo
         if (placed.width, placed.height) == (photo.width(), photo.height()):
-            return photo
+            return photo, 0, 0
         # Cover and stretch must reach the box, so they never round down.
         reach = placed.x <= 0 and placed.y <= 0 and not placed.tiled
         zx, sx = ratio(placed.width, photo.width(), reach and not at_most, at_most)
         zy, sy = ratio(placed.height, photo.height(), reach and not at_most, at_most)
+        # Covering a box with a thin strip enlarges it hundreds of times: enlarge only what the box shows.
+        left, right = _shown_part(placed.x, box[0], photo.width(), zx)
+        top, bottom = _shown_part(placed.y, box[1], photo.height(), zy)
         out = tk.PhotoImage(master=self.master)
-        out.tk.call(out, "copy", photo, "-zoom", zx, zy, "-subsample", sx, sy)
-        return out
+        out.tk.call(out, "copy", photo, "-from", left, top, right, bottom, "-zoom", zx, zy, "-subsample", sx, sy)
+        return out, left * zx, top * zy
 
     def _draw_pillow(self, placed: Plan, box: tuple[int, int]) -> tk.PhotoImage:
         image_module = pillow()

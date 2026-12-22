@@ -2,7 +2,7 @@
 
     SearchBox(parent, placeholder="Search", search_on="change", delay=300)   # on_search(text)
     TagInput(parent, tags=["python"], suggestions=["tkinter", "sqlite"])      # on_change(tags)
-    Breadcrumb(parent, path=["Home", "Projects", "TKRad"])                    # on_select(index, path)
+    Breadcrumb(parent, path=["Home", "Projects", "TKraft"])                    # on_select(index, path)
 
 SearchBox searches when Enter is pressed (``search_on="enter"``) or ``delay`` milliseconds after the user
 stops typing (``search_on="change"``); the clear button and Escape empty the box and search for "" at once.
@@ -29,23 +29,16 @@ MAX_TAG = 100
 MAX_DELAY = 10000
 
 
-class _Boxed(look.Watchable, tk.Frame):
+class _Boxed(look.StateOption, look.Watchable, tk.Frame):
     """A bordered frame around an entry: the border takes the accent colour while the entry has the focus."""
 
     def _setup_box(self, state: str) -> None:
         self._init_watch()
-        self._state = ctl.check_state(state)
+        self._init_state(self._check_state(state))
         self._override: dict[str, str] | None = None
         self.design_size = False
         self._entry_focus = False
         look.follow(self, self.restyle)
-
-    @property
-    def state(self) -> str:
-        return self._state
-
-    def cget(self, key: str) -> Any:
-        return self._state if key == "state" else super().cget(key)
 
     def apply_palette(self, colours: dict[str, str]) -> None:
         self._override = dict(colours)
@@ -98,25 +91,17 @@ class SearchBox(_Boxed):
         self.entry.bind("<Escape>", self._escape)
         self.entry.bind("<FocusIn>", lambda _e: self._set_entry_focus(True), add="+")
         self.entry.bind("<FocusOut>", lambda _e: self._set_entry_focus(False), add="+")
-        self.variable.trace_add("write", lambda *_a: self._typed())
+        look.trace(self, self.variable, self._typed)
         self.bind("<Destroy>", self._forget, add="+")
         self.restyle()
 
     def focus_set(self) -> None:  # type: ignore[override]
         self.entry.focus_set()
 
-    def configure(self, cnf: Any = None, **options: Any) -> Any:  # type: ignore[override]
-        if isinstance(cnf, dict):
-            options, cnf = {**cnf, **options}, None
-        changed = "state" in options
-        if changed:
-            self._state = ctl.check_state(options.pop("state"))
-        result = super().configure(**options) if options else (None if changed else super().configure())
-        if changed:
-            self.restyle()
-        return result
-
-    config = configure  # type: ignore[assignment]
+    def _apply_enabled(self) -> None:
+        if not self.enabled:
+            self._cancel()
+        self.restyle()
 
     @property
     def value(self) -> str:
@@ -174,13 +159,6 @@ class SearchBox(_Boxed):
         if event.widget is self and self._pending is not None:
             self.after_cancel(self._pending)
             self._pending = None
-
-    @property
-    def enabled(self) -> bool:
-        return self._state == "normal"
-
-    def set_enabled(self, enabled: bool) -> None:
-        self.configure(state="normal" if enabled else "disabled")
 
     def _show_clear(self) -> None:
         if self.value and self.enabled:
@@ -248,31 +226,14 @@ class TagInput(_Boxed):
         self.bind("<Button-1>", lambda _e: self.entry.focus_set() if self.enabled else None)
         self.bind("<Configure>", lambda _e: self._schedule_layout(), add="+")
         self.bind("<Destroy>", self._forget, add="+")
-        self.variable.trace_add("write", lambda *_a: self._typed())
+        look.trace(self, self.variable, self._typed)
         self._rebuild()
 
     def focus_set(self) -> None:  # type: ignore[override]
         self.entry.focus_set()
 
-    def configure(self, cnf: Any = None, **options: Any) -> Any:  # type: ignore[override]
-        if isinstance(cnf, dict):
-            options, cnf = {**cnf, **options}, None
-        changed = "state" in options
-        if changed:
-            self._state = ctl.check_state(options.pop("state"))
-        result = super().configure(**options) if options else (None if changed else super().configure())
-        if changed and hasattr(self, "_chips"):
-            self._rebuild()
-        return result
-
-    config = configure  # type: ignore[assignment]
-
-    @property
-    def enabled(self) -> bool:
-        return self._state == "normal"
-
-    def set_enabled(self, enabled: bool) -> None:
-        self.configure(state="normal" if enabled else "disabled")
+    def _apply_enabled(self) -> None:
+        self._rebuild()
 
     @property
     def value(self) -> list[str]:
@@ -329,8 +290,8 @@ class TagInput(_Boxed):
             *done, rest = text.split(",")
             for part in done:
                 self.add(part)
-            self.variable.set(rest.lstrip())
-            return
+            text = rest.lstrip()
+            self.variable.set(text)  # Tcl does not run this trace again for a write made inside it
         self._suggest(text)
 
     def _enter(self, _event: tk.Event) -> str:
@@ -355,7 +316,7 @@ class TagInput(_Boxed):
 
     def _focus_out(self, _event: tk.Event) -> None:
         self._set_entry_focus(False)
-        self.after(120, self._close_popup)
+        look.later(self, self._close_popup, 120)
 
     # -- suggestions ---------------------------------------------------------------------------------
 
@@ -436,8 +397,8 @@ class TagInput(_Boxed):
                                  cursor="hand2", padx=self.px(4), pady=0)
                 cross.pack(side="left")
                 cross.bind("<Button-1>", lambda _e, t=tag: self.remove(t))
-                cross.bind("<Enter>", lambda _e, c=cross: c.configure(foreground=palette["danger"]))
-                cross.bind("<Leave>", lambda _e, c=cross: c.configure(foreground=palette["text_muted"]))
+                cross.bind("<Enter>", lambda _e, c=cross: c.configure(foreground=self.palette()["danger"]))
+                cross.bind("<Leave>", lambda _e, c=cross: c.configure(foreground=self.palette()["text_muted"]))
             self._chips.append(chip)
         self.restyle()
         self._schedule_layout()
@@ -461,12 +422,14 @@ class TagInput(_Boxed):
         self._hint.restyle(field, palette["text_disabled"], font)
         for chip in self._chips:
             chip.configure(background=palette["surface_alt"] if on else palette["window"], highlightbackground=palette["border"])
-            for part in chip.winfo_children():
-                part.configure(background=chip.cget("background"))
+            label, *crosses = chip.winfo_children()
+            label.configure(background=chip.cget("background"), foreground=text)
+            for cross in crosses:
+                cross.configure(background=chip.cget("background"), foreground=palette["text_muted"])
 
     def _schedule_layout(self) -> None:
         if self._layout_job is None:
-            self._layout_job = self.after_idle(self._layout)
+            self._layout_job = look.later(self, self._layout)
 
     def _layout(self) -> None:
         self._layout_job = None
@@ -493,7 +456,10 @@ class TagInput(_Boxed):
             x, y = gap, y + row_h + gap
             entry_w = max(self.px(70), width - 2 * gap)
         spots.append((self.entry, x, y, entry_w))
-        shift = min(0, height - (y + row_h + gap))  # the row being typed in stays in view
+        if y == gap:
+            shift = (height - row_h) // 2 - gap  # one row sits in the middle and never covers the border
+        else:
+            shift = min(0, height - (y + row_h + gap))  # the row being typed in stays in view
         for part, left, top, wide in spots:
             part.place(x=left, y=top + shift, width=wide, height=row_h)
 
@@ -511,7 +477,7 @@ class Breadcrumb(ctl.Control):
     FOLDED = -1
     on_select: Callable[[int, list[str]], Any] | None = None
 
-    def __init__(self, master: tk.Misc, path: Iterable[str] = ("Home", "Projects", "TKRad"), separator: str = "\u203a",
+    def __init__(self, master: tk.Misc, path: Iterable[str] = ("Home", "Projects", "TKraft"), separator: str = "\u203a",
                  state: str = "normal", **options: Any) -> None:
         self._path = ctl.text_list(list(path), "path")
         self.separator = str(separator) or "/"

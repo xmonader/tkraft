@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from collections.abc import Callable
 from typing import Any
@@ -33,12 +34,13 @@ from .thread import Dispatcher
 
 URGENCIES = ("low", "normal", "critical")
 RUN_SECONDS = 8.0
+CLOSE_SECONDS = 1.0  # how long closing the application may wait for messages that are being shown
 MAX_TEXT = 2000
 POWERSHELL_SCRIPT = (
     "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; "
     "$n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; "
-    "$n.BalloonTipTitle = $env:TKRAD_TITLE; $n.BalloonTipText = $env:TKRAD_BODY; $n.Visible = $true; "
-    "$n.ShowBalloonTip([int]$env:TKRAD_MS); Start-Sleep -Milliseconds ([int]$env:TKRAD_MS + 500); $n.Dispose()"
+    "$n.BalloonTipTitle = $env:TKRAFT_TITLE; $n.BalloonTipText = $env:TKRAFT_BODY; $n.Visible = $true; "
+    "$n.ShowBalloonTip([int]$env:TKRAFT_MS); Start-Sleep -Milliseconds ([int]$env:TKRAFT_MS + 500); $n.Dispose()"
 )
 
 
@@ -61,7 +63,7 @@ def _plan(platform: str, app_name: str, title: str, body: str, urgency: str, ms:
         plans.append(("osascript", ["osascript", "-e", script], {}))
     elif platform in ("win32", "cygwin"):
         plans.append(("powershell", ["powershell", "-NoProfile", "-NonInteractive", "-Command", POWERSHELL_SCRIPT],
-                      {"TKRAD_TITLE": title, "TKRAD_BODY": body, "TKRAD_MS": str(ms)}))
+                      {"TKRAFT_TITLE": title, "TKRAFT_BODY": body, "TKRAFT_MS": str(ms)}))
     return plans
 
 
@@ -74,7 +76,7 @@ class Notifier:
             raise ValueError(f"Notifier timeout_ms must be from 0 to 600000: {timeout_ms!r}")
         self.master, self.name = master, name
         self.window = master.winfo_toplevel()
-        self.app_name = app_name or str(self.window.title()) or "TKRad"
+        self.app_name = app_name or str(self.window.title()) or "TKraft"
         self.timeout_ms = timeout_ms
         self.toast: Any = None if isinstance(toast, str) else toast
         self.backend = ""
@@ -170,10 +172,13 @@ class Notifier:
             self.window.report_callback_exception(*sys.exc_info())
 
     def close(self) -> None:
+        """Wait a moment for messages on their way. A program that hangs is left to end by itself: stopping it
+        could lose the message, and waiting for it would freeze the exit."""
         self._closed = True
+        deadline = time.monotonic() + CLOSE_SECONDS
         for thread in list(self._threads):
             if thread is not threading.current_thread():
-                thread.join(RUN_SECONDS + 1)
+                thread.join(max(0.0, deadline - time.monotonic()))
 
 
 class TrayIcon:
@@ -185,7 +190,7 @@ class TrayIcon:
                  base_dir: str = "") -> None:
         self.master, self.name = master, name
         self.window = master.winfo_toplevel()
-        self.title = title or str(self.window.title()) or "TKRad"
+        self.title = title or str(self.window.title()) or "TKraft"
         self.image, self.base_dir = str(image), str(base_dir)
         self.items = [str(item) for item in (items or []) if str(item).strip()]
         self.reason = ""
@@ -235,7 +240,7 @@ class TrayIcon:
                    for text in self.items]
         entries.append(pystray.MenuItem("Show", lambda _icon, _item: self._dispatcher.post(self._fire, self.clicked), default=True))
         try:
-            self._icon = pystray.Icon(self.name or "tkrad", self._picture(), self.title, pystray.Menu(*entries))
+            self._icon = pystray.Icon(self.name or "tkraft", self._picture(), self.title, pystray.Menu(*entries))
             self._icon.run_detached()
         except Exception as error:  # noqa: BLE001 - a missing display or tray host is reported, not raised
             self.reason = f"the tray icon could not be shown: {error}"

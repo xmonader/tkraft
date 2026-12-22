@@ -15,7 +15,8 @@ from typing import Any
 from . import theme as theme_api
 
 TOKENS = (
-    "window", "surface", "surface_alt", "text", "text_muted", "text_disabled", "border", "accent", "accent_text", "danger",
+    "window", "surface", "surface_alt", "text", "text_muted", "text_disabled", "border", "accent", "accent_text",
+    "danger", "success", "warning",
 )
 
 
@@ -59,6 +60,65 @@ class Watchable:
 
     def _apply_enabled(self) -> None:
         pass
+
+
+class StateOption:
+    """A ``state`` option for a Frame based control: ``configure``, ``cget``, ``keys`` and ``set_enabled`` agree on
+    it. Disabling keeps the mode (normal or readonly) that enabling returns to. Calls ``_apply_enabled()``."""
+
+    STATES: tuple[str, ...] = ("normal", "disabled")
+    _mode = "normal"
+    _enabled = True
+
+    def _init_state(self, state: str) -> None:
+        self._enabled = state != "disabled"
+        if self._enabled:
+            self._mode = state
+
+    def _check_state(self, state: Any) -> str:
+        if state not in self.STATES:
+            raise ValueError(f"state must be one of {', '.join(self.STATES)}, not {state!r}")
+        return str(state)
+
+    @property
+    def state(self) -> str:
+        return self._mode if self._enabled else "disabled"
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = bool(enabled)
+        self._apply_enabled()
+
+    def _apply_enabled(self) -> None:
+        raise NotImplementedError
+
+    def configure(self, cnf: Any = None, **options: Any) -> Any:
+        if isinstance(cnf, str):
+            return self._state_entry() if cnf.lstrip("-") == "state" else super().configure(cnf)  # type: ignore[misc]
+        options = {**(cnf or {}), **options}
+        if not options:
+            return {**super().configure(), "state": self._state_entry()}  # type: ignore[misc]
+        if "state" in options:
+            self._init_state(self._check_state(options.pop("state")))
+            self._apply_enabled()
+        return super().configure(**options) if options else None  # type: ignore[misc]
+
+    config = configure
+
+    def _state_entry(self) -> tuple[str, str, str, str, str]:
+        return ("state", "state", "State", "normal", self.state)
+
+    def keys(self) -> list[str]:
+        return [*super().keys(), "state"]  # type: ignore[misc]
+
+    def cget(self, key: str) -> Any:
+        return self.state if key.lstrip("-") == "state" else super().cget(key)  # type: ignore[misc]
+
+    def __getitem__(self, key: str) -> Any:  # tkinter binds this to its own cget
+        return self.cget(key)
 
 
 def theme_of(widget: tk.Misc) -> Any:
@@ -133,7 +193,42 @@ def _from_style(widget: tk.Misc) -> dict[str, str]:
         "window": window, "surface": surface, "surface_alt": blend(widget, window, surface, 0.5), "text": text,
         "text_muted": blend(widget, text, surface, 0.45), "text_disabled": blend(widget, text, surface, 0.65),
         "border": blend(widget, window, text, 0.35), "accent": accent, "accent_text": accent_text, "danger": "#c62828",
+        "success": "#1b7f3b", "warning": "#a15c00",
     }
+
+
+def later(widget: tk.Misc, callback: Callable[[], Any], delay: int | str = "idle") -> str:
+    """Call ``callback()`` after ``delay`` milliseconds (or when idle) unless ``widget`` is gone by then.
+    The job belongs to the root: Tk still runs a job of a destroyed widget, whose command no longer exists."""
+
+    def run() -> None:
+        if widget.winfo_exists():
+            callback()
+
+    return widget._root().after(delay, run)  # type: ignore[arg-type]
+
+
+def cancel_later(widget: tk.Misc, job: str) -> None:
+    """Cancel what ``later`` scheduled."""
+    try:
+        widget._root().after_cancel(job)
+    except tk.TclError:
+        pass  # the application is already gone
+
+
+def trace(widget: tk.Misc, variable: tk.Variable, callback: Callable[[], Any]) -> None:
+    """Call ``callback()`` when ``variable`` is written, for as long as ``widget`` exists. A trace that is left
+    behind keeps the callback, and so the widget, alive."""
+    name = variable.trace_add("write", lambda *_args: callback())
+
+    def forget(event: tk.Event) -> None:
+        if event.widget is widget:
+            try:
+                variable.trace_remove("write", name)
+            except tk.TclError:
+                pass  # the variable went first
+
+    widget.bind("<Destroy>", forget, add="+")
 
 
 def follow(widget: tk.Misc, callback: Callable[[], None]) -> None:
@@ -144,7 +239,7 @@ def follow(widget: tk.Misc, callback: Callable[[], None]) -> None:
 
     def changed(_appearance: str) -> None:
         if widget.winfo_exists():
-            widget.after_idle(lambda: callback() if widget.winfo_exists() else None)
+            later(widget, callback)
 
     theme.on_change(changed)
 
@@ -291,6 +386,12 @@ def check_images(widget: tk.Misc, palette: dict[str, str]) -> dict[str, tk.Photo
     return images
 
 
+def shown_background(entry: tk.Misc) -> str:
+    """The background a Tk entry draws in its present state."""
+    option = {"readonly": "readonlybackground", "disabled": "disabledbackground"}.get(str(entry.cget("state")), "")
+    return (str(entry.cget(option)) if option else "") or str(entry.cget("background"))
+
+
 class Hint:
     """Grey text inside an empty entry (a label laid over it that lets the click through to the entry)."""
 
@@ -298,7 +399,7 @@ class Hint:
         self.entry, self.variable, self.text = entry, variable, text
         self.label = tk.Label(entry, text=text, anchor="w", borderwidth=0, padx=0, pady=0, cursor="xterm")
         self.label.bind("<Button-1>", lambda _e: entry.focus_set())
-        variable.trace_add("write", lambda *_a: self.refresh())
+        trace(entry, variable, self.refresh)
         self.refresh()
 
     def refresh(self) -> None:

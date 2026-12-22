@@ -26,6 +26,7 @@ from typing import Any
 
 BUSY = "watch"
 _TKINTER_DIR = os.path.dirname(tk.__file__)
+_LIBRARY_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "")
 # X event numbers (the %T of a binding) that fire too often to be worth a cursor change: key presses and
 # releases, motion, enter and leave, focus, expose, visibility, destroy, map and unmap, configure, wheel.
 _QUIET_EVENTS = {"2", "3", "6", "7", "8", "9", "10", "12", "15", "17", "18", "19", "22", "38"}
@@ -115,13 +116,12 @@ _roots: set[int] = set()
 
 
 def _is_user_callback(func: Any) -> bool:
-    """Whether ``func`` was written by the program's author (not by tkinter or by a TKRad module)."""
+    """Whether ``func`` was written by the program's author (not by tkinter or by this library)."""
     code = getattr(getattr(func, "__func__", func), "__code__", None)
     if code is None:
         return False
     path = code.co_filename
-    name = os.path.basename(path)
-    return not (path.startswith(_TKINTER_DIR) or name.startswith("tkrad_") or "<frozen" in path)
+    return not (path.startswith((_TKINTER_DIR, _LIBRARY_DIR)) or "<frozen" in path)
 
 
 def _wanted(wrapper: Any, args: tuple) -> bool:

@@ -20,8 +20,10 @@ from collections.abc import Callable
 from tkinter import filedialog, ttk
 from typing import Any
 
+from . import look as look
 from . import theme as theme_api
 from .thread import Dispatcher
+from .tooltip import keep_on_screen
 
 INPUT_KINDS = ("text", "number", "choice")
 
@@ -100,6 +102,13 @@ class _Modal(tk.Toplevel):
         self.body = ttk.Frame(self, padding=self.px(14))
         self.body.pack(fill="both", expand=True)
         self._closed = False
+        self._grab_before: tk.Misc | None = None
+        self.first_focus: tk.Misc = self
+        self.bind("<Destroy>", self._destroyed, add="+")
+
+    def _destroyed(self, event: tk.Event) -> None:
+        if event.widget is self:
+            self._closed = True  # also when the owner took the window with it
 
     def px(self, value: int) -> int:
         return self.theme.px(value) if self.theme is not None else value
@@ -117,14 +126,20 @@ class _Modal(tk.Toplevel):
         else:
             x = (self.winfo_screenwidth() - self.winfo_reqwidth()) // 2
             y = (self.winfo_screenheight() - self.winfo_reqheight()) // 3
-        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+        x, y = keep_on_screen(self, x, y)
+        self.geometry(f"+{x}+{y}")
         self.deiconify()
         self.wait_visibility()
+        try:
+            self._grab_before = self.grab_current()
+        except KeyError:
+            pass  # held by a window tkinter does not know, such as a drop-down list
         try:
             self.grab_set()
         except tk.TclError:
             pass  # another application holds the grab: the dialog still works, it is just not modal
-        self.focus_force()  # a modal window takes the keyboard too, so Enter and Escape reach it
+        self.update_idletasks()  # maps the field: keys sent to one that is not mapped yet are lost
+        self.first_focus.focus_force()  # a modal window takes the keyboard too, so Enter and Escape reach it
 
     def dismiss(self) -> None:
         if self._closed:
@@ -136,6 +151,11 @@ class _Modal(tk.Toplevel):
             pass
         try:
             self.destroy()
+        except tk.TclError:
+            pass
+        try:
+            if self._grab_before is not None and self._grab_before.winfo_exists():
+                self._grab_before.grab_set()  # the modal window this one was opened from
         except tk.TclError:
             pass
 
@@ -155,17 +175,17 @@ class _InputWindow(_Modal):
         else:
             self.field = ttk.Entry(body, textvariable=self.variable, width=34, show="*" if dialog.password else "")
         self.field.pack(fill="x", pady=(self.px(8), 0))
+        self.first_focus = self.field
         self.message = ttk.Label(body, text="", wraplength=self.px(380), justify="left")
-        if self.theme is not None:
-            self.message.configure(foreground=self.theme.colour("danger"))
-        else:
-            self.message.configure(foreground="#b3261e")
+        self.message.configure(foreground=look.colours(self)["danger"])
         self.message.pack(anchor="w", pady=(self.px(4), 0))
         row = ttk.Frame(body)
         row.pack(fill="x", pady=(self.px(10), 0))
         self.ok = ttk.Button(row, text="OK", command=self.accept, default="active")
         self.ok.pack(side="right")
-        ttk.Button(row, text="Cancel", command=self.cancel).pack(side="right", padx=(0, self.px(6)))
+        self.cancel_button = ttk.Button(row, text="Cancel", command=self.cancel)
+        self.cancel_button.pack(side="right", padx=(0, self.px(6)))
+        self.cancel_button.bind("<Return>", self._cancel_return)
         self.variable.trace_add("write", lambda *_: self.check())
         self.bind("<Return>", lambda _e: self.accept())
         self.bind("<Escape>", lambda _e: self.cancel())
@@ -191,6 +211,10 @@ class _InputWindow(_Modal):
         self.result = None
         self.dismiss()
 
+    def _cancel_return(self, _event: tk.Event) -> str:
+        self.cancel()
+        return "break"  # or the window's Return would accept
+
 
 def _bound(name: str, value: Any) -> float | None:
     """A limit given as a number or as text (empty text means no limit)."""
@@ -200,6 +224,11 @@ def _bound(name: str, value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         raise ValueError(f"InputDialog {name} must be a number or empty: {value!r}") from None
+
+
+def _limit(value: float) -> str:
+    """A limit as a person writes it: 1234567, not 1.23457e+06."""
+    return str(int(value)) if value.is_integer() and abs(value) < 1e15 else repr(value)
 
 
 class InputDialog:
@@ -241,9 +270,9 @@ class InputDialog:
         if value != value or value in (float("inf"), float("-inf")):
             raise ValueError("Enter a number.")
         if self.minimum is not None and value < self.minimum:
-            raise ValueError(f"The value must be at least {self.minimum:g}.")
+            raise ValueError(f"The value must be at least {_limit(self.minimum)}.")
         if self.maximum is not None and value > self.maximum:
-            raise ValueError(f"The value must be at most {self.maximum:g}.")
+            raise ValueError(f"The value must be at most {_limit(self.maximum)}.")
         return value
 
     def execute(self) -> Any:
@@ -307,7 +336,11 @@ class ProgressDialog:
     def update(self, value: float | None = None, message: str | None = None) -> None:
         """Move the bar to ``value`` and/or change the message. Safe to call from a worker thread."""
         if not self._dispatcher.on_ui_thread():
-            self._dispatcher.post_latest(("progress", id(self)), self.update, value, message)
+            # Separate keys: a newer message must not replace a value that is still waiting.
+            if value is not None:
+                self._dispatcher.post_latest(("progress", id(self)), self.update, value)
+            if message is not None:
+                self._dispatcher.post_latest(("progress message", id(self)), self.update, None, message)
             return
         if not self.is_open:
             return

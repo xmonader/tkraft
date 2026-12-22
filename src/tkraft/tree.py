@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import itertools
 import tkinter as tk
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Any
@@ -28,6 +28,11 @@ from . import model as models
 
 SELECT_MODES = ("browse", "extended", "none")
 _STYLES = itertools.count(1)
+
+
+def _node_id(value: Any) -> str:
+    """The id of a node as the tree keeps it; "" for none (0 is an id)."""
+    return "" if value is None else str(value)
 
 
 class DataTree(look.Watchable, models.ModelClient, tk.Frame):
@@ -71,6 +76,7 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         self._counter = itertools.count(1)
         self._images: dict[str, tk.PhotoImage] = {}
         self._editor: cells.CellEditor | None = None
+        self._edit_at = ("", "")  # the node and column of the editor
         self._source_iids: list[str] = []
         self._style_name = f"TkRadTree{next(_STYLES)}"
         self.on_check: Callable[[str, str], Any] | None = None
@@ -108,6 +114,8 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
                 self._load_nodes(nodes)
         finally:
             self._silent -= 1
+        if self._state == "disabled":
+            self.set_enabled(False)
 
     # -- look
     def apply_palette(self, palette: dict[str, str] | None) -> None:
@@ -152,17 +160,17 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
     # -- nodes
     def _load_nodes(self, nodes: Iterable[dict[str, Any]]) -> None:
         pending = [dict(node) for node in nodes]
-        ids = {str(node.get("id")) for node in pending if node.get("id")}
+        ids = {_node_id(node.get("id")) for node in pending} - {""}
         done: set[str] = set()
         for node in pending:
-            parent = str(node.get("parent", ""))
+            parent = _node_id(node.get("parent"))
             if parent and parent not in ids:
                 raise ValueError(f"The node {node.get('id')!r} has an unknown parent {parent!r}")
         while pending:
             before = len(pending)
             rest = []
             for node in pending:
-                parent = str(node.get("parent", ""))
+                parent = _node_id(node.get("parent"))
                 if parent and parent not in done:
                     rest.append(node)
                     continue
@@ -174,14 +182,17 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
                         column.key: column.coerce(values.get(column.key)) if values.get(column.key) not in (None, "") or column.type == "text" else None
                         for column in self._columns
                     }
-                iid = self.add(
+                iid = self._insert_node(
                     parent, str(node.get("text", "")), values, bool(node.get("checked", False)),
-                    str(node["id"]) if node.get("id") else None, bool(node.get("open", False)),
+                    _node_id(node.get("id")) or self._free_id(ids), bool(node.get("open", False)), "end",
                 )
                 done.add(iid)
             pending = rest
             if len(pending) == before:
                 raise ValueError(f"The nodes {', '.join(repr(n.get('id')) for n in pending)} are in a cycle of parents")
+        for iid in done:
+            if self.tree.get_children(iid):
+                self._show_check(iid)  # once all its children are there, not at each of them
 
     def add(
         self, parent: str = "", text: str = "", values: Any = None, checked: bool = False, iid: str | None = None,
@@ -190,7 +201,15 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         """Add a node under ``parent`` ("" for the top) and return its id."""
         if parent and parent not in self._data:
             raise KeyError(f"There is no node {parent!r}")
-        iid = iid or f"n{next(self._counter)}"
+        iid = self._insert_node(parent, text, values, checked, iid or self._free_id(), open, index)
+        if parent:
+            self._show_check_chain(parent)
+        return iid
+
+    def _free_id(self, taken: Collection[str] = ()) -> str:
+        return next(iid for iid in (f"n{n}" for n in self._counter) if iid not in self._data and iid not in taken)
+
+    def _insert_node(self, parent: str, text: str, values: Any, checked: bool, iid: str, open: bool, index: Any) -> str:
         if iid in self._data:
             raise ValueError(f"There is already a node {iid!r}")
         if isinstance(values, (list, tuple)):
@@ -199,8 +218,6 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         self._data[iid] = {"text": str(text), "values": stored, "checked": bool(checked)}
         self.tree.insert(parent, index, iid=iid, text=str(text), open=open)
         self._show(iid)
-        if parent:
-            self._show_check_chain(parent)
         return iid
 
     def delete(self, iid: str) -> None:
@@ -218,6 +235,9 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
 
     def clear(self) -> None:
         self._close_editor()
+        self._empty()
+
+    def _empty(self) -> None:
         self.tree.delete(*self.tree.get_children(""))
         self._data.clear()
 
@@ -380,11 +400,22 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         return bool(box) and "image" in str(self.tree.identify_element(x, box[1] + box[3] // 2))
 
     def _space(self, _event: tk.Event) -> str | None:
-        if not self.enabled or not self.checkboxes:
+        if not self.enabled:
             return None
+        if not self.checkboxes:
+            return self._space_cell()
         for iid in self.selection or [self.tree.focus()]:
             if iid:
                 self.toggle(iid)
+        return "break"
+
+    def _space_cell(self) -> str | None:
+        """Without boxes on the nodes, Space toggles the first check box column of the row with the focus."""
+        iid = self.tree.focus()
+        column = next((c for c in self._columns if c.editable and c.editor_kind == "check"), None)
+        if not self.editable or not iid or column is None:
+            return None
+        self.edit(iid, column.key)
         return "break"
 
     def _double(self, event: tk.Event) -> str | None:
@@ -430,6 +461,8 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
         """Open an editor on one cell (key ``#text`` is the node's text). Returns False when it cannot."""
         if not self.editable or not self.enabled or iid not in self._data:
             return False
+        if self.model is not None and not self.model.editable:
+            return False
         self._close_editor()
         if key == "#text":
             if not self._has_text_editor():
@@ -445,14 +478,21 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
                 return True
         self.tree.see(iid)
         self.tree.update_idletasks()
-        box = self.tree.bbox(iid, identifier)
-        if not box:
+        box = cells.cell_box(self.tree, iid, identifier)
+        if box is None:
             return False
+        self._edit_at = (iid, key)
         self._editor = cells.CellEditor(
-            self.tree, box, column, value, lambda new: self._store(iid, key, new), lambda: None,
-            lambda step: self._move_edit(iid, key, step), self._override, self.first_weekday,
+            self.tree, box, column, value, self._accept_edit, lambda: None,
+            lambda step: self._move_edit(*self._edit_at, step), self._override, self.first_weekday,
         )
         return True
+
+    def _accept_edit(self, value: Any) -> str:
+        try:
+            return self._store(*self._edit_at, value)
+        except models.EditRefused as refusal:
+            return str(refusal)  # the editor stays open with what was typed, and shows why
 
     def _store(self, iid: str, key: str, value: Any) -> str:
         """Take an edited value: ask ``on_validate``, write it (to the model when there is one), tell ``on_edit``."""
@@ -498,8 +538,6 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
     # -- a model with parents
     def _model_changed(self, change: models.Change) -> None:
         source = self.model
-        if change.kind != "update":
-            self._close_editor()
         if source is None:
             self.clear()
             self._source_iids = []
@@ -509,7 +547,43 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
             if iid in self._data and change.keys is not None and self.parent_key not in change.keys and self.id_key not in change.keys:
                 self._refresh_row(source, change.index, iid)
                 return
-        self._rebuild(source)
+        self._rebuild_under_editor(source, change)
+
+    def _rebuild_under_editor(self, source: models.Model, change: models.Change) -> None:
+        """Rebuild, and keep an open editor on its record. A model without ids names its nodes by position, so the
+        record is found by where the change put it."""
+        editor, (iid, key) = self.editor, self._edit_at
+        row = self._source_iids.index(iid) if editor is not None and iid in self._source_iids else None
+        if row is not None and change.kind == "insert" and row >= change.index:
+            row += change.count
+        elif row is not None and change.kind == "remove" and row >= change.index:
+            row = row - change.count if row >= change.index + change.count else None
+        try:
+            self._rebuild(source)
+        except ValueError:
+            self._drop_editor()  # the nodes no longer match the model: there is no safe place to write to
+            raise
+        if editor is None or editor.closed:
+            return
+        if change.kind == "reset":
+            iid = iid if self._model_layout(source)[1] else ""
+        else:
+            iid = self._source_iids[row] if row is not None and row < len(self._source_iids) else ""
+        self._edit_at = (iid, key)
+        box = None
+        if iid in self._data and key in [column.key for column in self._columns]:
+            self.tree.see(iid)
+            self.tree.update_idletasks()
+            box = cells.cell_box(self.tree, iid, key)
+        if box is None:
+            self._drop_editor()
+        elif not editor.closed:
+            editor.move_to(box)
+
+    def _drop_editor(self) -> None:
+        if self._editor is not None:
+            self._editor.finish(False)
+            self._editor = None
 
     def _model_layout(self, source: models.Model) -> tuple[str, str]:
         keys = source.keys
@@ -519,7 +593,7 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
     def _rebuild(self, source: models.Model) -> None:
         text_key, id_key = self._model_layout(source)
         if not source.keys and not source.count():  # a model with no columns yet (an empty list) has no nodes
-            self.clear()
+            self._empty()
             self._columns, self._source_iids = [], []
             self._configure_columns()
             return
@@ -538,7 +612,7 @@ class DataTree(look.Watchable, models.ModelClient, tk.Frame):
             iid: (node["checked"], bool(self.tree.item(iid, "open"))) for iid, node in self._data.items() if self.tree.exists(iid)
         }
         selected, focused = [i for i in self.tree.selection()], self.tree.focus()
-        self.clear()
+        self._empty()
         self._configure_columns()
         parents = {
             names[i]: ("" if self.parent_key not in source.keys or (cell := source.value(i, self.parent_key)) is None else str(cell))
@@ -648,8 +722,10 @@ class CheckedList(look.Watchable, models.ModelClient, tk.Frame):
                 self.items = list(items)
         finally:
             self._silent -= 1
-        if model is None and value:
+        if value:
             self.value = value
+        if self._state == "disabled":
+            self.set_enabled(False)
 
     # -- look
     def apply_palette(self, palette: dict[str, str] | None) -> None:
@@ -707,11 +783,12 @@ class CheckedList(look.Watchable, models.ModelClient, tk.Frame):
     @value.setter
     def value(self, chosen: Iterable[str] | None) -> None:
         wanted = [] if chosen is None else [str(item) for item in chosen]
-        unknown = [item for item in wanted if item not in self._items]
+        known, picked = set(self._items), set(wanted)
+        unknown = [item for item in wanted if item not in known]
         if unknown:
             raise ValueError(f"Not items of this list: {', '.join(map(repr, unknown))}")
         before = self._flags[:]
-        self._flags = [text in wanted for text in self._items]
+        self._flags = [text in picked for text in self._items]
         for index in range(len(self._flags)):
             self._show_flag(index)
         if before != self._flags:
@@ -892,7 +969,7 @@ class MultiCombobox(look.Watchable, models.ModelClient, tk.Frame):
         if model is not None:
             self.model = model
         self.value = value
-        self._apply_enabled()
+        self.set_enabled(self._state == "normal")
         look.follow(self, self._style)
         self._style()
 
@@ -902,7 +979,7 @@ class MultiCombobox(look.Watchable, models.ModelClient, tk.Frame):
 
     @items.setter
     def items(self, items: Iterable[str]) -> None:
-        self._items = [str(item) for item in items]
+        self._items = list(dict.fromkeys(str(item) for item in items))  # the same text twice is one choice
         kept = [item for item in self._value if item in self._items]
         changed = kept != self._value
         self._value = kept
@@ -917,7 +994,7 @@ class MultiCombobox(look.Watchable, models.ModelClient, tk.Frame):
         source = self.model
         key = models.first_key(source, self.column) if source is not None else ""
         texts = [] if not key else [source.text(i, key) for i in range(source.count())]
-        self.items = list(dict.fromkeys(texts))  # the same text twice is one choice: a value is a list of texts
+        self.items = texts
 
     @property
     def value(self) -> list[str]:
@@ -951,7 +1028,8 @@ class MultiCombobox(look.Watchable, models.ModelClient, tk.Frame):
         else:
             shown = self.separator.join(self.value)
             width = self.entry.winfo_width()
-            if width > 1 and tkfont.nametofont(str(self.entry.cget("font"))).measure(shown) > width - look.px(self, 8):
+            font = tkfont.Font(root=self, font=self.entry.cget("font"))  # the option may be a tuple or a name
+            if width > 1 and font.measure(shown) > width - look.px(self, 8):
                 shown = f"{len(self._value)} selected"
         self._text.set(shown)
 

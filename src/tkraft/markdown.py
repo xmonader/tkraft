@@ -28,7 +28,7 @@ INLINE = re.compile(
     r"\\(?P<esc>[\\`*_{}\[\]()#+\-.!>])"
     r"|!\[(?P<alt>[^\]]*)\]\((?P<src>[^)\s]+)\)"
     r"|\[(?P<text>[^\]]+)\]\((?P<url>[^)\s]+)\)"
-    r"|`(?P<code>[^`]+)`"
+    r"|(?P<tick>`+)(?!`)(?P<code>.*?[^`])(?P=tick)(?!`)"
     r"|(?P<bi>\*\*\*|___)(?P<bitext>.+?)(?P=bi)"
     r"|(?P<b>\*\*|__)(?P<btext>.+?)(?P=b)(?![*_])"
     r"|(?<![\w*])(?P<i>[*_])(?P<itext>[^*_\s][^*_]*?)(?P=i)(?![\w*])"
@@ -51,7 +51,7 @@ def parse_blocks(text: str) -> list[tuple[str, Any]]:
     while index < len(lines):
         line = lines[index]
         stripped = line.strip()
-        if stripped.startswith("```"):
+        if stripped.startswith("```") and "`" not in stripped.lstrip("`"):  # else it is code inside a line
             flush()
             language = stripped[3:].strip()
             code: list[str] = []
@@ -62,7 +62,7 @@ def parse_blocks(text: str) -> list[tuple[str, Any]]:
             blocks.append(("code", ("\n".join(code), language)))
         elif not stripped:
             flush()
-        elif match := re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", stripped):
+        elif match := re.match(r"^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$", stripped):
             flush()
             blocks.append(("heading", (len(match.group(1)), match.group(2))))
         elif re.match(r"^(-{3,}|\*{3,}|_{3,})$", stripped):
@@ -133,6 +133,10 @@ class MarkdownView(tk.Text):
         self._images: list[Any] = []
         self.opened: list[str] = []  # every address handed to the browser or on_link, newest last
         self._override: dict[str, str] | None = None
+        # Once on the shared tag: a binding per link would leave its Tcl commands behind at every render.
+        self.tag_bind("link", "<Button-1>", self._clicked)
+        self.tag_bind("link", "<Enter>", lambda _event: self.configure(cursor="hand2"))
+        self.tag_bind("link", "<Leave>", lambda _event: self.configure(cursor="arrow"))
         look.follow(self, self._restyle)
         self._restyle()
         self._render()
@@ -181,8 +185,11 @@ class MarkdownView(tk.Text):
         for level, factor in HEADING_SCALE.items():
             self._fonts[f"h{level}"] = look.font(self, factor=factor, weight="bold")
             self.tag_configure(f"h{level}", font=self._fonts[f"h{level}"], spacing1=look.px(self, 10), spacing3=look.px(self, 4))
+        self.tag_raise("sel")  # or the background of code hides the selection
         if getattr(self, "_rendered", False):
+            top = self.index("@0,0")
             self._render()
+            self.yview(top)
 
     def _render(self) -> None:
         self._rendered = True
@@ -232,9 +239,6 @@ class MarkdownView(tk.Text):
                 tag = f"link{len(self.links)}"
                 self.links[tag] = target
                 tags += ["link", tag]
-                self.tag_bind(tag, "<Button-1>", lambda _event, tag=tag: self._follow(tag))
-                self.tag_bind(tag, "<Enter>", lambda _event: self.configure(cursor="hand2"))
-                self.tag_bind(tag, "<Leave>", lambda _event: self.configure(cursor="arrow"))
             elif kind == "image":
                 self._image(target, content, tuple(tags))
                 continue
@@ -271,6 +275,12 @@ class MarkdownView(tk.Text):
         if not os.path.isfile(full):
             return "", "file not found"
         return full, ""
+
+    def _clicked(self, event: tk.Event) -> None:
+        for tag in self.tag_names(f"@{event.x},{event.y}"):
+            if tag in self.links:
+                self._follow(tag)
+                return
 
     def _follow(self, tag: str) -> None:
         url = self.links.get(tag, "")

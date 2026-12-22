@@ -84,9 +84,14 @@ def fit_text(font: Any, text: str, width: int) -> str:
         return ""
     if font.measure(text) <= width:
         return text
-    while text and font.measure(text + "\u2026") > width:
-        text = text[:-1]
-    return text + "\u2026" if text else ""
+    low, high = 0, len(text) - 1  # halving: measuring is slow, and a long text would take one call per character
+    while low < high:
+        middle = (low + high + 1) // 2
+        if font.measure(text[:middle] + "\u2026") <= width:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low] + "\u2026" if low else ""
 
 
 def truthy(value: Any) -> bool:
@@ -112,6 +117,7 @@ class Control(look.Watchable, tk.Canvas):
         super().__init__(master, **options)
         self._tag = f"TkRadControl{id(self)}"
         self._sequences: list[str] = []
+        self._handlers: list[str] = []
         self.bindtags((self._tag, *self.bindtags()))
         self._init_watch()
         self.design_size = False
@@ -131,7 +137,7 @@ class Control(look.Watchable, tk.Canvas):
         binding the same event on the widget (``widget.bind("<Enter>", handler)``) does not remove it."""
         if sequence not in self._sequences:
             self._sequences.append(sequence)
-        self.bind_class(self._tag, sequence, callback, add="+")
+        self._handlers.append(self.bind_class(self._tag, sequence, callback, add="+"))
 
     # -- state, focus and colours ------------------------------------------------------------------
 
@@ -141,23 +147,27 @@ class Control(look.Watchable, tk.Canvas):
 
     def configure(self, cnf: Any = None, **options: Any) -> Any:  # type: ignore[override]
         """Canvas options as usual; ``state`` is ``normal`` or ``disabled``."""
-        if isinstance(cnf, dict):
-            options = {**cnf, **options}
-            cnf = None
+        state_entry = ("state", "state", "State", "normal", self._state)
+        if isinstance(cnf, str):
+            return state_entry if cnf.lstrip("-") == "state" else super().configure(cnf)
+        options = {**(cnf or {}), **options}
+        if not options:
+            return {**super().configure(), "state": state_entry}
         changed_state = "state" in options
         if changed_state:
             self._state = check_state(options.pop("state"))
             super().configure(takefocus=1 if self.focusable and self._state == "normal" else 0)
             self._apply_enabled()
             self.invalidate()
-        if options:
-            return super().configure(**options)
-        return super().configure() if not changed_state else None
+        return super().configure(**options) if options else None
 
     config = configure  # type: ignore[assignment]
 
     def cget(self, key: str) -> Any:
-        return self._state if key == "state" else super().cget(key)
+        return self._state if key.lstrip("-") == "state" else super().cget(key)
+
+    def __getitem__(self, key: str) -> Any:  # tkinter binds this to its own cget
+        return self.cget(key)
 
     def set_enabled(self, enabled: bool) -> None:
         self.configure(state="normal" if enabled else "disabled")
@@ -203,7 +213,7 @@ class Control(look.Watchable, tk.Canvas):
         """Draw again once the event loop is idle (any number of calls make one redraw)."""
         if self._job is None:
             try:
-                self._job = self.after_idle(self.redraw)
+                self._job = look.later(self, self.redraw)
             except tk.TclError:
                 self._job = None
 
@@ -248,16 +258,20 @@ class Control(look.Watchable, tk.Canvas):
         if event.widget is not self:
             return
         if self._job is not None:
-            try:
-                self.after_cancel(self._job)
-            except tk.TclError:
-                pass
+            look.cancel_later(self, self._job)
             self._job = None
         for sequence in self._sequences:
             try:
                 self.unbind_class(self._tag, sequence)
             except tk.TclError:
                 pass
+        # The commands hold on to the control. The other <Destroy> handlers still run after this one: delete at idle.
+        self._root().after_idle(self._delete_handlers, self._root(), self._handlers)
+
+    @staticmethod
+    def _delete_handlers(root: tk.Misc, handlers: list[str]) -> None:
+        for name in handlers:
+            root.deletecommand(name)
 
 
 __all__ = ["Control", "SAFE_SCHEMES", "check_state", "fit_text", "truthy", "number", "rounded_points", "safe_url", "text_list", "whole"]

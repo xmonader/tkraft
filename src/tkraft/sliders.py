@@ -20,6 +20,7 @@ from typing import Any
 
 from . import ctl as ctl
 from . import look as look
+from . import theme as theme_api
 
 ORIENTS = ("horizontal", "vertical")
 GOLD = "#e8a600"
@@ -37,8 +38,11 @@ class _Scale:
         self.whole = all(float(item).is_integer() for item in (self.minimum, self.maximum, self.step))
 
     def snap(self, value: float) -> Any:
-        count = round((min(max(value, self.minimum), self.maximum) - self.minimum) / self.step)
-        snapped = min(self.maximum, self.minimum + count * self.step)
+        if value >= self.maximum:  # the end is a stop even when the steps do not land on it
+            snapped = self.maximum
+        else:
+            count = round((max(value, self.minimum) - self.minimum) / self.step)
+            snapped = min(self.maximum, self.minimum + count * self.step)
         return int(snapped) if self.whole else round(snapped, 10)
 
     def check(self, value: Any, name: str) -> Any:
@@ -172,6 +176,9 @@ class RangeSlider(ctl.Control):
         if not self.enabled:
             return
         position = self.scale.minimum + self._fraction_at(event) * (self.scale.maximum - self.scale.minimum)
+        if self._low == self._high == self.scale.snap(position):
+            self._drag = "either"  # both handles are under the pointer: the first movement says which one is meant
+            return
         gap_low, gap_high = abs(position - self._low), abs(position - self._high)
         self._drag = "low" if gap_low < gap_high or (gap_low == gap_high and position < self._low) else "high"
         self._active = self._drag
@@ -179,8 +186,15 @@ class RangeSlider(ctl.Control):
         self.invalidate()
 
     def _motion(self, event: tk.Event) -> None:
-        if self._drag and self.enabled:
-            self._place(self._drag, self.scale.minimum + self._fraction_at(event) * (self.scale.maximum - self.scale.minimum))
+        if not self._drag or not self.enabled:
+            return
+        position = self.scale.minimum + self._fraction_at(event) * (self.scale.maximum - self.scale.minimum)
+        if self._drag == "either":
+            target = self.scale.snap(position)
+            if target == self._low:
+                return
+            self._drag = self._active = "low" if target < self._low else "high"
+        self._place(self._drag, position)
 
     # -- drawing -----------------------------------------------------------------------------------
 
@@ -227,8 +241,8 @@ class Dial(ctl.Control):
                 self.listen(key, lambda _e, d=direction: self._nudge(d) or "break")
         self.listen("<Prior>", lambda _e: self._nudge(10) or "break")
         self.listen("<Next>", lambda _e: self._nudge(-10) or "break")
-        self.listen("<Home>", lambda _e: self._set(self.scale.minimum) or "break")
-        self.listen("<End>", lambda _e: self._set(self.scale.maximum) or "break")
+        self.listen("<Home>", lambda _e: self._choose(self.scale.minimum) or "break")
+        self.listen("<End>", lambda _e: self._choose(self.scale.maximum) or "break")
 
     @property
     def minimum(self) -> Any:
@@ -246,9 +260,12 @@ class Dial(ctl.Control):
     def value(self, value: Any) -> None:
         self._set(self.scale.check(value, "value"))
 
+    def _choose(self, value: float) -> None:
+        """What the user does with a key or the mouse; a disabled dial ignores it."""
+        if self.enabled:
+            self._set(value)
+
     def _set(self, value: float) -> None:
-        if not self.enabled:
-            return
         snapped = self.scale.snap(value)
         if snapped != self._value:
             self._value = snapped
@@ -256,7 +273,7 @@ class Dial(ctl.Control):
             self._changed()
 
     def _nudge(self, steps: int) -> None:
-        self._set(self._value + steps * self.scale.step)
+        self._choose(self._value + steps * self.scale.step)
 
     def _wheel(self, event: tk.Event, direction: int = 0) -> str:
         if not direction:
@@ -343,8 +360,8 @@ class Rating(ctl.Control):
         self.listen("<ButtonRelease-1>", self._click)
         self.listen("<Left>", lambda _e: self._nudge(-1) or "break")
         self.listen("<Right>", lambda _e: self._nudge(1) or "break")
-        self.listen("<Home>", lambda _e: self._set(0) or "break")
-        self.listen("<End>", lambda _e: self._set(self.maximum) or "break")
+        self.listen("<Home>", lambda _e: self._choose(0) or "break")
+        self.listen("<End>", lambda _e: self._choose(self.maximum) or "break")
         self.listen("<Key>", self._digit)
 
     @property
@@ -367,18 +384,24 @@ class Rating(ctl.Control):
     def value(self, value: Any) -> None:
         self._set(self._check(value))
 
+    def _choose(self, value: float) -> None:
+        """What the user does with a key or the mouse; a disabled rating ignores it."""
+        if self.enabled:
+            self._set(value)
+
     def _set(self, value: float) -> None:
-        if self.enabled and value != self._value:
+        if value != self._value:
             self._value = int(value) if value == int(value) else value
             self.invalidate()
             self._changed()
 
     def _nudge(self, direction: int) -> None:
-        self._set(min(self.maximum, max(0, self._value + direction * self._unit)))
+        self._choose(min(self.maximum, max(0, self._value + direction * self._unit)))
 
     def _digit(self, event: tk.Event) -> None:
-        if self.enabled and event.char.isdigit() and 0 <= int(event.char) <= self.maximum:
-            self._set(int(event.char))
+        # not isdigit(): it is true for a superscript two, which int() refuses
+        if len(event.char) == 1 and event.char in "0123456789" and int(event.char) <= self.maximum:
+            self._choose(int(event.char))
 
     def _cell(self) -> float:
         return min(self.winfo_width() / self.maximum, self.winfo_height() * 1.15)
@@ -393,9 +416,16 @@ class Rating(ctl.Control):
             return min(self.maximum, whole_part + (0.5 if position - whole_part < 0.5 else 1.0))
         return min(self.maximum, whole_part + 1)
 
+    def _on_stars(self, x: int) -> bool:
+        return 0 <= x < self._cell() * self.maximum
+
     def _motion(self, event: tk.Event) -> None:
         if self.enabled:
-            self._preview(self._value_at(event.x))
+            self._preview(self._value_at(event.x) if self._on_stars(event.x) else None)
+
+    def _apply_enabled(self) -> None:
+        if not self.enabled:
+            self._preview(None)
 
     def _preview(self, value: float | None) -> None:
         if value != self._hover:
@@ -404,7 +434,7 @@ class Rating(ctl.Control):
             self.invalidate()
 
     def _click(self, event: tk.Event) -> None:
-        if not self.enabled or not 0 <= event.y < self.winfo_height():
+        if not self.enabled or not 0 <= event.y < self.winfo_height() or not self._on_stars(event.x):
             return
         chosen = self._value_at(event.x)
         self._set(0 if chosen == self._value else chosen)
@@ -413,7 +443,9 @@ class Rating(ctl.Control):
         cell = self._cell()
         shown = self._hover if self._hover is not None else self._value
         outer = max(4.0, min(cell, height) / 2 - self.px(3))
-        fill = GOLD if self.enabled else look.blend(self, GOLD, palette["window"], 0.6)
+        # The built-in warning colour is a brown made for text; a theme's own one is used as it is.
+        gold = GOLD if palette["warning"] in theme_api.BUILTIN_COLORS["warning"].values() else palette["warning"]
+        fill = gold if self.enabled else look.blend(self, gold, palette["window"], 0.6)
         line = palette["text_muted"] if self.enabled else palette["text_disabled"]
         for index in range(self.maximum):
             cx, cy = cell * index + cell / 2, height / 2

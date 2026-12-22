@@ -11,7 +11,8 @@ The file is ``settings.json`` in the per-user configuration folder under the app
 Support`` on macOS). A save writes a temporary file next to it and renames it over the old one, so an
 interrupted save leaves the old file whole. A file that cannot be read as JSON, or that holds a value of
 the wrong type, never stops the program: the file is kept as ``settings.json.bad`` (the first time), the
-defaults are used, and ``problems`` lists what was wrong. Keys the program does not know are kept and
+defaults are used, and ``problems`` lists what was wrong. Assign a ``json`` value back after
+changing it in place, so that ``changed`` runs and it is saved. Keys the program does not know are kept and
 written back, so a newer version's settings survive an older one.
 
 ``remember_window`` stores the position, size and maximised state of the main window (key ``window``)
@@ -22,9 +23,11 @@ screen is shrunk to fit. Types: text, int, float, bool and json (any JSON value)
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import tkinter as tk
@@ -155,7 +158,8 @@ class Settings:
         self.path = settings_path(title, folder)
         self.problems: list[str] = []
         self.last_error: str = ""
-        self._values: dict[str, Any] = {key: default for key, (_kind, default) in self.keys.items()}
+        self._values: dict[str, Any] = {}
+        self._announced: dict[str, Any] = {}  # copies of the values as they were last set or read
         self._extra: dict[str, Any] = {}
         self._window_state: dict[str, Any] = {}
         self._after: str | None = None
@@ -179,9 +183,10 @@ class Settings:
         if key not in self.keys:
             raise KeyError(f"there is no setting called {key!r}")
         value = convert(self.keys[key][0], value, key)
-        if value == self._values[key] and type(value) is type(self._values[key]):
+        # The caller may have changed the list or dict that get() gave out: compare with what was announced too.
+        if all(value == held and type(value) is type(held) for held in (self._values[key], self._announced[key])):
             return
-        self._values[key] = value
+        self._values[key], self._announced[key] = value, copy.deepcopy(value)
         if self.changed is not None:
             try:
                 self.changed(self, key, value)
@@ -194,7 +199,7 @@ class Settings:
     def reset(self, key: str | None = None) -> None:
         """Back to the defaults (one key, or all of them)."""
         for name in [key] if key else list(self.keys):
-            self.set(name, self.keys[name][1])
+            self.set(name, copy.deepcopy(self.keys[name][1]))
 
     def __contains__(self, key: object) -> bool:
         return key in self.keys
@@ -205,7 +210,7 @@ class Settings:
         """Read the file again. A missing file is normal; an unreadable one is kept aside and reported."""
         self.problems = []
         for key, (_kind, default) in self.keys.items():
-            self._values[key] = default
+            self._values[key] = copy.deepcopy(default)
         self._extra, self._window_state = {}, {}
         try:
             with open(self.path, encoding="utf-8") as stream:
@@ -228,19 +233,21 @@ class Settings:
                     self._values[key] = convert(self.keys[key][0], value, key)
                 except SettingsError as error:
                     self.problems.append(f"{error}; the default is used")
+                    self._keep_bad_file(move=False)
             else:
                 self._extra[key] = value
+        self._announced = copy.deepcopy(self._values)
         if self.loaded is not None:
             try:
                 self.loaded(self)
             except Exception:  # noqa: BLE001
                 self.master._root().report_callback_exception(*sys.exc_info())
 
-    def _keep_bad_file(self) -> None:
+    def _keep_bad_file(self, move: bool = True) -> None:
         backup = self.path + ".bad"
         try:
             if not os.path.exists(backup):
-                os.replace(self.path, backup)
+                (os.replace if move else shutil.copy2)(self.path, backup)
         except OSError:
             pass  # the next save replaces it anyway
 
@@ -263,7 +270,9 @@ class Settings:
         handle, temporary = tempfile.mkstemp(prefix=".settings-", suffix=".tmp", dir=folder)
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                json.dump(self.to_dict(), stream, indent=2, ensure_ascii=False, allow_nan=False)
+                # Our own values cannot hold NaN (see convert). One in a key of another version is written
+                # back as it was read; refusing it would block every save.
+                json.dump(self.to_dict(), stream, indent=2, ensure_ascii=False)
                 stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -316,7 +325,7 @@ class Settings:
         if isinstance(old_scale, int | float) and old_scale > 0 and abs(old_scale - scale) > 0.01:
             width, height = round(width * scale / old_scale), round(height * scale / old_scale)  # another display density
         x, y, width, height = clamp_window(x, y, width, height, self._screen())
-        window.geometry(f"{width}x{height}{x:+d}{y:+d}")
+        window.geometry(f"{width}x{height}+{x}+{y}")  # "-5" would mean 5 pixels from the right edge
         if state.get("state") == "zoomed":
             self._maximise()
         return True
@@ -347,10 +356,17 @@ class Settings:
             if maximised and self._window_state:
                 self._window_state["state"] = "zoomed"  # keep the last normal place to come back to
                 return
-            match = re.match(r"(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)", window.winfo_geometry())
+            # wm_geometry gives the place of the window's frame, which is what restoring sets;
+            # winfo_geometry gives the inside, and the window would move by its title bar at every start.
+            match = re.match(r"\d+x\d+([+-])(-?\d+)([+-])(-?\d+)", window.wm_geometry())
             if match is None:
                 return
-            width, height, x, y = int(match[1]), int(match[2]), int(match[3]), int(match[4])
+            width, height = window.winfo_width(), window.winfo_height()
+            x, y = int(match[2]), int(match[4])
+            if match[1] == "-":  # counted from the right or the bottom edge
+                x = window.winfo_screenwidth() - x - width
+            if match[3] == "-":
+                y = window.winfo_screenheight() - y - height
             if width < 2 or height < 2:
                 return  # not mapped yet
             self._window_state = {"x": x, "y": y, "width": width, "height": height,

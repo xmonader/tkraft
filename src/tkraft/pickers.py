@@ -86,7 +86,7 @@ def _check_weekday(value: int) -> int:
     return value
 
 
-class MonthCalendar(look.Watchable, tk.Frame):
+class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
     """One month in a grid, with a selected day (or a range of days) and today marked."""
 
     def __init__(
@@ -98,10 +98,12 @@ class MonthCalendar(look.Watchable, tk.Frame):
         first_weekday: int = 0,
         range_mode: bool = False,
         show_today: bool = True,
+        state: str = "normal",
         **options: Any,
     ) -> None:
         super().__init__(master, takefocus=True, highlightthickness=1, borderwidth=0, **options)
         self._init_watch()
+        self._check_state(state)
         self.range_mode = bool(range_mode)
         self.show_today = bool(show_today)
         self._first = _check_weekday(first_weekday)
@@ -128,6 +130,8 @@ class MonthCalendar(look.Watchable, tk.Frame):
         self.bind("<Button-4>", lambda _e: self._step_month(-1))
         self.bind("<Button-5>", lambda _e: self._step_month(1))
         look.follow(self, self._paint)
+        if state == "disabled":
+            self.set_enabled(False)
 
     # -- construction
     def _build(self) -> None:
@@ -224,7 +228,12 @@ class MonthCalendar(look.Watchable, tk.Frame):
         if low and high and low > high:
             raise ValueError("The minimum date is after the maximum date")
         self._min, self._max = low, high
-        self._paint()
+        cursor = self._clamp(self._cursor)
+        if cursor == self._cursor:
+            self._paint()
+        else:  # the keys move from the cursor, and from a day outside the limits every step is refused
+            self._cursor = cursor
+            self._show(cursor)
 
     def apply_palette(self, palette: dict[str, str] | None) -> None:
         """Colours chosen by the designer for the preview (the theme gives them to a running program)."""
@@ -232,6 +241,7 @@ class MonthCalendar(look.Watchable, tk.Frame):
         self._paint()
 
     def _apply_enabled(self) -> None:
+        self.configure(takefocus=1 if self.enabled else 0)
         self._paint()
 
     # -- showing
@@ -251,6 +261,8 @@ class MonthCalendar(look.Watchable, tk.Frame):
         self._paint()
 
     def _step_month(self, step: int) -> None:
+        if not self.enabled:
+            return
         year, month = self._shown
         try:
             target = add_months(datetime.date(year, month, 1), step)
@@ -298,7 +310,7 @@ class MonthCalendar(look.Watchable, tk.Frame):
             if self.show_today and day == today:
                 ring = palette["accent"] if not (ends or (selected and not self.range_mode)) else palette["accent_text"]
             elif focused and day == self._cursor and not (selected and not self.range_mode):
-                ring = palette["text_muted"]
+                ring = palette["accent"]
             weight = "bold" if self.show_today and day == today else "normal"
             font = tkfont.Font(font=small)
             font.configure(weight=weight)
@@ -453,8 +465,10 @@ def check_date_format(mode: str, pattern: str) -> None:
         raise ValueError(f"{pattern!r} is not a format this field can read back") from None
 
 
-class DateField(look.Watchable, tk.Frame):
+class DateField(look.StateOption, look.Watchable, tk.Frame):
     """A date, a time or both, typed or picked from a calendar."""
+
+    STATES = ("normal", "readonly", "disabled")
 
     def __init__(
         self,
@@ -490,7 +504,7 @@ class DateField(look.Watchable, tk.Frame):
         self.error = ""
         self._focused = False
         self._popup: look.Popup | None = None
-        self._state = state if state in {"normal", "readonly", "disabled"} else "normal"
+        self._init_state(state if state in self.STATES else "normal")
         self._placeholder = placeholder
         self._text = tk.StringVar(self)
         entry_options: dict[str, Any] = {"textvariable": self._text, "relief": "flat", "borderwidth": 0, "highlightthickness": 0}
@@ -600,12 +614,19 @@ class DateField(look.Watchable, tk.Frame):
         example = {"date": datetime.date(2030, 12, 31), "time": datetime.time(13, 45), "datetime": datetime.datetime(2030, 12, 31, 13, 45)}[self.mode]
         raise ValueError(f"Enter a {self.mode.replace('datetime', 'date and time')} like {example.strftime(self.format)}.")
 
+    def _read(self) -> Any:
+        """The value of the text. Text nobody changed is the value itself: the format may not show its seconds."""
+        text = self._text.get()
+        if self._value is not None and text == self._value.strftime(self.format):
+            return self._value
+        return self._parse(text)
+
     def _commit(self, reformat: bool) -> bool:
         """Read the text. Returns True when it is a valid value (and is now the value)."""
-        if self._state != "normal":
+        if self.state != "normal":
             return True
         try:
-            moment = self._parse(self._text.get())
+            moment = self._read()
         except ValueError as error:
             self.error = str(error)
             self._style()
@@ -628,13 +649,13 @@ class DateField(look.Watchable, tk.Frame):
     def _typing(self, event: tk.Event) -> None:
         if event.keysym in {"Return", "Tab", "Escape", "Up", "Down", "Prior", "Next", "F4"}:
             return
-        self.after_idle(self._recheck)
+        look.later(self, self._recheck)
 
     def _recheck(self) -> None:
-        if not self.winfo_exists() or self._state != "normal":
+        if self.state != "normal":
             return
         try:
-            moment = self._parse(self._text.get())
+            moment = self._read()
             problem = self._limit_problem(moment)
         except ValueError as error:
             problem = str(error)
@@ -649,7 +670,7 @@ class DateField(look.Watchable, tk.Frame):
         self._style()
 
     def _step(self, direction: int, event: tk.Event, month: bool = False) -> str:
-        if self._state != "normal":
+        if self.state != "normal":
             return "break"
         if self._popup is not None and self._popup.is_open:
             return "break"
@@ -705,7 +726,7 @@ class DateField(look.Watchable, tk.Frame):
             self.open_popup()
 
     def open_popup(self) -> None:
-        if self._state != "normal" or (self._popup is not None and self._popup.is_open):
+        if self.state != "normal" or (self._popup is not None and self._popup.is_open):
             return
         if not self._commit(True) and self._text.get().strip():
             self._show_text()  # the calendar starts from the last good value
@@ -820,7 +841,7 @@ class DateField(look.Watchable, tk.Frame):
 
     def _popup_closed(self) -> None:
         self._popup = None
-        if self.winfo_exists():
+        if self.winfo_exists() and self.enabled:
             self.entry.focus_set()
 
     # -- looking right
@@ -843,16 +864,17 @@ class DateField(look.Watchable, tk.Frame):
                 readonlybackground=palette["surface_alt"], selectbackground=palette["accent"], selectforeground=palette["accent_text"],
             )
         self.button.configure(background=background, foreground=palette["text_muted"])
-        self._hint.restyle(background, palette["text_muted"], self.entry.cget("font"))
+        self._hint.restyle(look.shown_background(self.entry), palette["text_muted"], self.entry.cget("font"))
 
     def _apply_enabled(self) -> None:
-        state = self._state if self.enabled else "disabled"
-        self.entry.configure(state=state)
-        self.button.configure(cursor="hand2" if state == "normal" else "")
+        self.entry.configure(state=self.state)
+        self.button.configure(cursor="hand2" if self.state == "normal" else "")
+        self._style()
+        if self.state != "normal":
+            self.close_popup()
 
     def configure_state(self, state: str) -> None:
-        self._state = state
-        self._apply_enabled()
+        self.configure(state=state)
 
 
 # -- autocomplete ------------------------------------------------------------------------------------------------------
@@ -872,8 +894,10 @@ def matches(items: Iterable[str], text: str) -> list[str]:
     return start + inside
 
 
-class AutoCombobox(look.Watchable, models.ModelClient, tk.Frame):
+class AutoCombobox(look.StateOption, look.Watchable, models.ModelClient, tk.Frame):
     """An entry whose drop-down list keeps only the items that match what has been typed."""
+
+    STATES = ("normal", "readonly", "disabled")
 
     def __init__(
         self,
@@ -909,7 +933,7 @@ class AutoCombobox(look.Watchable, models.ModelClient, tk.Frame):
         self._active = -1
         self._navigated = False
         self._dirty = False  # the text was typed, so the list shows only what matches it
-        self._state = state if state in {"normal", "readonly", "disabled"} else "normal"
+        self._init_state(state if state in self.STATES else "normal")
         self._override: dict[str, str] | None = None
         self._text = tk.StringVar(self)
         entry_options: dict[str, Any] = {"textvariable": self._text, "relief": "flat", "borderwidth": 0, "highlightthickness": 0}
@@ -977,10 +1001,9 @@ class AutoCombobox(look.Watchable, models.ModelClient, tk.Frame):
         self._accept(text)
 
     def _canonical(self, text: str) -> str | None:
-        for item in self._items:
-            if item.casefold() == text.casefold():
-                return item
-        return None
+        if text in self._items:  # two items may differ only in case
+            return text
+        return next((item for item in self._items if item.casefold() == text.casefold()), None)
 
     def _accept(self, text: str) -> None:
         changed = text != self._value
@@ -1011,19 +1034,18 @@ class AutoCombobox(look.Watchable, models.ModelClient, tk.Frame):
 
     # -- the drop-down list
     def _typing(self, event: tk.Event) -> None:
-        if self._state != "normal" or event.keysym in {"Return", "KP_Enter", "Escape", "Tab", "Up", "Down", "Next", "Prior", "F4", "Left", "Right", "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R"}:
+        if self.state != "normal" or event.keysym in {"Return", "KP_Enter", "Escape", "Tab", "Up", "Down", "Next", "Prior", "F4", "Left", "Right", "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R"}:
             return
-        self.after_idle(self._text_edited)
+        before = self._text.get()  # Home, a copy or a function key edits nothing and must not filter the list
+        look.later(self, lambda: self._text_edited() if self._text.get() != before else None)
 
     def _text_edited(self) -> None:
-        if not self.winfo_exists():
-            return
         self._navigated = False
         self._dirty = True
         self.open_list()
 
     def open_list(self) -> None:
-        if self._state != "normal":
+        if self.state != "normal":
             return
         if self._popup is None or not self._popup.is_open:
             self._popup = look.Popup(self, on_close=self._popup_closed)
@@ -1056,7 +1078,8 @@ class AutoCombobox(look.Watchable, models.ModelClient, tk.Frame):
         if not self._shown:
             self._popup.close()
             return
-        self._active = 0 if typed and self._shown else -1
+        exact = self._canonical(typed.strip()) if typed else None
+        self._active = self._shown.index(exact) if exact in self._shown else 0 if typed else -1
         if self._value in self._shown and not typed:
             self._active = self._shown.index(self._value)
         self._highlight()
@@ -1072,7 +1095,7 @@ class AutoCombobox(look.Watchable, models.ModelClient, tk.Frame):
             listbox.see(self._active)
 
     def _arrow(self, step: int) -> str:
-        if self._state != "normal":
+        if self.state != "normal":
             return "break"
         if not self.is_open:
             self.open_list()
@@ -1103,7 +1126,7 @@ class AutoCombobox(look.Watchable, models.ModelClient, tk.Frame):
             self.entry.icursor(tk.END)
 
     def _enter(self, _event: tk.Event) -> str:
-        if self._state != "normal":
+        if self.state != "normal":
             return "break"
         if self.is_open and 0 <= self._active < len(self._shown) and (self._navigated or self._text.get().strip()):
             self._accept(self._shown[self._active])
@@ -1123,7 +1146,7 @@ class AutoCombobox(look.Watchable, models.ModelClient, tk.Frame):
         return None
 
     def _toggle(self) -> None:
-        if self._state != "normal":
+        if self.state != "normal":
             return
         if self.is_open:
             self.close_list()
@@ -1143,6 +1166,9 @@ class AutoCombobox(look.Watchable, models.ModelClient, tk.Frame):
 
     def _resolve(self) -> None:
         """Turn the typed text into a value: an item with that text, else the old value (or the text itself)."""
+        if self._text.get() == self._value:
+            self._dirty = False
+            return
         typed = self._text.get().strip()
         found = self._canonical(typed) if typed else None
         if found is not None:
@@ -1158,7 +1184,7 @@ class AutoCombobox(look.Watchable, models.ModelClient, tk.Frame):
     def _lost_focus(self, _event: tk.Event) -> None:
         self._focus(False)
         self._resolve()
-        self.after_idle(lambda: self.close_list() if self.winfo_exists() else None)
+        look.later(self, self.close_list)
 
     def _focus(self, focused: bool) -> None:
         self._focused = focused
@@ -1184,12 +1210,14 @@ class AutoCombobox(look.Watchable, models.ModelClient, tk.Frame):
                 readonlybackground=palette["surface_alt"], selectbackground=palette["accent"], selectforeground=palette["accent_text"],
             )
         self.button.configure(background=background, foreground=palette["text_muted"])
-        self._hint.restyle(background, palette["text_muted"], self.entry.cget("font"))
+        self._hint.restyle(look.shown_background(self.entry), palette["text_muted"], self.entry.cget("font"))
 
     def _apply_enabled(self) -> None:
-        state = self._state if self.enabled else "disabled"
-        self.entry.configure(state=state)
-        self.button.configure(cursor="hand2" if state == "normal" else "")
+        self.entry.configure(state=self.state)
+        self.button.configure(cursor="hand2" if self.state == "normal" else "")
+        self._style()
+        if self.state != "normal":
+            self.close_list()
 
 
 __all__ = ["AutoCombobox", "DateField", "MonthCalendar", "add_months", "as_date", "matches", "month_grid"]

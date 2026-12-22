@@ -74,6 +74,7 @@ class Logger:
         self.logger = logging.getLogger(self.name)
         self.closed = False
         self.path: Path | None = None
+        self._handlers: list[logging.Handler] = []
         for handler in [h for h in self.logger.handlers if getattr(h, _OWNED, False)]:
             self.logger.removeHandler(handler)  # a second Logger of the same name replaces the first
             handler.close()
@@ -82,8 +83,7 @@ class Logger:
         if console:
             handler = logging.StreamHandler()
             handler.setFormatter(formatter)
-            setattr(handler, _OWNED, True)
-            self.logger.addHandler(handler)
+            self._add(handler)
         if file:
             self.path = self._resolve(file, app_name or self._app_name(master))
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -91,9 +91,13 @@ class Logger:
                 self.path, maxBytes=max_kb * 1024, backupCount=backups, encoding="utf-8"
             )
             handler.setFormatter(formatter)
-            setattr(handler, _OWNED, True)
-            self.logger.addHandler(handler)
+            self._add(handler)
         master.bind("<Destroy>", self._master_destroyed, add="+")
+
+    def _add(self, handler: logging.Handler) -> None:
+        setattr(handler, _OWNED, True)
+        self._handlers.append(handler)
+        self.logger.addHandler(handler)
 
     @staticmethod
     def _app_name(master: tk.Misc) -> str:
@@ -134,7 +138,7 @@ class Logger:
         if self.closed:
             return
         self.closed = True
-        for handler in [h for h in self.logger.handlers if getattr(h, _OWNED, False)]:
+        for handler in self._handlers:  # a newer Logger of this name keeps its own
             self.logger.removeHandler(handler)
             handler.close()
 
