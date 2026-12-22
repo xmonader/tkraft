@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib
 import pkgutil
 import sys
+import tempfile
 import tkinter as tk
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,22 +15,30 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import tkraft
 from tkraft import (
+    agenda,
     buttons,
     cards,
+    carousel,
     chart,
     codeview,
     dialogs,
+    docking,
     duallist,
     feedback,
     fields,
+    grid,
+    imageview,
     indicators,
     look,
     markdown,
     navigation,
     pages,
     pickers,
+    popover,
     press,
     propgrid,
+    rich_format,
+    richtext,
     search,
     slider,
     sliders,
@@ -36,7 +46,9 @@ from tkraft import (
     toast,
     toggles,
     tooltip,
+    window,
 )
+from tkraft.print_layout import Document
 
 
 def import_every_module() -> None:
@@ -130,6 +142,61 @@ def exercise_modern_components(root: tk.Tk, notebook: pages.DocumentTabs) -> Non
     assert not drawer.is_open
 
 
+def exercise_desktop_components(root: tk.Tk, folder: Path) -> None:
+    """Build a main window with docked panels, put a component in each and check the files they write."""
+    top = tk.Toplevel(root)
+    ran: list[str] = []
+    app = window.AppWindow(top, "Verify")
+    app.menu_bar.add_menu("&File", [navigation.MenuItem("Save", lambda: ran.append("save"), shortcut="Ctrl+S")])
+    status = app.status_bar.add_panel("Ready", width="stretch")
+    area = docking.DockArea(top)
+    area.pack(fill="both", expand=True)
+    made: dict[str, tk.Misc] = {}
+
+    def keep(name: str, widget: tk.Widget) -> None:
+        made[name] = widget
+        widget.pack(fill="both", expand=True)
+
+    rows = [{"city": city, "orders": orders} for city, orders in (("Paris", 3), ("Cairo", 40), ("Paris", 7))]
+    columns = [{"key": "city", "heading": "City"}, {"key": "orders", "heading": "Orders", "type": "int"}]
+    area.add("grid", "Orders", lambda body: keep("grid", grid.DataGrid(body, columns=columns, rows=rows, frozen=1)), side="left")
+    area.add("plan", "Plan", lambda body: keep("plan", agenda.Agenda(body, [agenda.Event(1, "Review", datetime(2026, 3, 2, 11), datetime(2026, 3, 2, 12))])), side="right")
+    area.add("text", "Text", lambda body: keep("text", richtext.RichTextEditor(body, rich_format.from_markdown("# Plan\n\nA **bold** word"))), side="bottom")
+    picture = tk.PhotoImage(master=root, width=60, height=40)
+    keep("view", imageview.ImageView(area.central, picture))
+    keep("slides", carousel.Carousel(area.central, [picture, picture]))
+    root.update()
+    table, plan, text, slides = made["grid"], made["plan"], made["text"], made["slides"]
+    table.group_by(["city"])  # type: ignore[attr-defined]
+    table.to_csv(folder / "orders.csv")  # type: ignore[attr-defined]
+    assert (folder / "orders.csv").read_text(encoding="utf-8-sig").splitlines()[0] == "City,Orders"
+    plan.add(agenda.Event(2, "Lunch", datetime(2026, 3, 2, 12), datetime(2026, 3, 2, 13)))  # type: ignore[attr-defined]
+    assert "**bold**" in text.to_markdown()  # type: ignore[attr-defined]
+    slides.next()  # type: ignore[attr-defined]
+    area.float("plan")
+    root.update()
+    area.dock("plan", "left")
+    bubble = popover.Popover(made["view"])
+    bubble.open()
+    root.update()
+    assert bubble.is_open
+    bubble.close()
+    status.text = "Done"
+    plot = chart.Chart(top, kind="stacked", width=400, height=240)
+    plot.set_data(["Jan", "Feb"], {"Online": [3, 4], "Shop": [5, 2]})
+    plot.pack()
+    root.update()
+    plot.to_svg(folder / "orders.svg")
+    assert "<svg" in (folder / "orders.svg").read_text(encoding="utf-8")
+    report = Document(title="Orders")
+    report.heading("Orders")
+    report.table(["City", "Orders"], [[row["city"], row["orders"]] for row in rows])
+    report.save(folder / "orders.pdf")
+    assert (folder / "orders.pdf").read_bytes().startswith(b"%PDF-")
+    top.destroy()
+    root.update()
+
+
 def main() -> None:
     import_every_module()
     assert tkraft.__version__
@@ -137,6 +204,8 @@ def main() -> None:
     root.withdraw()
     try:
         exercise_widgets(root)
+        with tempfile.TemporaryDirectory() as folder:
+            exercise_desktop_components(root, Path(folder))
     finally:
         root.destroy()
     print("verify: imported every module and exercised the polished widgets")

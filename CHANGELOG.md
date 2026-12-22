@@ -7,6 +7,14 @@ First packaged release of the Tkinter component library.
 - Custom controls, pickers, data views, dialogs and runtime helpers on the standard library.
 - A new look: smooth rounded shapes, one set of sizes and colours, and the same style for plain ttk widgets. The rules are in `docs/design.md`.
 - New components: Button, IconButton, Checkbox, Radio, Slider, NumberStepper, TimeField, ColorField, FileDrop, MessageDialog (with `alert` and `confirm`), Card, StatCard, EmptyState, Timeline, ProgressBar, ProgressRing, Alert, Chip, Skeleton, Sparkline, Sidebar, Toolbar, Stepper, Pagination, Drawer, CommandPalette and PopupMenu.
+- Main windows: AppWindow with a menu bar, toolbar and status bar, SplashScreen, and DockArea for panels that dock, share tabs, fold away or float.
+- Popover, Tour, ColorDialog, FontDialog, ImageView and Carousel.
+- Agenda, a calendar with day, week, month and list views.
+- DataGrid freezes and hides columns, groups rows with subtotals, shows totals and exports CSV.
+- CodeEditor completes words, folds blocks and marks problems. RichTextEditor edits formatted text and reads and writes Markdown and HTML.
+- Document lays out reports for PDF files, a print preview and printers.
+- Chart has 14 kinds, zoom, a second axis, live data and SVG files.
+- Drawn controls have the right default size on high-density displays.
 - The showcase is a gallery with a page per topic, a command palette and a switch for the dark theme.
 - Theme-aware drawing, including dark mode, for tabs, wizards, tooltips, fields and image boxes. Attaching a theme also paints the root window and the classic widgets made before it.
 - Expression bindings accept only a checked subset of Python, and database paths cannot leave the application folder.

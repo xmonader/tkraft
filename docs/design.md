@@ -54,4 +54,6 @@ at once when the theme does (`look.follow`), and works without an attached theme
 - `value`, `on_change`, `watch`, `state`, `configure` and `cget` as in `look.Watchable` and `ctl.Control`. Setting the
   value from code follows the neighbouring controls.
 - Bad arguments raise `ValueError` that names the argument and the value.
+- A view with an outline of its own takes `outlined=False` for use inside a panel that already has one.
+- `default_size` of a drawn control is in design pixels; `ctl.Control` scales it. A `width` or `height` given by the caller is in screen pixels.
 - Delayed work goes through `look.later`, variable traces through `look.trace`, so that nothing outlives the widget.
