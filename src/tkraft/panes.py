@@ -270,7 +270,7 @@ class Collapsible(tk.Frame):
     later ``background=look.behind(label)``.
 
     The panel starts expanded at ``height`` (its own height when 0); call ``collapse()`` after the
-    layout manager has sized it to start it collapsed.
+    layout manager has sized it to start it collapsed. ``header_height`` is in design pixels.
     """
 
     def __init__(
@@ -289,14 +289,14 @@ class Collapsible(tk.Frame):
             self.pack_propagate(False)  # the panel keeps the height it was given
         self.caption = caption
         self.expanded = True
-        self.header_height = header_height
+        self.header_height = look.px(self, header_height)
         self.full_height = height
         self.on_toggle: Callable[[Collapsible, bool], None] | None = None
         self._place_height: dict[str, Any] | None = None
         self._before: tuple[bool, int, int] | None = None  # what collapse() has to give back
         self.flat = isinstance(master, Accordion)
         self._ground = overlay.Ground(self, chosen="background" in options or "bg" in options, repaint=self._restyle)
-        self.header = tk.Frame(self, height=header_height, cursor="hand2" if interactive else "", highlightthickness=1 if interactive else 0)
+        self.header = tk.Frame(self, height=self.header_height, cursor="hand2" if interactive else "", highlightthickness=1 if interactive else 0)
         self.backing = look.Backing(self.header)
         self.header.pack_propagate(False)
         self.header.pack(side="top", fill="x")

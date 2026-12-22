@@ -202,8 +202,8 @@ class TagInput(_Boxed):
         self.allow_duplicates = bool(allow_duplicates)
         self.max_tags = ctl.whole(max_tags, "max_tags", 0, 1000)
         self.suggestions = ctl.text_list(list(suggestions), "suggestions")
-        options.setdefault("width", 260)
-        options.setdefault("height", 36)
+        options.setdefault("width", look.px(master, 260))
+        options.setdefault("height", look.px(master, 36))
         super().__init__(master, borderwidth=0, takefocus=0, **options)
         self._setup_box(state)
         self._tags: list[str] = []

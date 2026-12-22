@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from tkraft import buttons, grid, indicators, look, navigation, search, sliders, theme, tree
+from tkraft import buttons, grid, indicators, look, navigation, panes, search, sliders, theme, tree
 
 
 @pytest.fixture
@@ -98,3 +98,14 @@ def test_components_made_before_the_theme_follow_it(tk_root: tk.Tk) -> None:
         assert drawn and drawn[-1] == shades[-1] and field.entry.cget("background") == shades[-1]
     assert shades[0] != shades[1] and len(left) < len(waiting), "a destroyed widget does not wait"
     assert not hasattr(tk_root, "_tkrad_waiting")
+
+
+@pytest.mark.parametrize("measure", [
+    lambda window: search.TagInput(window).winfo_reqheight(),
+    lambda window: search.TagInput(window).winfo_reqwidth(),
+    lambda window: panes.Collapsible(window, "Details").header.winfo_reqheight(),
+], ids=["tags, height", "tags, width", "fold-out title"])
+def test_a_container_grows_with_the_density_of_the_display(window: tk.Tk, measure: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = measure(window)
+    monkeypatch.setattr(theme.get(window), "scale", 2 * theme.get(window).scale)
+    assert abs(measure(window) - 2 * before) <= 2
