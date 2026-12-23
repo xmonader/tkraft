@@ -46,6 +46,15 @@ def key(widget: tk.Misc, keysym: str, state: int = 0) -> None:
     widget.update()
 
 
+def type_in(entry: tk.Misc, text: str) -> None:
+    """Send one real key press for each character to the widget that has the keyboard."""
+    entry.focus_force()
+    entry.update()
+    for char in text:
+        entry.event_generate("<KeyPress>", keysym={" ": "space", "-": "minus"}.get(char, char))
+        entry.update()
+
+
 def point(months: Any, day: datetime.date, event: str = "<Button-1>") -> None:
     x, y = months.centre(day)
     months.event_generate(event, x=x, y=y)
@@ -146,6 +155,32 @@ def test_a_variable_holds_the_text_both_ways(screen: tk.Tk) -> None:
     other = tk.StringVar(screen)
     DateRangeField(screen, value=(D(2024, 1, 1), D(2024, 1, 2)), variable=other)
     assert other.get() == "2024-01-01 to 2024-01-02"
+
+
+def test_typing_into_a_field_with_a_variable_keeps_the_typed_text(screen: tk.Tk) -> None:
+    variable = tk.StringVar(screen)
+    field = show(DateRangeField(screen, variable=variable))
+    type_in(field.entry, "2030-12-01 to 2030-12-31")
+    assert field.text == "2030-12-01 to 2030-12-31"
+    key(field.entry, "Return")
+    assert field.value == (D(2030, 12, 1), D(2030, 12, 31)) and field.error == ""
+    assert variable.get() == "2030-12-01 to 2030-12-31"
+
+
+def test_a_variable_and_values_from_code_are_iso_whatever_the_format(screen: tk.Tk) -> None:
+    span = (D(2030, 3, 4), D(2030, 3, 6))
+    variable = tk.StringVar(screen, "2030-03-04 to 2030-03-06")
+    field = show(DateRangeField(screen, format="%Y-%d-%m", variable=variable))
+    assert field.value == span and field.text == "2030-04-03 to 2030-06-03"
+    variable.set("2030-05-07 to 2030-05-08")
+    assert field.value == (D(2030, 5, 7), D(2030, 5, 8))
+    field.value = "2030-03-04 to 2030-03-06"
+    assert field.value == span and variable.get() == "2030-03-04 to 2030-03-06"
+    field.value = None
+    type_in(field.entry, "2030-04-03 to 2030-06-03")
+    key(field.entry, "Return")
+    assert field.value == span, "typed text is read by the format"
+    assert variable.get() == "2030-03-04 to 2030-03-06"
 
 
 # -- the panel with the mouse --------------------------------------------------------------------------------

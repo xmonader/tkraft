@@ -326,6 +326,7 @@ class DateRangeField(pickers._TypedField):
         self.first_weekday = pickers._check_weekday(first_weekday)
         self._set_limits(minimum, maximum)
         self._variable: tk.StringVar | None = None
+        self._writing = False
         self.months: _Months | None = None
         self.quick_buttons: dict[str, press.Button] = {}
         options.setdefault("width", 26)
@@ -334,18 +335,22 @@ class DateRangeField(pickers._TypedField):
             self._bind_variable(variable)
 
     # -- the value
-    def _day(self, text: Any) -> datetime.date:
+    def _day(self, text: Any, typed: bool) -> datetime.date:
+        """Typed text is read by ``format`` first. Text from code or from the variable is read as ISO first, since
+        a format such as "%Y-%d-%m" would read ISO text with day and month swapped."""
         if isinstance(text, str):
-            try:
-                return datetime.datetime.strptime(text.strip(), self.format).date()
-            except ValueError:
-                pass
+            patterns = (self.format, "%Y-%m-%d") if typed else ("%Y-%m-%d", self.format)
+            for pattern in patterns:
+                try:
+                    return datetime.datetime.strptime(text.strip(), pattern).date()
+                except ValueError:
+                    pass
         day = pickers.as_date(text)
         if day is None:
             raise ValueError("A range needs two dates")
         return day
 
-    def _clean(self, value: Any) -> Span | None:
+    def _clean(self, value: Any, typed: bool = False) -> Span | None:
         if value is None or value == "":
             return None
         parts = value.split(BETWEEN) if isinstance(value, str) else value
@@ -353,12 +358,12 @@ class DateRangeField(pickers._TypedField):
             first, second = parts
         except (TypeError, ValueError):
             raise ValueError(f"A range is a pair of dates or text like 2030-12-01 to 2030-12-31, not {value!r}") from None
-        start, end = self._day(first), self._day(second)
+        start, end = self._day(first, typed), self._day(second, typed)
         return min(start, end), max(start, end)
 
     def _read_text(self, text: str) -> Span | None:
         try:
-            return self._clean(text)
+            return self._clean(text, typed=True)
         except ValueError:
             raise ValueError(f"Enter two dates like {self._text_of(EXAMPLE)}.") from None
 
@@ -398,6 +403,8 @@ class DateRangeField(pickers._TypedField):
             self._write_variable()
 
     def _from_variable(self) -> None:
+        if self._writing:  # reading the field's own write back would reformat the text in the middle of typing
+            return
         assert self._variable is not None
         try:
             span = self._clean(self._variable.get().strip())
@@ -411,7 +418,11 @@ class DateRangeField(pickers._TypedField):
             return
         text = "" if self.value is None else BETWEEN.join(day.isoformat() for day in self.value)
         if self._variable.get() != text:
-            self._variable.set(text)
+            self._writing = True
+            try:
+                self._variable.set(text)
+            finally:
+                self._writing = False
 
     def _changed(self) -> None:
         if self._silent:
