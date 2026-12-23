@@ -95,6 +95,8 @@ def test_a_classic_style_has_its_colours_and_one_appearance(tk_root: tk.Tk, styl
     assert (palette["window"], palette["accent"], palette["danger"]) == (window, accent, "#123456"), "a colour of the program still counts"
     assert paint.shape_of(tk_root) is paint.SHAPES[style] and look.colours(tk_root)["surface"] == "#ffffff"
     assert theme.contrast_ratio(palette["accent_text"], palette["accent"]) >= 4.5 and theme.contrast_ratio(palette["text_muted"], palette["window"]) >= 4.5
+    kit.colors["danger"] = theme.merged_tokens({"style": style})["colors"]["danger"]
+    assert all(theme.contrast_ratio(kit.palette()[name], window) >= 4.5 for name in ("danger", "success", "warning", "text_muted")), "they are text on grey too"
     kit.set_mode("dark")
     assert kit.appearance == "light" and kit._poll_job is None
 
@@ -166,3 +168,17 @@ def test_a_field_lies_in_and_shows_a_line_only_with_the_keyboard_in_it(tk_root: 
     entry.focus_force()
     tk_root.update()
     assert fills()[0] == "#000080", "a line in the accent colour around the edge"
+
+
+def test_a_chosen_row_of_a_ttk_tree_has_the_selection_colours_of_the_style(tk_root: tk.Tk) -> None:
+    kit = theme.attach(tk_root, {"mode": "light"})
+    style = ttk.Style(tk_root)
+
+    def chosen() -> tuple[str, str]:
+        return str(style.lookup("Treeview", "background", ["selected"])), str(style.lookup("Treeview", "foreground", ["selected"]))
+
+    assert chosen() == ("#e5edfd", "#161b26")
+    kit.set_style("win95")
+    assert chosen() == ("#000080", "#ffffff")
+    kit.set_style("beos")
+    assert chosen() == ("#4d5aa8", "#ffffff")

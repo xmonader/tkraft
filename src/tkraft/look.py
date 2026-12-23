@@ -16,6 +16,7 @@ from typing import Any
 from . import paint
 from . import theme as theme_api
 
+TIP = "#ffffe1"  # the pale yellow of a tool tip on the old desktops
 TOKENS = (
     "window", "surface", "surface_alt", "text", "text_muted", "text_disabled", "border", "accent", "accent_text",
     "danger", "success", "warning", "hover", "accent_hover", "accent_soft",
@@ -336,13 +337,56 @@ def themed(widget: tk.Misc, override: dict[str, str] | None) -> bool:
 # -- ttk styles -------------------------------------------------------------------------------------------------
 
 
-def tree_style(widget: tk.Misc, palette: dict[str, str] | None = None, height: int = 0, rows: str = "ruled", below: int = 0) -> str:
+def chosen(widget: tk.Misc, palette: dict[str, str], focused: bool = True) -> tuple[str, str]:
+    """The background and the text colour of a chosen row or cell. The modern style tints the row and keeps the text.
+    A classic style fills it with the accent colour while the view has the keyboard, and with grey while it has not."""
+    if not paint.shape_of(widget).classic:
+        return palette["accent_soft"], palette["text"]
+    if focused:
+        return palette["accent"], palette["accent_text"]
+    grey = min(palette["window"], palette["surface_alt"], key=lambda colour: sum(paint.rgb(widget, colour)))
+    return grey, palette["text"]
+
+
+def lit(widget: tk.Misc, palette: dict[str, str]) -> str:
+    """The background of a row under the pointer. Where the style lights nothing up (the hover colour is the one of the
+    window), a row on a surface stays as it is."""
+    plain = paint.shape_of(widget).classic and palette["hover"] == palette["window"]
+    return palette["surface"] if plain else palette["hover"]
+
+
+def _latch_png(size: int, unit: int, open_: bool, edge: paint.RGB, ink: paint.RGB, inside: paint.RGB) -> bytes:
+    """The small box with a plus or a minus that opens a row of a tree on Windows 95."""
+    box, clear = 9 * unit, b"\x00\x00\x00\x00"
+    start = (size - box) // 2
+    lines = []
+    for y in range(size):
+        line = []
+        for x in range(size):
+            column, row = (x - start) // unit, (y - start) // unit
+            if not (0 <= x - start < box and 0 <= y - start < box):
+                line.append(clear)
+            elif column in (0, 8) or row in (0, 8):
+                line.append(bytes((*edge, 255)))
+            elif (row == 4 and 2 <= column <= 6) or (not open_ and column == 4 and 2 <= row <= 6):
+                line.append(bytes((*ink, 255)))
+            else:
+                line.append(bytes((*inside, 255)))
+        lines.append(b"".join(line))
+    return paint.png(size, size, lines)
+
+
+def tree_style(widget: tk.Misc, palette: dict[str, str] | None = None, height: int = 0, rows: str = "ruled", below: int = 0,
+               focused: bool = True) -> str:
     """The name of a Treeview style in ``palette`` (the colours of ``widget`` without one).
 
     ``rows`` is ``ruled`` (a thin line under each row) or ``rounded`` (the selected row and the one under the
     pointer are rounded boxes) or ``list`` (the same without room for the arrow that opens a row). ``below`` leaves room for more under the text of the headings. For the name
     ``Rows1.Treeview`` there are scroll bars on the same background: ``Rows1.Vertical.TScrollbar`` and
-    ``Rows1.Horizontal.TScrollbar``. Widgets with the same colours and sizes share one style."""
+    ``Rows1.Horizontal.TScrollbar``. Widgets with the same colours and sizes share one style.
+
+    A classic style has rows without round ends, headings that are raised buttons, and a chosen row in the colours of
+    ``chosen``: ``focused`` says whether the view has the keyboard. The modern style ignores it."""
     if rows not in ("ruled", "rounded", "list"):
         raise ValueError(f"rows must be ruled, rounded or list, not {rows!r}")
     palette = palette or colours(widget)
@@ -350,7 +394,9 @@ def tree_style(widget: tk.Misc, palette: dict[str, str] | None = None, height: i
     root = widget._root()
     made: dict[Any, tuple[str, list[tk.PhotoImage]]] = root.__dict__.setdefault("_tkrad_tree_styles", {})
     scale = px(widget, 100)
-    key = (tuple(palette[name] for name in TOKENS), height, rows, below, scale)
+    shape = paint.shape_of(widget)
+    classic = shape.classic
+    key = (tuple(palette[name] for name in TOKENS), height, rows, below, scale, *((shape.name, bool(focused)) if classic else ()))
     if key in made:
         return made[key][0]
     prefix = f"TkRadRows{len(made) + 1}"
@@ -364,28 +410,39 @@ def tree_style(widget: tk.Misc, palette: dict[str, str] | None = None, height: i
 
     # Tk repeats a picture to fill a row, and every copy costs time in each redraw: wide ones need one or two.
     long = 1600
-    line = paint.box_png(long, thin, 0, paint.rgb(root, blend(widget, palette["border"], surface, 0.4)))
+    line = paint.box_png(long, thin, 0, paint.rgb(root, palette["window"] if classic else blend(widget, palette["border"], surface, 0.4)))
     element("rule", line, border=0, height=thin, sticky="ew")
     element("headrule", paint.box_png(long, thin, 0, paint.rgb(root, palette["border"])), border=0, height=thin, sticky="ew")
 
     box, middle = px(widget, 20), px(widget, 20) / 2
     reach = px(widget, 100) / 100 * 4
 
-    def chevron(open_: bool) -> bytes:
+    def chevron(open_: bool, colour: str = "") -> bytes:
         points = [(-reach / 2, -reach), (reach / 2, 0.0), (-reach / 2, reach)]
         turned = [(middle + (y if open_ else x), middle + (x if open_ else y)) for x, y in points]
-        return paint.strokes_png(root, box, box, [(turned, max(1.4, 1.5 * scale / 100), palette["text_muted"])])
+        return paint.strokes_png(root, box, box, [(turned, max(1.4, 1.5 * scale / 100), colour or palette["text_muted"])])
 
-    opened = tk.PhotoImage(master=root, data=chevron(True), format="png")
+    def picture(data: bytes) -> tk.PhotoImage:
+        pictures.append(tk.PhotoImage(master=root, data=data, format="png"))
+        return pictures[-1]
+
+    shut, wide, more = chevron(False), chevron(True), []
+    if shape.name == "win95":  # a box with a plus or a minus
+        unit, tones = paint.unit_of(widget), (paint.rgb(root, palette["border"]), paint.rgb(root, palette["text"]), paint.rgb(root, surface))
+        shut, wide = _latch_png(box, unit, False, *tones), _latch_png(box, unit, True, *tones)
+    elif classic:  # on a chosen row the arrow has the colour of its text
+        ink = chosen(widget, palette, focused)[1]
+        more = [("user1", "selected", picture(chevron(True, ink))), ("selected", picture(chevron(False, ink)))]
+    opened = picture(wide)
     leaf = tk.PhotoImage(master=root, width=box, height=box)
-    pictures += [opened, leaf]
+    pictures.append(leaf)
     # Tk calls an open row user1 and a row without children user2.
-    element("indicator", chevron(False), ("user2", leaf), ("user1", opened), border=0, width=box, height=box, sticky="")
+    element("indicator", shut, ("user2", leaf), *more, ("user1", opened), border=0, width=box, height=box, sticky="")
 
     row: list[Any] = [("Treeitem.row", {"sticky": "nsew"})]
     if rows == "ruled":
         row.append((f"{prefix}.rule", {"side": "bottom", "sticky": "ew"}))
-    else:  # the background fills the row; its ends and edges are painted over so that a rounded box is left
+    elif not classic:  # the background fills the row; its ends and edges are painted over so that a rounded box is left
         radius, inset = px(widget, 6), px(widget, 4)
         colour, lines = paint.rgb(root, surface), []
         for y in range(height):
@@ -406,8 +463,16 @@ def tree_style(widget: tk.Misc, palette: dict[str, str] | None = None, height: i
     style.layout(f"{base}.Item", [("Treeitem.padding", {"sticky": "nsew", "children": [
         *arrow, ("Treeitem.image", {"side": "left", "sticky": ""}),
         ("Treeitem.text", {"sticky": "nsew"})]})])
+    head: list[Any] = [("Treeheading.cell", {"sticky": "nsew"}), (f"{prefix}.headrule", {"side": "bottom", "sticky": "ew"})]
+    if classic:  # a grey button that stands out and goes in while it is held
+        unit, face, part = paint.unit_of(widget), paint.rgb(root, palette["window"]), px(widget, 24)
+        down = tk.PhotoImage(master=root, data=paint.box_png(part, part, 0, face, relief="pressed", shape=shape, unit=unit), format="png")
+        pictures.append(down)
+        element("headface", paint.box_png(part, part, 0, face, relief="raised", shape=shape, unit=unit), ("pressed", down),
+                border=len(shape.raised) * unit + 1, sticky="nsew")
+        head = [(f"{prefix}.headface", {"sticky": "nsew"})]
     style.layout(f"{base}.Heading", [
-        ("Treeheading.cell", {"sticky": "nsew"}), (f"{prefix}.headrule", {"side": "bottom", "sticky": "ew"}),
+        *head,
         ("Treeheading.padding", {"sticky": "nsew", "children": [
             ("Treeheading.image", {"side": "right", "sticky": ""}), ("Treeheading.text", {"sticky": "ew"})]})])
     style.configure(base, background=surface, fieldbackground=surface, foreground=palette["text"], rowheight=height, borderwidth=0,
@@ -415,11 +480,17 @@ def tree_style(widget: tk.Misc, palette: dict[str, str] | None = None, height: i
     # Tk marks the row with the keyboard focus as focus: it shows where the keys are when that row is not selected.
     style.map(base, background=[("selected", palette["accent_soft"]), ("focus", palette["hover"])],
               foreground=[("disabled", palette["text_disabled"]), ("selected", palette["text"])], fieldbackground=[])
+    if classic:
+        (fill, ink), grey = chosen(widget, palette, focused), chosen(widget, palette, False)[0]
+        style.map(base, background=[("disabled", "selected", grey), ("selected", fill)],
+                  foreground=[("disabled", palette["text_disabled"]), ("selected", ink)], fieldbackground=[])
     style.configure(f"{base}.Item", padding=(px(widget, 12 if rows == "list" else 8), 0, 0, 0))
     style.configure(f"{base}.Cell", padding=(side - 4, 0))  # Tk adds four pixels of its own at both sides
     style.configure(f"{base}.Heading", background=surface, foreground=palette["text_muted"], font=heading_font(widget),
                     relief="flat", borderwidth=0, padding=(side, px(widget, 6), side, px(widget, 9) + below))
     style.map(f"{base}.Heading", background=[], foreground=[("disabled", palette["text_disabled"]), ("active", palette["text"])])
+    if classic:
+        style.configure(f"{base}.Heading", background=palette["window"], foreground=palette["text"])
     for way in ("Vertical", "Horizontal"):
         style.configure(f"{prefix}.{way}.TScrollbar", troughcolor=surface, background=surface, bordercolor=surface, lightcolor=surface,
                         darkcolor=surface, borderwidth=0, relief="flat", troughrelief="flat")
@@ -541,6 +612,7 @@ class Backing(tk.Canvas):
     def __init__(self, owner: tk.Misc, radius: int = 8) -> None:
         super().__init__(owner, highlightthickness=0, borderwidth=0, takefocus=0)
         self.radius = radius
+        self.relief = "sunken"  # what the box is for a classic style: see ``paint``. Empty for a box without an edge
         self._look: tuple[str, str, float, str] | None = None
         self._pictures: list[tk.PhotoImage] = []
         self.place(x=0, y=0, relwidth=1, relheight=1)
@@ -565,11 +637,12 @@ class Backing(tk.Canvas):
             line = (round(thick) if thick > px(self, 1) else 0) if border else 0
             self.create_rectangle(0, 0, width, height, fill=border if line else fill, width=0)
             unit = paint.unit_of(self)
-            for ring, (lit, dim) in enumerate(shape.sunken):
+            rings = getattr(shape, self.relief) if self.relief else ()
+            for ring, (lit, dim) in enumerate(rings):
                 inset = line + ring * unit
                 for tone, box in ((dim, (inset, inset, width - inset, height - inset)), (lit, (inset, inset, width - inset - unit, height - inset - unit))):
                     self.create_rectangle(*box, fill="#{:02x}{:02x}{:02x}".format(*tone) if tone else fill, width=0)
-            inset = line + len(shape.sunken) * unit
+            inset = line + len(rings) * unit
             self.create_rectangle(inset, inset, width - inset, height - inset, fill=fill, width=0)
             return
         part, pictures = paint.corners(self, radius, fill, border, thick)

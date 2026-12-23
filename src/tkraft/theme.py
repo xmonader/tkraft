@@ -90,8 +90,8 @@ WIN95 = {
     "accent_soft": "#dfdfdf",
     "accent_text": "#ffffff",
     "danger": "#a00000",
-    "success": "#006400",
-    "warning": "#7a5c00",
+    "success": "#005200",
+    "warning": "#5e4600",
 }
 BEOS = {
     "window": "#d8d8d8",
@@ -107,7 +107,7 @@ BEOS = {
     "accent_soft": "#ffcb00",  # the yellow of a window's tab
     "accent_text": "#ffffff",
     "danger": "#b01818",
-    "success": "#18702c",
+    "success": "#125c22",
     "warning": "#7a5200",
 }
 STYLES = ("modern", "win95", "beos")

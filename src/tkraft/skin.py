@@ -312,7 +312,8 @@ class Skin:
         row = max(px(32), self._line + px(12))
         style.layout("Treeview", [("Treeview.treearea", {"sticky": "nsew"})])
         style.configure("Treeview", background=p["surface"], fieldbackground=p["surface"], foreground=p["text"], rowheight=row, borderwidth=0)
-        style.map("Treeview", background=[("selected", p["accent_soft"])], foreground=[("disabled", p["text_disabled"]), ("selected", p["text"])])
+        chosen, on_chosen = (p["accent"], p["accent_text"]) if self.classic else (p["accent_soft"], p["text"])  # as the drawn lists do
+        style.map("Treeview", background=[("selected", chosen)], foreground=[("disabled", p["text_disabled"]), ("selected", on_chosen)])
         style.configure("Treeview.Heading", background=p["surface"], foreground=p["text_muted"], font="TkHeadingFont", relief="flat",
                         padding=(px(8), px(7)), borderwidth=0, bordercolor=p["surface"], lightcolor=p["surface"], darkcolor=p["surface"])
         style.map("Treeview.Heading", background=[("active", p["hover"])], foreground=[("active", p["text"])])
