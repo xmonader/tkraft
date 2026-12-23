@@ -71,6 +71,18 @@ What a control decides itself, with `self.classic` (or `paint.shape_of(widget).c
 - A mark on white: a chosen check box is a white box with a dark tick, not a filled one.
 - `surface` stays the colour of what holds content (white in both classic styles), `window` the grey everything stands on.
 
+Shared decisions, so that every component makes the same one:
+
+- A button part of a drawn control: `press.classic_button`. A toggle that stays down, or a chosen segment, lies in on `surface_alt`.
+- A chosen row: `look.chosen(widget, palette, focused)`, the accent with its text while the view has the keyboard and grey while it has not.
+  A row under the pointer: `look.lit`. The chosen entry of a menu: `overlay.chosen(widget, palette, menu=True)`.
+- A title: `overlay.title_colours` (a navy bar in `win95`, a yellow tab in `beos`). A dialog leaves its title to the desktop.
+- A panel the library fills itself (menu, toast, command palette) is `overlay.panel`, the grey of the window. A panel that holds
+  the program's content (a popover, the body of a drawer) stays `surface`.
+- A tool tip is `look.TIP` with a dark line.
+- The colours of a kind (`danger`, `success`, `warning`) are for marks and for text; they read on the grey of the window.
+- `look.Backing.relief` and `Sheet.paint(fill, border, relief)` say what a shared box is; `FieldIcon(raised=True)` is the button that opens a field's panel.
+
 Every component must read well in all three styles. `python3 examples/showcase.py win95` (or `beos`) shows them.
 
 ## Behaviour
