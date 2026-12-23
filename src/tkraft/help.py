@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 import tkinter as tk
 import webbrowser
 from collections.abc import Callable
@@ -29,6 +28,7 @@ from urllib.parse import unquote
 from . import look as look
 from . import markdown
 from . import theme as theme_api
+from . import value as values
 from .tooltip import bubble, keep_on_screen, put
 
 TOPIC = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
@@ -298,7 +298,7 @@ class ContextHelp:
         try:
             handler(self, *args)
         except Exception:  # noqa: BLE001
-            self.window.report_callback_exception(*sys.exc_info())
+            values.report_error(self.window)
 
     def _gone(self, event: Any) -> None:
         if event.widget is self.window:

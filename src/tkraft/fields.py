@@ -274,6 +274,8 @@ class CheckGroup(_Group):
 class LabeledEntry(fieldbox.FieldBox):
     """An entry with an icon and text before it, text after it, and a button that clears it."""
 
+    posts_on_exit = True  # bound to a record, what is typed is stored when the field is left, not on every key
+
     def __init__(
         self,
         master: tk.Misc,
@@ -345,6 +347,8 @@ class LabeledEntry(fieldbox.FieldBox):
 class NumberEntry(fieldbox.FieldBox):
     """A field that holds a number (see ``input.NumberBehaviour`` for how typing behaves). It has the red outline while
     it is left with text that is no number or a number outside the range."""
+
+    posts_on_exit = True  # bound to a record, what is typed is stored when the field is left, not on every key
 
     def __init__(
         self,

@@ -105,8 +105,9 @@ class Sketch:
         bar.add_button("folder", "Open", self.open)
         bar.add_button("save", "Save", self.save)
         bar.add_separator()
-        self.undo_button = bar.add_button("undo", command=self.undo_action.invoke, tooltip="Undo (Ctrl+Z)")
-        self.redo_button = bar.add_button("redo", command=self.redo_action.invoke, tooltip="Redo (Ctrl+Y)")
+        self.undo_button, self.redo_button = bar.add_button("undo"), bar.add_button("redo")
+        self.undo_action.link_tool(self.undo_button)  # the button runs the action and is enabled when it is,
+        self.redo_action.link_tool(self.redo_button)  # and its tooltip names the step: "Undo Draw line (Ctrl+Z)"
         bar.add_separator()
         self.tools = buttons.ButtonGroup(bar, items=list(TOOLS), value=self.tool.get(), width=px(360))
         self.tools.on_change = self.choose_tool
@@ -121,9 +122,7 @@ class Sketch:
         bar.add_widget(self.thickness)
 
     def show_state(self) -> None:
-        """The window follows the drawing: the buttons of undo and redo, the title and the status bar."""
-        self.undo_button.set_enabled(self.history.can_undo)
-        self.redo_button.set_enabled(self.history.can_redo)
+        """The window follows the drawing: the title and the status bar."""
         self.count.text = f"{len(self.shapes)} shape{'' if len(self.shapes) == 1 else 's'}" if self.shapes else "Drag on the paper to draw"
         self.name.text = self.path.name if self.path else "Not saved yet"
 

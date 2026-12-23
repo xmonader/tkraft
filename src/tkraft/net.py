@@ -20,17 +20,20 @@ from __future__ import annotations
 import collections
 import json as jsonlib
 import socket
-import sys
 import threading
 import time
 import tkinter as tk
 from collections.abc import Callable
 from typing import Any
 
+from . import value as values
 from .thread import Dispatcher
 
 MAX_BACKLOG = 2000  # events waiting for the Tk thread before reading pauses
 ACCEPT_RETRY_SECONDS = 0.2
+# What a socket raises for an address it cannot use: the system refuses it (OSError), the port does not fit
+# (OverflowError), or the host is no possible name (UnicodeError from a lookup, TypeError from bind and sendto).
+BAD_ADDRESS = (OSError, OverflowError, UnicodeError, TypeError)
 
 
 def _fire(owner: Any, handler: Callable[..., Any] | None, *args: Any) -> None:
@@ -39,7 +42,7 @@ def _fire(owner: Any, handler: Callable[..., Any] | None, *args: Any) -> None:
     try:
         handler(owner, *args)
     except Exception:  # noqa: BLE001
-        owner.master.winfo_toplevel().report_callback_exception(*sys.exc_info())
+        values.report_error(owner.master)
 
 
 class _Component:
@@ -297,7 +300,7 @@ class TcpServer(_Stream):
             listener.bind((self.host, self.port))
             listener.listen(min(self.max_clients, 128))
             listener.settimeout(0.2)
-        except (OSError, OverflowError) as error:
+        except BAD_ADDRESS as error:
             listener.close()
             self._post(self.failed, f"Cannot listen on {self.host}:{self.port}: {error}")
             return False
@@ -406,7 +409,7 @@ class TcpClient(_Stream):
     def _run(self, attempt: int) -> None:
         try:
             sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
-        except (OSError, OverflowError, UnicodeError) as error:  # UnicodeError: not a possible host name
+        except BAD_ADDRESS as error:
             self._post(self.failed, f"Cannot connect to {self.host}:{self.port}: {error}")
             return
         sock.settimeout(None)
@@ -466,7 +469,7 @@ class UdpSocket(_Component):
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             sock.bind((self.host, self.port))
             sock.settimeout(0.2)
-        except (OSError, OverflowError) as error:
+        except BAD_ADDRESS as error:
             sock.close()
             self._post(self.failed, f"Cannot open {self.host}:{self.port}: {error}")
             return False
@@ -509,7 +512,7 @@ class UdpSocket(_Component):
         try:
             sock.sendto(payload, (host, int(port)))
             return True
-        except (OSError, OverflowError, ValueError):
+        except (*BAD_ADDRESS, ValueError):
             return False
 
     def stop(self) -> None:

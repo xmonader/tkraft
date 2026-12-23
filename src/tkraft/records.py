@@ -8,16 +8,20 @@
     source.record           the current row as a dict; ``source.row`` is a live mapping to it
     source.set_field(k, v)  change a field of the current row; ``post()`` writes it, and moving away
                             from the row posts it first. ``cancel_edit()`` drops the change.
-    source.append()         start a new row; ``post()`` stores it, ``cancel_edit()`` drops it
+    source.append()         start a new row; ``post()`` stores it, ``cancel_edit()`` drops it, and so does
+                            moving away from it before any field was set
     source.delete()         remove the current row
     source.subscribe(cb)    ``cb(event)`` after ``move``, ``change``, ``reload``, ``post`` or ``error``
 
-A change that cannot be stored (the database refuses it, a value is wrong) is reported through
+A change that cannot be stored (the database refuses it, a value breaks a rule of its column) is reported through
 ``on_error(source, error)`` (a message box when none is set), the row keeps what the user typed, and the
 call returns False. Nothing is lost and nothing is half written.
 
 ``bind_field(control, source, "column")`` shows a field in a control and writes the control's changes
 back: text boxes post when they lose focus, check boxes, lists, radio buttons and pickers post at once.
+A text box is a Tk or ttk entry, spin box, combo box or text, and a field of this library whose class sets
+``posts_on_exit = True`` (``fields.LabeledEntry`` and ``fields.NumberEntry`` do). A new row is the exception:
+its fields are filled one after another, so no control posts it. ``post()`` or moving away from it does.
 ``attach(grid, source)`` shows the model in a DataGrid and keeps the grid's selection and the current
 row the same.
 """
@@ -76,6 +80,7 @@ class RecordSet:
         self._current = -1
         self._pending: dict[str, Any] = {}
         self._inserting = -1  # the index of a new row that is not stored yet
+        self._blank = False  # the new row is as ``append()`` made it: no value given, none set since
         self._loading = False  # the owner is replacing every row and sets the current row itself
         self._listeners: list[Callable[[str], None]] = []
         self._unsubscribe_model: Callable[[], None] | None = None
@@ -217,7 +222,7 @@ class RecordSet:
         index = max(0, min(int(index), count - 1))
         if index == self._current:
             return True
-        if self.modified and not self.post():
+        if not self._leave_row():
             return False
         count = self.model.count()
         self._current = max(0, min(index, count - 1)) if count else -1
@@ -249,6 +254,7 @@ class RecordSet:
         if value == self.model.value(self._current, name) and name not in self._pending:
             return
         self._pending[name] = value
+        self._blank = False
         self._tell("change")
 
     def cancel_edit(self) -> None:
@@ -263,11 +269,35 @@ class RecordSet:
     def _remove_local(self, index: int) -> None:
         models.TableModel.remove(self.model, index)
 
+    def _leave_row(self) -> bool:
+        """Settle the current row before another becomes current: a new row that nobody filled is dropped,
+        anything else that waits is posted. False when the post was refused."""
+        if self.inserting and self._blank and not self._pending:
+            self.cancel_edit()
+            return True
+        return self.post()
+
+    def _check(self) -> None:
+        """Hold what is about to be written against the column rules (``Column.check``, which a grid's cell
+        editor asks too). A new row is checked in every column, a stored row in the fields that changed."""
+        if self._current < 0:
+            return
+        new = self._inserting == self._current
+        for column in self.model.columns:
+            if column.formula or not (new or column.key in self._pending):
+                continue
+            message = column.check(self.field(column.key))
+            if message:
+                raise RecordError(f"{column.heading}: {message}")
+
     def post(self) -> bool:
-        """Write the pending edit. True when there was nothing to write or it was stored."""
+        """Write the pending edit. True when there was nothing to write or it was stored. A value that breaks
+        a rule of its column (``required``, ``minimum``, ``maximum``, ``pattern``) is not stored: the reason
+        is reported and the call returns False."""
         if not self.modified:
             return True
         try:
+            self._check()
             self._write()
         except (models.EditRefused, RecordError) as error:
             self._report(error)
@@ -286,13 +316,14 @@ class RecordSet:
 
     def append(self, **values: Any) -> bool:
         """Start a new row (after the last) and make it current; ``post()`` stores it."""
-        if self.modified and not self.post():
+        if not self._leave_row():
             return False
         blank = {key: None for key in self.model.keys if not self.model.column(key).formula}
         blank.update(values)
         index = self.model.count()
         models.TableModel.insert_rows(self.model, index, [blank])
         self._inserting = index
+        self._blank = not values
         self._current = index
         self._tell("move")
         return True
@@ -358,7 +389,9 @@ class FieldLink:
             widget.bind("<<ListboxSelect>>", lambda _e: self._edited(), add="+")
         else:
             values.watch(widget, self._edited)
-        widget.bind("<FocusOut>", lambda _e: self._left(), add="+")
+        # A field of this library has the keyboard in the entry inside it, and that is what loses the focus.
+        typing = getattr(widget, "entry", None) if self._text and values.has_own_value(widget) else None
+        (typing if isinstance(typing, tk.Misc) else widget).bind("<FocusOut>", lambda _e: self._left(), add="+")
         self._own = False  # this link is changing the field: it must not rewrite the text being typed
         self._unsubscribe = source.subscribe(self._heard)
         widget.bind("<Destroy>", self._gone, add="+")
@@ -446,7 +479,7 @@ class FieldLink:
             return
         finally:
             self._own = False
-        if not self._text:
+        if not self._text and not self.source.inserting:
             self.source.post()
 
     @staticmethod
@@ -463,7 +496,7 @@ class FieldLink:
             self.source._report(RecordError(message))
             self.widget.after_idle(self._refocus)
             return
-        if self._text and self.source.modified:
+        if self._text and self.source.modified and not self.source.inserting:
             if not self.source.post():
                 self.widget.after_idle(self._refocus)
 

@@ -30,6 +30,7 @@ import tkinter as tk
 from collections.abc import Callable
 from typing import Any
 
+from . import value as values
 from .thread import Dispatcher
 
 URGENCIES = ("low", "normal", "critical")
@@ -169,7 +170,7 @@ class Notifier:
         try:
             handler(self, *args)
         except Exception:  # noqa: BLE001
-            self.window.report_callback_exception(*sys.exc_info())
+            values.report_error(self.window)
 
     def close(self) -> None:
         """Wait a moment for messages on their way. A program that hangs is left to end by itself: stopping it
@@ -265,7 +266,7 @@ class TrayIcon:
         try:
             handler(self, *args)
         except Exception:  # noqa: BLE001
-            self.window.report_callback_exception(*sys.exc_info())
+            values.report_error(self.window)
 
 
 __all__ = ["Notifier", "TrayIcon"]

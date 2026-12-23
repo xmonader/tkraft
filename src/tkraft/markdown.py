@@ -276,7 +276,7 @@ class MarkdownView(tk.Text):
             "bolditalic": look.font(self, weight="bold", slant="italic"), "code": look.font(self, "TkFixedFont"),
         }
         back = look.behind(self) if look.theme_of(self) is not None and not self._override else colours["window"]
-        self.configure(background=back, foreground=colours["text"], selectbackground=colours["accent"], selectforeground=colours["accent_text"], insertwidth=0, font=self._fonts["plain"])
+        self.configure(background=back, foreground=colours["text"], selectbackground=colours["accent"], inactiveselectbackground=colours["accent"], selectforeground=colours["accent_text"], insertwidth=0, font=self._fonts["plain"])
         self.tag_configure("paragraph", spacing2=px(4))
         self.tag_configure("item", spacing1=px(3), spacing2=px(4), spacing3=px(3))
         self.tag_configure("quote", foreground=colours["text_muted"], lmargin1=px(18), lmargin2=px(18), spacing1=px(3), spacing2=px(4), spacing3=px(3))

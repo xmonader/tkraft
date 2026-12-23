@@ -18,12 +18,13 @@ what the desktop sends (names with spaces, ``file://`` addresses, percent escape
 from __future__ import annotations
 
 import os
-import sys
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import filedialog
 from typing import Any
 from urllib.parse import unquote, urlsplit
+
+from . import value as values
 
 THRESHOLD = 6
 KINDS = ("text", "files", "any")
@@ -206,7 +207,7 @@ class DragSource:
         try:
             handler(self, *args)
         except Exception:  # noqa: BLE001
-            self.window.report_callback_exception(*sys.exc_info())
+            values.report_error(self.window)
 
 
 class DropTarget:
@@ -294,7 +295,7 @@ class DropTarget:
         try:
             handler(self, *args)
         except Exception:  # noqa: BLE001
-            self.window.report_callback_exception(*sys.exc_info())
+            values.report_error(self.window)
 
     # -- files from the desktop ------------------------------------------------------------------------------------
 

@@ -41,6 +41,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from . import actions as actions
 from . import ctl as ctl
 from . import icons as icons
 from . import look as look
@@ -912,6 +913,8 @@ class _ToolButton(FlatButton):
     def __init__(self, bar: Toolbar, **options: Any) -> None:
         self.bar = bar
         self.toggles = bool(options.pop("toggles", False))
+        self.hint = ""  # its name in the menu of the buttons that do not fit, when it has no text
+        self._own: tuple[str, str, str, str | Callable[[], str]] = ("", "", "", "")  # what a linked action replaces
         super().__init__(bar, **options)
         for key, step in (("<Left>", -1), ("<Right>", 1), ("<Home>", -9999), ("<End>", 9999)):
             self.listen(key, lambda _event, step=step: bar._step(self, step))
@@ -935,6 +938,37 @@ class _ToolButton(FlatButton):
     def _apply_enabled(self) -> None:
         super()._apply_enabled()
         self.bar._layout_later()
+
+    # -- what ``actions.Action.link_tool`` asks of a tool ----------------------------------------------------
+
+    def set_command(self, command: Callable[[], Any]) -> None:
+        """Run ``command`` in place of the button's own. The action calls this once, before it is first applied,
+        so what the button was made with is remembered here."""
+        tip = getattr(self, "_tkrad_tooltip", None) or Tooltip(self, "")
+        self._own = (self.text, self.icon, self.hint, tip._text)
+        self.command = lambda *_checked: command()  # a toggle passes its state, and the action keeps its own
+
+    def apply_action(self, action: actions.Action) -> None:
+        """Show the action. A button made with a text shows the action's caption. One made with an icon alone stays
+        an icon: the caption and the shortcut are its tooltip, and the caption is its name in the menu of the buttons
+        that do not fit. Where the action has nothing to say the button shows what it was made with."""
+        text, icon, hint, tip = self._own
+        caption = actions.split_caption(action.text)[0] if action.text else ""
+        keys = actions.describe_shortcut(action.shortcut)
+        named = "" if text or not caption else f"{caption} ({keys})" if keys else caption
+        self.text = (caption or text) if text else ""
+        self.icon = action.image if isinstance(action.image, str) and action.image in icons.names() else icon
+        self.hint = caption or hint
+        if action.checkable:
+            self._checked = action.checked
+        self._tkrad_tooltip.set_text(lambda: action.tooltip or named or (tip() if callable(tip) else tip))  # type: ignore[attr-defined]
+        self._fit()
+        self.invalidate()
+        self.set_enabled(action.enabled)
+
+    def alive(self) -> bool:
+        """Whether the button still exists: the action drops the link of one that does not."""
+        return look.alive(self)
 
 
 class Toolbar(tk.Frame):
@@ -988,7 +1022,7 @@ class Toolbar(tk.Frame):
             raise ValueError("a button needs an icon or a text")
         _check_icon(icon)
         button = _ToolButton(self, icon=icon, text=text, command=command, state=state, toggles=toggles)
-        button.hint = tooltip  # type: ignore[attr-defined]  # its name in the menu when it has no text
+        button.hint = tooltip
         if tooltip:
             Tooltip(button, tooltip)
         self._add("button", button)
@@ -1087,7 +1121,7 @@ class Toolbar(tk.Frame):
 
     def _show_more(self) -> None:
         def entry(button: _ToolButton) -> MenuItem:
-            name = button.text or button.hint or button.icon.replace("_", " ").capitalize()  # type: ignore[attr-defined]
+            name = button.text or button.hint or button.icon.replace("_", " ").capitalize()
             return MenuItem(name, button.invoke, icon=button.icon,
                             checked=button.checked if button.toggles else None, enabled=button.enabled)
 

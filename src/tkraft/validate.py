@@ -247,15 +247,7 @@ class Field:
         """Take the container's background (the label has no colour of its own)."""
         if self._label is None or not self._label.winfo_exists():
             return
-        try:
-            background = str(self.widget.master.cget("background"))
-        except tk.TclError:  # a ttk container
-            background = ""
-            theme = theme_api.get(self.widget) if theme_api is not None else None
-            if theme is not None:
-                background = theme.colour("window")
-        if background:
-            self._label.configure(background=background)
+        self._label.configure(background=look.behind(self.widget))
 
     def _place(self, label: tk.Label) -> None:
         theme = theme_api.get(self.widget) if theme_api is not None else None

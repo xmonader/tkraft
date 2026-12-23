@@ -38,6 +38,8 @@ from collections.abc import Callable
 from tkinter import ttk
 from typing import Any
 
+from . import value as values
+
 CODE = re.compile(r"[A-Za-z]{2,3}(?:[_-][A-Za-z0-9]{2,8}){0,2}")
 RTL_LANGUAGES = frozenset({"ar", "he", "iw", "fa", "ur", "yi", "ps", "sd", "ug", "dv", "ckb", "ku"})
 MAX_FILE = 8_000_000
@@ -403,7 +405,7 @@ class Translator:
             try:
                 self.language_changed(self, self._language)
             except Exception:  # noqa: BLE001
-                self.window.report_callback_exception(*sys.exc_info())
+                values.report_error(self.window)
         return self._language
 
     def start(self) -> str:

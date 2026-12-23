@@ -399,7 +399,7 @@ class CodeEditor(tk.Frame):
         syntax = SYNTAX_DARK if dark else SYNTAX_LIGHT
         font = look.font(self, "TkFixedFont")
         self.text.configure(background=colours["surface"], foreground=colours["text"], insertbackground=colours["text"], font=font,
-                            selectbackground=colours["accent"], selectforeground=colours["accent_text"])
+                            selectbackground=colours["accent"], inactiveselectbackground=colours["accent"], selectforeground=colours["accent_text"])
         self.gutter.configure(background=colours["surface"], foreground=colours["text_disabled"], font=font)
         self.gutter.tag_configure("right", justify="right")
         self.gutter.tag_configure("current", foreground=colours["text"])

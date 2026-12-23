@@ -267,6 +267,12 @@ class Action:
         self._add(apply, lambda: _exists(menu))
 
     def link_tool(self, tool: Any) -> None:
-        """Link a toolbar tool (``tkrad_toolbar.Tool``): it follows every field of the action."""
+        """Link a toolbar button (what ``navigation.Toolbar.add_button`` and ``add_toggle`` return): it runs the
+        action and follows its caption, its image when that is the name of an icon, its tooltip, its enabled state
+        and, for a checkable action, its checked state. A button made with an icon alone stays an icon and says
+        the caption and the shortcut in its tooltip. The link ends when the button is destroyed.
+
+        Any object can be linked that has ``set_command(function)`` (called once, with what a press must run),
+        ``apply_action(action)`` (called now and after every change) and ``alive()`` (False ends the link)."""
         tool.set_command(self.invoke)
         self._add(tool.apply_action, tool.alive)
