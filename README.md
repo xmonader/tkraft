@@ -36,18 +36,18 @@ There are three styles: the modern one above, and `win95` and `beos` for program
 
 - Foundation: `theme`, `skin` (ttk styles), `paint` (smooth shapes), `look`, `ctl`, `tooltip`, `icons`, `imaging`
 - Actions: `press` (Button, IconButton), `buttons` (Switch, SplitButton, ButtonGroup, LinkLabel)
-- Input: `toggles` (Checkbox, Radio), `slider` (Slider, NumberStepper), `sliders` (RangeSlider, Dial, Rating), `fields`, `search`, `filedrop`, `input`, `entries` (PasswordEntry, IpEntry)
+- Input: `toggles` (Checkbox, Radio), `slider` (Slider, NumberStepper), `sliders` (RangeSlider, Dial, Rating), `fields`, `search`, `filedrop`, `input`, `entries` (PasswordEntry, IpEntry), `spin` (DomainSpinner, ScrollBar)
 - Pickers: `pickers` (dates, times, colours, long lists), `lookup`, `daterange` (DateRangeField, DateTimeField)
 - Cards: `cards` (Card, StatCard, EmptyState, Timeline)
 - Status: `feedback` (ProgressBar, ProgressRing, Alert, Chip, Skeleton, Sparkline), `indicators`, `toast`
 - Navigation: `navigation` (Sidebar, Toolbar, Stepper, Pagination, Drawer, CommandPalette, PopupMenu)
 - Windows: `window` (AppWindow, MenuBar, StatusBar, SplashScreen), `docking` (DockArea), `popover` (Popover, Tour), `choosers` (ColorDialog, FontDialog)
-- Data views: `grid` (with frozen columns, groups, totals and CSV), `agenda` (a calendar of events), `tree`, `tiles`, `duallist`, `propgrid`, `table`, `records`, `model`, `bind`, `value`, `validate`, `cells`
+- Data views: `grid` (with frozen columns, groups, totals and CSV), `agenda` (a calendar of events), `tree`, `treetable` (TreeTable), `listview` (ListView), `tiles`, `duallist`, `propgrid`, `table`, `records`, `model`, `bind`, `value`, `validate`, `cells`
 - Containers: `pages`, `panes`, `scroll`, `layouts` (FlowPanel, UniformGrid, FormLayout, anchor), `bars` (InfoBar, HeaderBar, Revealer, Flyout)
-- Display: `shapes`, `chart` (14 kinds, zoom, SVG), `markdown`, `imageview`, `carousel`
-- Editors: `codeview` (CodeEditor), `richtext` (RichTextEditor), `rich_format` (Markdown and HTML)
+- Display: `shapes`, `chart` (14 kinds, zoom, SVG), `markdown`, `imageview`, `carousel`, `treemap` (TreeMap), `gantt` (Gantt)
+- Editors: `codeview` (CodeEditor), `richtext` (RichTextEditor), `rich_format` (Markdown and HTML), `hexview` (HexEditor), `diffview` (DiffViewer)
 - Paper: `print_layout` (Document), `printing` (PrintPreview, PrintDialog), `pdf`
-- Dialogs and runtime: `dialogs`, `runtime`, `thread`, `tasks`, `asyncs`, `cursor`
+- Dialogs and runtime: `dialogs`, `sysdialogs` (SaveDialog, AboutDialog, PageSetupDialog), `runtime`, `thread`, `tasks`, `asyncs`, `cursor`
 - Services: `actions`, `undo`, `find`, `settings`, `errors`, `events`, `logging`, `schedule`, `i18n`, `help`, `tray`, `net`, `dnd`
 
 Expression bindings in `bind` accept names, attributes, comparisons and boolean operators. Calls, imports and private names are refused.
