@@ -523,7 +523,7 @@ class _TypedField(fieldbox.FieldBox):
         self._text = tk.StringVar(self)
         self._make_entry(self._text)
         self._hint = look.Hint(self.entry, self._text, placeholder)
-        self.button = fieldbox.FieldIcon(self, self.ICON, self.toggle_popup)
+        self.button = fieldbox.FieldIcon(self, self.ICON, self.toggle_popup, raised=True)
         for key in ("<Return>", "<KP_Enter>"):
             self.entry.bind(key, self._enter)
         self.entry.bind("<FocusOut>", self._lost_focus, add="+")
@@ -1129,14 +1129,15 @@ def _shade_png(width: int, height: int, radius: int, around: tuple[int, int, int
 
 
 @lru_cache(maxsize=8)
-def _hue_png(width: int, height: int, inset: int) -> bytes:
-    """All hues from left to right, with round ends. The first and the last ``inset`` pixels keep the end hues."""
+def _hue_png(width: int, height: int, inset: int, square: bool = False) -> bytes:
+    """All hues from left to right, with round ends (``square``: with straight ones). The first and the last ``inset``
+    pixels keep the end hues."""
     rows, half = [], height / 2
     hues = [colorsys.hsv_to_rgb(min(1.0, max(0.0, (column - inset) / max(1, width - 1 - 2 * inset))), 1, 1) for column in range(width)]
     for row in range(height):
         line = bytearray()
         for column, hue in enumerate(hues):
-            away = max(half - column - 0.5, column + 0.5 - width + half, 0.0)
+            away = 0.0 if square else max(half - column - 0.5, column + 0.5 - width + half, 0.0)
             edge = (away * away + (row + 0.5 - half) ** 2) ** 0.5 - half
             line += bytes((*(round(part * 255) for part in hue), round(255 * min(1.0, max(0.0, 0.5 - edge)))))
         rows.append(bytes(line))
@@ -1172,11 +1173,15 @@ class _ColourArea(ctl.Control):
         self.moved()
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
-        key = (width, height, self.px(8), paint.rgb(self, self.backdrop()))
+        shape = paint.shape_of(self)
+        corner = min(self.px(8), round((shape.corner or 0) * paint.unit_of(self))) if shape.classic else self.px(8)
+        key = (width, height, corner, paint.rgb(self, self.backdrop()))
         if self._shade is None or self._shade[0] != key:
             self._shade = key, tk.PhotoImage(master=self, data=_shade_png(*key), format="png")
         self.create_rectangle(0, 0, width, height, width=0, fill=_hex(self.hue, 1, 1))
         self.stamp(self._shade[1], 0, 0)
+        if self.classic:  # the colours lie in a well
+            self.round_rect(0, 0, width, height, corner, relief="sunken")
         self.ring(0, 0, width, height, palette, self.px(8))
         radius = self.px(8)
         x = min(width - radius, max(radius, self.at[0] * (width - 1)))
@@ -1210,11 +1215,14 @@ class _HueBar(ctl.Control):
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         thick, inset = self.px(10), self._inset()
-        key = (width, thick, inset)
+        key = (width, thick, inset, self.classic)
         if self._strip is None or self._strip[0] != key:
             self._strip = key, tk.PhotoImage(master=self, data=_hue_png(*key), format="png")
         self.stamp(self._strip[1], 0, (height - thick) / 2)
         x = inset + self.hue * (width - 1 - 2 * inset)
+        if self.classic:  # a raised grey bar across the strip, as on a slider; a dark line around it marks the focus
+            press.classic_button(self, x - self.px(4), 0, x + self.px(4) + 1, height, palette, marked=self._focused, tags="ring" if self._focused else "")
+            return
         self.disc(x, height / 2, self.px(8), fill=_hex(self.hue, 1, 1), outline=palette["accent"] if self._focused else "#ffffff",
                   width=self.px(2), shadow=self.px(2))
 
@@ -1276,7 +1284,8 @@ class _Swatches(ctl.Control):
         for index, colour in enumerate(self.colours):
             left, top = self.box_of(index)
             edge = look.blend(self, colour, palette["text"], 0.45 if index == self._hot else 0.14)
-            self.round_rect(left, top, left + self._side, top + self._side, self.px(6), fill=colour, outline=edge, width=self.px(1))
+            self.round_rect(left, top, left + self._side, top + self._side, self.px(6), fill=colour, outline="" if self.classic else edge,
+                            width=self.px(1), relief="sunken")
             if colour == self.selected:
                 red, green, blue = paint.rgb(self, colour)
                 ink = "#ffffff" if 0.299 * red + 0.587 * green + 0.114 * blue < 160 else "#000000"
@@ -1438,7 +1447,7 @@ class AutoCombobox(models.ModelClient, fieldbox.FieldBox):
         self._text = tk.StringVar(self)
         self._make_entry(self._text)
         self._hint = look.Hint(self.entry, self._text, placeholder)
-        self.button = fieldbox.FieldIcon(self, "chevron_down", self._toggle)
+        self.button = fieldbox.FieldIcon(self, "chevron_down", self._toggle, raised=True)
         self.entry.bind("<FocusOut>", self._lost_focus, add="+")
         self.entry.bind("<Down>", lambda _e: self._arrow(1))
         self.entry.bind("<Up>", lambda _e: self._arrow(-1))

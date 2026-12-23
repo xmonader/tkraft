@@ -23,10 +23,31 @@ from typing import Any
 from . import ctl as ctl
 from . import icons as icons
 from . import look as look
+from . import paint as paint
 
 SEARCH_MODES = ("enter", "change")
 MAX_TAG = 100
 MAX_DELAY = 10000
+
+
+class _Chip(look.Backing):
+    """The box of a tag. In a classic style it stands out as a small grey button does; a ``Backing`` there lies in."""
+
+    def _draw(self) -> None:
+        if self._look is None or not paint.shape_of(self).classic or self.winfo_width() < 4 or self.winfo_height() < 4:
+            super()._draw()
+            return
+        self.configure(background=self._look[3])
+        self.delete("all")
+        self._pictures = [paint.box(self, self.winfo_width(), self.winfo_height(), look.px(self, self.radius), self._look[0], relief="raised")]
+        self.create_image(0, 0, image=self._pictures[0], anchor="nw")
+
+
+def chip_colours(widget: tk.Misc, palette: dict[str, str], on: bool) -> tuple[str, str]:
+    """The fill and the text colour of a tag: tinted in the modern style, a grey button with dark text in a classic one."""
+    if not on:
+        return palette["window"], palette["text_disabled"]
+    return (palette["window"], palette["text"]) if paint.shape_of(widget).classic else (palette["accent_soft"], palette["accent"])
 
 
 class _Boxed(look.StateOption, look.Watchable, tk.Frame):
@@ -391,8 +412,8 @@ class TagInput(_Boxed):
         on = self.enabled
         font = look.font(self, "TkDefaultFont", 0.95)
         for tag in self._tags:
-            chip = tk.Frame(self, background=palette["accent_soft"] if on else palette["window"])
-            back = look.Backing(chip, radius=6)
+            chip = tk.Frame(self, background=chip_colours(self, palette, on)[0])
+            back = _Chip(chip, radius=6)
             label = tk.Label(chip, text=tag, font=font, borderwidth=0, padx=0, pady=0)
             label.pack(side="left", padx=(self.px(8), self.px(4) if on else self.px(8)), pady=self.px(2))
             if on:
@@ -400,7 +421,7 @@ class TagInput(_Boxed):
                 cross.pack(side="left", padx=(0, self.px(7)), pady=self.px(2))
                 cross.bind("<Button-1>", lambda _e, t=tag: self.remove(t))
                 cross.bind("<Enter>", lambda _e, c=cross: c.configure(foreground=self.palette()["danger"]))
-                cross.bind("<Leave>", lambda _e, c=cross: c.configure(foreground=self.palette()["accent"]))
+                cross.bind("<Leave>", lambda _e, c=cross: c.configure(foreground=chip_colours(self, self.palette(), True)[1]))
             chip.backing = back  # type: ignore[attr-defined]
             self._chips.append(chip)
         self.restyle()
@@ -424,7 +445,7 @@ class TagInput(_Boxed):
                              selectforeground=palette["accent_text"])
         self._hint.restyle(field, palette["text_disabled"], font)
         for chip in self._chips:
-            fill, ink = (palette["accent_soft"], palette["accent"]) if on else (palette["window"], palette["text_disabled"])
+            fill, ink = chip_colours(self, palette, on)
             chip.configure(background=fill)
             chip.backing.paint(fill, "" if on else palette["border"])  # type: ignore[attr-defined]
             for part in chip.winfo_children():

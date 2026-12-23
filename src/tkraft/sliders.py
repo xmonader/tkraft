@@ -21,6 +21,7 @@ from typing import Any
 from . import ctl as ctl
 from . import look as look
 from . import paint as paint
+from . import press as press
 from . import theme as theme_api
 
 ORIENTS = ("horizontal", "vertical")
@@ -204,17 +205,27 @@ class RangeSlider(ctl.Control):
         accent = self.faded(palette["accent"], palette)
         a, b = self._coordinate(self._low), self._coordinate(self._high)
         for first, last, colour in ((start, end, palette["border"]), (a, b, accent)):
-            draw_track(self, first, last, cross, self.orient, colour)
+            draw_track(self, first, last, cross, self.orient, colour, part=colour is accent)
         for which, along in (("low", a), ("high", b)):
             x, y = (along, cross) if self.orient == "horizontal" else (cross, along)
             draw_handle(self, x, y, accent, palette, focused=self._focused and which == self._active, held=self._drag == which)
 
 
-def draw_track(control: ctl.Control, first: float, last: float, cross: float, orient: str, colour: str) -> None:
-    """The rounded line of a slider from ``first`` to ``last`` along its axis."""
+def draw_track(control: ctl.Control, first: float, last: float, cross: float, orient: str, colour: str, part: bool = False) -> None:
+    """The rounded line of a slider from ``first`` to ``last`` along its axis. ``part`` says that this is the stretch
+    that shows the value, not the whole track: in a classic style the track is a groove that lies in, and the stretch
+    fills the inside of it."""
     half = control.px(4) / 2
     low, high = min(first, last), max(first, last)
     if high - low < 1:
+        return
+    if control.classic:
+        inset = press.classic_inset(control)
+        grow, relief = (0, "") if part else (inset, "sunken")
+        fill = colour if part else look.colours(control, control._override)["surface" if control.enabled else "surface_alt"]
+        box = (low - grow, cross - half - grow, high + grow, cross + half + grow) if orient == "horizontal" else \
+            (cross - half - grow, low - grow, cross + half + grow, high + grow)
+        control.round_rect(*box, 0, fill=fill, relief=relief)
         return
     if orient == "horizontal":
         control.round_rect(low, cross - half, high, cross + half, half, fill=colour)
@@ -225,6 +236,12 @@ def draw_track(control: ctl.Control, first: float, last: float, cross: float, or
 def draw_handle(control: ctl.Control, x: float, y: float, accent: str, palette: dict[str, str], focused: bool = False, held: bool = False) -> None:
     """The knob of a slider, with a halo while it is held or has the keyboard."""
     radius = control.px(9)
+    if control.classic:  # a raised grey bar across the groove; a dark line around it marks the focus
+        along, across = control.px(5), control.px(10)
+        wide, high = (along, across) if getattr(control, "orient", "horizontal") == "horizontal" else (across, along)
+        marked = focused and control.enabled
+        press.classic_button(control, x - wide, y - high, x + wide + 1, y + high, palette, marked=marked, tags="ring" if marked else "")
+        return
     if control.enabled and (focused or held):
         control.disc(x, y, radius + control.px(3), fill=look.blend(control, control.backdrop(), palette["accent"], 0.28), tags="ring" if focused else "")
     knob = "#ffffff" if control.enabled else look.blend(control, "#ffffff", palette["window"], 0.3)
@@ -317,8 +334,14 @@ class Dial(ctl.Control):
         self.stamp(paint.ring(self, size, thick, begin, self.SWEEP * fraction, accent if fraction else "", palette["border"], begin, self.SWEEP), cx, cy, "center")
         knob = size / 2 - thick - self.px(6)
         if knob > 4:
-            self.disc(cx, cy, knob, fill=palette["surface"] if self.enabled else palette["surface_alt"], outline=palette["border"],
-                      width=self.px(1), shadow=self.px(5) if self.enabled else 0)
+            if self.classic:  # a raised grey knob with a dark mark
+                side = max(1, round(knob * 2))
+                left, top = round(cx - side / 2), round(cy - side / 2)
+                self.round_rect(left, top, left + side, top + side, side / 2, fill=palette["window"], relief="raised")
+                accent = palette["text"] if self.enabled else palette["text_disabled"]
+            else:
+                self.disc(cx, cy, knob, fill=palette["surface"] if self.enabled else palette["surface_alt"], outline=palette["border"],
+                          width=self.px(1), shadow=self.px(5) if self.enabled else 0)
             theta = math.radians(self.START - self.SWEEP * fraction)
             reach = knob - self.px(7)
             self.disc(cx + reach * math.cos(theta), cy - reach * math.sin(theta), self.px(3), fill=accent)
@@ -455,7 +478,7 @@ class Rating(ctl.Control):
         # The built-in warning colour is a brown made for text; a theme's own one is used as it is.
         gold = GOLD if palette["warning"] in theme_api.BUILTIN_COLORS["warning"].values() else palette["warning"]
         fill = gold if self.enabled else look.blend(self, gold, palette["window"], 0.6)
-        empty = look.blend(self, palette["border"], palette["surface_alt"], 0.25)
+        empty = palette["border"] if self.classic else look.blend(self, palette["border"], palette["surface_alt"], 0.25)  # on grey the pale one is lost
         for index in range(self.maximum):
             left, side = round(cell * index), math.ceil(cell)
             points = tuple(_star(cell / 2, height / 2, outer))

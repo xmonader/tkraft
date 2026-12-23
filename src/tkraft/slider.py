@@ -19,6 +19,7 @@ from typing import Any
 from . import ctl as ctl
 from . import look as look
 from . import paint as paint
+from . import press as press
 from .press import Drawn, Pressable, Ticker
 from .sliders import ORIENTS, _Scale, draw_handle, draw_track
 
@@ -248,7 +249,7 @@ class Slider(_Number):
             colour = accent if passed else look.blend(self, palette["border"], palette["text_muted"], 0.4 if self.enabled else 0.0)
             self.create_rectangle(*box, fill=colour, width=0)
         draw_track(self, start, end, cross, self.orient, look.blend(self, palette["border"], palette["surface_alt"], 0.3))
-        draw_track(self, start, along, cross, self.orient, accent)
+        draw_track(self, start, along, cross, self.orient, accent, part=True)
         x, y = (along, cross) if flat else (cross, along)
         draw_handle(self, x, y, accent, palette, focused=self._focused, held=self.held != "")
         if self.show_value:
@@ -312,10 +313,16 @@ class NumberStepper(_Number):
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         fill = palette["surface"] if self.enabled else palette["surface_alt"]
         edge, thick = look.field_edge(self, palette, self._focused and self.enabled)
-        self.round_rect(0, 0, width, height, self.px(8), fill=fill, outline=edge, width=thick, tags="ring" if self._focused else "")
+        if self.classic:  # a white field that lies in, with a small grey button at each end
+            edge = press.classic_line(self, edge, thick)
+        self.round_rect(0, 0, width, height, self.px(8), fill=fill, outline=edge, width=thick, tags="ring" if self._focused else "", relief="sunken")
         inset = self.px(4)
         for part, left in (("minus", 0), ("plus", width - height)):
-            if self.hot == part and self.can(part):
+            if self.classic:
+                gap = press.classic_inset(self) + (round(thick) if edge else 0)
+                press.classic_button(self, left + gap, gap, left + height - gap, height - gap, palette, held=self.held == part and self.hot == part and self.can(part),
+                                     corners="none")
+            elif self.hot == part and self.can(part):
                 colour = palette["border"] if self.held == part else palette["surface_alt"]
                 self.round_rect(left + inset, inset, left + height - inset, height - inset, self.px(5), fill=colour)
             self.picture(part, left + height / 2, height / 2, self.px(14), palette["text"] if self.can(part) else palette["text_disabled"])

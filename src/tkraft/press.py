@@ -309,6 +309,30 @@ class Ticker:
 # -- buttons ----------------------------------------------------------------------------------------
 
 
+def classic_button(control: ctl.Control, left: float, top: float, right: float, bottom: float, palette: dict[str, str], held: bool = False,
+                   latched: bool = False, marked: bool = False, corners: str = "all", tags: str = "") -> int:
+    """A part of a drawn control that is a button in a classic style: grey and raised, pressed in while ``held``, lying in
+    on a paler grey while ``latched`` (a chosen segment, a toggle that is down). ``marked`` puts a dark line around it,
+    which is how those desktops show the keyboard focus on a small button. ``corners`` is as in ``round_rect``, or
+    ``none`` for a part in the middle of a row."""
+    relief = "pressed" if held else "sunken" if latched else "raised"
+    fill = palette["surface_alt"] if latched and not held else palette["window"]
+    radius, corners = (0, "all") if corners == "none" else (control.px(8), corners)
+    return control.round_rect(left, top, right, bottom, radius, fill=fill, outline=palette["text"] if marked else "", width=control.px(1),
+                              tags=tags, corners=corners, relief=relief)
+
+
+def classic_inset(control: tk.Misc) -> int:
+    """How many pixels the edge of two tones takes on each side of a box in a classic style."""
+    return len(paint.shape_of(control).sunken) * paint.unit_of(control)
+
+
+def classic_line(control: tk.Misc, edge: str, thick: float) -> str:
+    """The outline of a drawn field in a classic style: the edge of two tones is enough at rest, so a line comes only
+    when it says something (the focus, a wrong value), which is when ``look.field_edge`` makes it thicker than one pixel."""
+    return edge if thick > look.px(control, 1) else ""
+
+
 def on_colour(control: ctl.Control, fill: str, palette: dict[str, str]) -> str:
     """White, or the dark window colour where white is too faint on ``fill``."""
     solid = "#{:02x}{:02x}{:02x}".format(*paint.rgb(control, fill))
@@ -361,9 +385,14 @@ class _Push(Pressable):
             return look.blend(self, self.backdrop(), p["text"], shade / 2) if self.hot else "", "", p["text"]
         return p["surface_alt"] if down else p["hover"] if self.hot else p["surface"], p["border"], p["text"]
 
-    def draw_face(self, width: int, height: int, palette: dict[str, str], kind: str, radius: float) -> str:
-        """Draw the box and its focus ring; returns the text colour."""
+    def draw_face(self, width: int, height: int, palette: dict[str, str], kind: str, radius: float, latched: bool = False) -> str:
+        """Draw the box and its focus ring; returns the text colour. ``latched`` is a toggle that stays down: a classic
+        style shows it lying in instead of tinted."""
         fill, outline, ink = self.face(palette, kind)
+        if latched and self.classic:
+            classic_button(self, 0, 0, width, height, palette, held=self.held != "" and self.held == self.hot, latched=True, marked=self.ringed,
+                           tags="ring" if self.ringed else "")
+            return ink
         solid = kind in ("accent", "danger") and not self.classic
         if self.ringed and not solid:
             outline = palette["text" if self.classic else "accent"]
@@ -489,7 +518,9 @@ class IconButton(_Push):
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         _height, _side, _factor, picture, radius = SIZES[self.size_name]
         side = min(width, height)
-        ink = self.draw_face(width, height, palette, "soft" if self._down else self.kind, side / 2 if self.circular else self.px(radius))
+        # The old desktops had no round buttons, and half of a round one would be lit and half dark: a classic style squares it.
+        round_one = self.circular and not self.classic
+        ink = self.draw_face(width, height, palette, "soft" if self._down and not self.classic else self.kind, side / 2 if round_one else self.px(radius), latched=self._down)
         self.picture(self.icon, width / 2, height / 2, self.px(picture), ink)
 
 

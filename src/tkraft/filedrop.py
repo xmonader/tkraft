@@ -30,6 +30,7 @@ from urllib.request import url2pathname
 from . import ctl as ctl
 from . import look as look
 from . import paint as paint
+from . import press as press
 from .press import Option, Pressable, handler, words
 
 
@@ -246,8 +247,11 @@ class FileDrop(Pressable):
         else:
             fill, edge = p["surface"], look.blend(self, p["border"], p["text_muted"], 0.35)
         ring = self.ringed and self._row < 0
-        self.round_rect(0, 0, width, area, self.px(12), fill=fill, outline=p["accent"] if ring else "", width=self.px(2), tags="ring" if ring else "")
-        if not ring:
+        if self.classic:  # a well that lies in, as a list does; nothing lights up under the pointer
+            fill = p["surface"] if self.enabled else p["surface_alt"]
+        self.round_rect(0, 0, width, area, self.px(12), fill=fill, outline=p["accent"] if ring else "", width=self.px(2), tags="ring" if ring else "",
+                        relief="sunken")
+        if not ring and not self.classic:
             self._dashes(width, area, edge)
         self._invitation(width, area, p, hot)
         for index, (path, size) in enumerate(self._files):
@@ -261,8 +265,11 @@ class FileDrop(Pressable):
         y = (area - total) / 2
         if y >= self.px(6):  # a low area goes without the icon
             back = p["accent_soft"] if self.enabled else p["border"]
-            self.disc(width / 2, y + tile / 2, tile / 2, fill=look.blend(self, back, p["accent"], 0.12) if hot else back)
-            self.picture("upload", width / 2, y + tile / 2, self.px(18), p["accent"] if self.enabled else p["text_disabled"])
+            if self.classic:  # the tile is a grey button, pressed in while the area is held
+                press.classic_button(self, width / 2 - tile / 2, y, width / 2 + tile / 2, y + tile, p, held=hot and self.held == "area")
+            else:
+                self.disc(width / 2, y + tile / 2, tile / 2, fill=look.blend(self, back, p["accent"], 0.12) if hot else back)
+            self.picture("upload", width / 2, y + tile / 2, self.px(18), p["text" if self.classic else "accent"] if self.enabled else p["text_disabled"])
             y += tile + self.px(8)
         else:
             y = (area - first - self.px(2) - second) / 2
@@ -276,10 +283,14 @@ class FileDrop(Pressable):
         high, font, small = self.px(self.ROW) - self.px(6), self.font(), self.font(0.9)
         marked, middle = self.ringed and index == self._row, top + high / 2
         self.round_rect(0, top, width, top + high, self.px(8), fill=p["surface"] if self.enabled else p["surface_alt"],
-                        outline=p["accent"] if marked else p["border"], width=self.px(2 if marked else 1), tags="ring" if marked else "")
+                        outline=p["accent"] if marked else "" if self.classic else p["border"], width=self.px(2 if marked else 1),
+                        tags="ring" if marked else "", relief="sunken")
         self.picture("file", self.px(12) + self.px(8), middle, self.px(16), self.ink(p, "text_muted"))
         cx, over = width - self.px(20), self.hot == f"cross {index}"
-        if over:
+        if over and self.classic:
+            half = self.px(11)
+            press.classic_button(self, cx - half, middle - half, cx + half, middle + half, p, held=bool(self.held))
+        elif over:
             half = self.px(11)
             self.round_rect(cx - half, middle - half, cx + half, middle + half, self.px(6), fill=p["border"] if self.held else p["surface_alt"])
         self.picture("close", cx, middle, self.px(14), self.ink(p, "text" if over else "text_muted"))

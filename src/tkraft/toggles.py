@@ -70,6 +70,12 @@ class _Marked(Pressable):
         """Draw the box or circle and its ring; returns the colour of the mark in it."""
         p = palette
         edge = look.blend(self, p["border"], p["text_muted"], 0.45)
+        if self.classic:  # a white box that lies in with a dark mark; grey while it is held and when it is disabled
+            if self.ringed:
+                grow = self.px(3)
+                self.ring(left - grow, top - grow, left + size + grow, top + size + grow, p, radius + grow)
+            self.round_rect(left, top, left + size, top + size, radius, fill=p["surface_alt"] if not self.enabled else p["window"] if self.held else p["surface"], relief="sunken")
+            return (p["text"] if self.enabled else p["text_disabled"]) if on else ""
         if not self.enabled:
             fill, edge, ink = (p["text_disabled"], p["text_disabled"], p["surface"]) if on else (p["surface_alt"], p["border"], "")
         elif on:

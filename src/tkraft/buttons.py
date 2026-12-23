@@ -23,6 +23,7 @@ from typing import Any
 
 from . import ctl as ctl
 from . import look as look
+from . import press as press
 
 ANIMATION_STEPS = 6
 ANIMATION_MS = 18
@@ -184,6 +185,10 @@ class Switch(ctl.Control):
         track_h = max(8, min(height - 2 * margin, self.px(22)))
         track_w = round(track_h * 1.8)
         top, left, t = (height - track_h) // 2, margin, self._position
+        if self.classic:
+            self._draw_classic(left, top, track_w, track_h, t, palette)
+            self._caption(left + track_w, margin, width, height, palette)
+            return
         rest = look.blend(self, palette["border"], palette["text_muted"], 0.45 if self._hover else 0.25)
         track = look.blend(self, rest, palette["accent_hover" if self._hover else "accent"], t) if self.enabled else self.faded(
             look.blend(self, palette["border"], palette["accent"], t), palette)
@@ -193,14 +198,29 @@ class Switch(ctl.Control):
         x = left + pad + radius + (track_w - 2 * pad - 2 * radius) * t
         knob = "#ffffff" if self.enabled else look.blend(self, "#ffffff", palette["window"], 0.35)
         self.disc(x, top + track_h / 2, radius, fill=knob, shadow=self.px(2) if self.enabled else 0)
-        end = left + track_w
+        self._caption(left + track_w, margin, width, height, palette)
+        grow = self.px(3)
+        self.ring(left - grow, top - grow, left + track_w + grow, top + track_h + grow, palette, radius=track_h / 2 + grow)
+
+    def _caption(self, end: int, margin: int, width: int, height: int, palette: dict[str, str]) -> None:
         if self.text:
             font = self.font()
             gap = self.px(10)
             shown = ctl.fit_text(font, self.text, max(0, width - end - gap - margin))
             self.create_text(end + gap, height / 2, text=shown, anchor="w", font=font, fill=self.ink(palette))
+
+    def _draw_classic(self, left: int, top: int, track_w: int, track_h: int, t: float, palette: dict[str, str]) -> None:
+        """What the old desktops would have made a switch of: a track that lies in, white when off and in the accent colour
+        when on, and a raised grey handle that sits at the left or at the right."""
+        accent = self.faded(palette["accent"], palette)
+        track = look.blend(self, palette["surface"] if self.enabled else palette["surface_alt"], accent, t)
+        self.round_rect(left, top, left + track_w, top + track_h, self.px(8), fill=track, relief="sunken")
+        inset = press.classic_inset(self)
+        room, handle = track_w - 2 * inset, round((track_w - 2 * inset) * 0.48)
+        x = left + inset + round((room - handle) * t)
+        press.classic_button(self, x, top + inset, x + handle, top + track_h - inset, palette)
         grow = self.px(3)
-        self.ring(left - grow, top - grow, left + track_w + grow, top + track_h + grow, palette, radius=track_h / 2 + grow)
+        self.ring(left - grow, top - grow, left + track_w + grow, top + track_h + grow, palette, radius=self.px(8))
 
 
 class SplitButton(ctl.Control):
@@ -314,18 +334,25 @@ class SplitButton(ctl.Control):
         radius = self.px(8)
         divider = width - self._arrow_width()
         fill = palette["surface"] if self.enabled else palette["surface_alt"]
-        self.round_rect(0, 0, width, height, radius, fill=fill, outline=palette["border"], width=self.px(1))
-        edge = self.px(1)
-        for part, x0, x1, side in (("main", edge, divider, "left"), ("arrow", divider + edge, width - edge, "right")):
-            shade = palette["surface_alt"] if self._pressed == part else palette["hover"] if self._hover == part else ""
-            if self.enabled and shade:
-                self.round_rect(x0, edge, x1, height - edge, radius - edge, fill=shade, corners=side)
-        self.create_line(divider, edge, divider, height - edge, fill=palette["border"], width=edge)
+        if self.classic:  # two grey buttons side by side, each pressed in while it is held
+            marked = self._focused and self.enabled
+            press.classic_button(self, 0, 0, divider, height, palette, held=self._pressed == "main", marked=marked, corners="left",
+                                 tags="ring" if marked else "")
+            press.classic_button(self, divider, 0, width, height, palette, held=self._pressed == "arrow", corners="right")
+        else:
+            self.round_rect(0, 0, width, height, radius, fill=fill, outline=palette["border"], width=self.px(1))
+            edge = self.px(1)
+            for part, x0, x1, side in (("main", edge, divider, "left"), ("arrow", divider + edge, width - edge, "right")):
+                shade = palette["surface_alt"] if self._pressed == part else palette["hover"] if self._hover == part else ""
+                if self.enabled and shade:
+                    self.round_rect(x0, edge, x1, height - edge, radius - edge, fill=shade, corners=side)
+            self.create_line(divider, edge, divider, height - edge, fill=palette["border"], width=edge)
         font = self.font()
         shown = ctl.fit_text(font, self.text, max(0, divider - 2 * self.px(10)))
         self.create_text(divider / 2, height / 2, text=shown, font=font, fill=self.ink(palette))
-        self.chevron((divider + width) / 2, height / 2, self.ink(palette, "text_muted"))
-        self.ring(0, 0, width, height, palette, radius)
+        self.chevron((divider + width) / 2, height / 2, self.ink(palette, "text" if self.classic else "text_muted"))
+        if not self.classic:
+            self.ring(0, 0, width, height, palette, radius)
 
 
 class ButtonGroup(ctl.Control):
@@ -445,6 +472,9 @@ class ButtonGroup(ctl.Control):
         count = len(self._items)
         if not count:
             return
+        if self.classic:
+            self._draw_classic(width, height, palette)
+            return
         radius, gap = self.px(8), self.px(3)
         self.round_rect(0, 0, width, height, radius, fill=palette["surface_alt"])
         font, inner = self.font(), radius - self.px(2)
@@ -468,6 +498,18 @@ class ButtonGroup(ctl.Control):
         if self._focused and self.enabled:
             x0 = gap + span * self._cursor
             self.ring(x0, gap, x0 + span, height - gap, palette, inner)
+
+    def _draw_classic(self, width: int, height: int, palette: dict[str, str]) -> None:
+        """A row of grey buttons: the chosen ones lie in, the others stand out, and nothing lights up under the pointer."""
+        font, count = self.font(), len(self._items)
+        for index, item in enumerate(self._items):
+            x0, x1 = round(width * index / count), round(width * (index + 1) / count)
+            marked = self._focused and self.enabled and index == self._cursor
+            side = "all" if count == 1 else "left" if index == 0 else "right" if index == count - 1 else "none"
+            press.classic_button(self, x0, 0, x1, height, palette, latched=item in self._chosen, marked=marked, corners=side,
+                                 tags="ring" if marked else "")
+            shown = ctl.fit_text(font, item, int(x1 - x0 - 2 * self.px(6)))
+            self.create_text((x0 + x1) / 2, height / 2, text=shown, font=font, fill=self.ink(palette))
 
 
 class LinkLabel(ctl.Control):

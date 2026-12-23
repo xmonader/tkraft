@@ -21,6 +21,7 @@ from . import ctl as ctl
 from . import icons as icons
 from . import look as look
 from . import overlay as overlay
+from . import paint as paint
 from . import press as press
 
 HEIGHT = 34  # of a field
@@ -81,13 +82,18 @@ class Edge(look.Backing):
 
 
 class FieldIcon(tk.Label):
-    """An icon in a field. ``command`` runs when it is pressed; it is not in the Tab order, the field has a key for it."""
+    """An icon in a field. ``command`` runs when it is pressed; it is not in the Tab order, the field has a key for it.
+    With ``raised`` it is the button that opens the panel of the field: a classic style draws it as a small grey button
+    at the end of the field, pressed in while the mouse button is down."""
 
-    def __init__(self, owner: FieldBox, icon: str, command: Callable[[], Any] | None = None) -> None:
+    def __init__(self, owner: FieldBox, icon: str, command: Callable[[], Any] | None = None, raised: bool = False) -> None:
         super().__init__(owner, borderwidth=0, highlightthickness=0, padx=0, pady=0, takefocus=0)
-        self.icon, self.command = icon, command
+        self.icon, self.command, self.raised = icon, command, bool(raised and command is not None)
         self._colours = ("", "", "")
-        self._hot = False
+        self._hot = self._held = False
+        self._face: tk.PhotoImage | None = None
+        if self.raised:
+            self.bind("<ButtonRelease-1>", lambda _event: self._hold(False), add="+")
         if command is None:
             self.bind("<Button-1>", lambda _event: owner.entry.focus_set())
         else:
@@ -96,13 +102,25 @@ class FieldIcon(tk.Label):
             self.bind("<Leave>", lambda _event: self._light(False))
 
     def _pressed(self, _event: tk.Event) -> str:
+        self._hold(True)
         if self.command is not None:
             self.command()
         return "break"
 
+    def _hold(self, held: bool) -> None:
+        if held != self._held and alive(self):
+            self._held = held
+            self._show()
+
     def _light(self, hot: bool) -> None:
         self._hot = hot
+        self._held = self._held and hot  # the release may go to the panel that opened
         self._show()
+
+    @property
+    def is_button(self) -> bool:
+        """Whether it is drawn as a grey button now: asked for with ``raised``, in a classic style."""
+        return self.raised and paint.shape_of(self).classic
 
     def paint(self, background: str, colour: str, hot_colour: str) -> None:
         self._colours = (background, colour, hot_colour)
@@ -112,7 +130,22 @@ class FieldIcon(tk.Label):
         background, colour, hot_colour = self._colours
         if background:
             size = self.master.px(16)  # type: ignore[union-attr]
+            if self.is_button:
+                self._face = self._button(size, hot_colour)
+                self.configure(background=background, image=self._face)
+                return
+            self._face = None
             self.configure(background=background, image=icons.image(self, self.icon, size, hot_colour if self._hot else colour))
+
+    def _button(self, size: int, colour: str) -> tk.PhotoImage:
+        """The picture of the grey button with the icon on it; the icon moves one pixel while the button is pressed in."""
+        side, shift = size + 2 * self.master.px(4), int(self._held)  # type: ignore[union-attr]
+        face = paint.box(self, side, side, self.master.px(8), self.master.palette()["window"], relief="pressed" if self._held else "raised")  # type: ignore[union-attr]
+        picture = tk.PhotoImage(master=self, width=side, height=side)
+        self.tk.call(picture, "copy", face)
+        at = (side - size) // 2 + shift
+        self.tk.call(picture, "copy", icons.image(self, self.icon, size, colour), "-to", at, at, "-compositingrule", "overlay")
+        return picture
 
 
 class FieldBox(look.StateOption, look.Watchable, tk.Frame):
@@ -275,14 +308,14 @@ class FieldBox(look.StateOption, look.Watchable, tk.Frame):
         """The pieces before and after the entry that show now, from left to right."""
         return [], []
 
-    def _margin(self, _piece: tk.Widget) -> int:
+    def _margin(self, piece: tk.Widget) -> int:
         """The space between a piece and the side of the field it stands at."""
-        return EDGE
+        return 5 if isinstance(piece, FieldIcon) and piece.is_button else EDGE
 
     def _arrange(self) -> None:
         before, after = self._parts()
         spare = max(self.px(8), self.px(HEIGHT) - self.entry.winfo_reqheight())
-        plan = (tuple(before), tuple(after), spare)
+        plan = (tuple(before), tuple(after), spare, tuple(self._margin(piece) for piece in (*before, *after)))  # a style may move a piece
         if plan == self._packed:
             return
         self._packed = plan
@@ -618,14 +651,18 @@ class RowList(ctl.Control):
             y = (row - self._top) * high
             fill = palette["accent_soft"] if row in self._chosen_rows and self.enabled else palette["surface_alt"] if row in self._chosen_rows \
                 else palette["hover"] if row == self._hot else ""
+            lit = self.classic and row in self._chosen_rows and self.enabled  # the chosen row in the selection colour, its text light
+            if lit:
+                fill = palette["accent"]
             if fill:
                 self.round_rect(0, y + inset, width, y + high - inset, self.px(6), fill=fill)
             if self.mode == "extended" and row == self._current:
                 self.ring(0, y + inset, width, y + high - inset, palette, self.px(6))
             room = width - 2 * pad - (tick + pad if self._marked >= 0 else 0)
-            self.create_text(pad, y + high / 2, text=ctl.fit_text(font, self._rows[row].replace("\n", " "), room), anchor="w", font=font, fill=self.ink(palette))
+            self.create_text(pad, y + high / 2, text=ctl.fit_text(font, self._rows[row].replace("\n", " "), room), anchor="w", font=font,
+                             fill=palette["accent_text"] if lit else self.ink(palette))
             if row == self._marked:
-                self.stamp(icons.image(self, "check", tick, palette["accent"]), width - pad - tick, y + (high - tick) / 2)
+                self.stamp(icons.image(self, "check", tick, palette["accent_text" if lit else "accent"]), width - pad - tick, y + (high - tick) / 2)
 
 
 class ListPanel(tk.Frame):
