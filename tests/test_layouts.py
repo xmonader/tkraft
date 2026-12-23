@@ -422,6 +422,69 @@ def test_a_filled_container_can_be_destroyed_without_errors(window: tk.Tk, monke
     assert errors == []
 
 
+@pytest.mark.parametrize("make", [FlowPanel, UniformGrid, FormLayout])
+@pytest.mark.parametrize("by_hand", [False, True], ids=["idle", "refresh"])
+def test_a_container_destroyed_while_it_arranges_raises_nothing(
+    window: tk.Tk, monkeypatch: pytest.MonkeyPatch, make: Any, by_hand: bool
+) -> None:
+    errors: list[str] = []
+    monkeypatch.setattr(window, "report_callback_exception", lambda _type, error, _trace: errors.append(str(error)))
+    held = make(window)
+    held.pack()
+    child = tk.Label(held, text="a")
+    held.add("a", child) if make is FormLayout else held.add(child)
+    child.bind("<Map>", lambda _e: held.destroy())
+    if by_hand:
+        held.refresh()
+    settle(window)
+    assert errors == [] and not held.winfo_exists()
+
+
+@pytest.mark.parametrize("make", [UniformGrid, FormLayout])
+def test_a_container_destroyed_by_a_reflow_handler_raises_nothing(
+    window: tk.Tk, monkeypatch: pytest.MonkeyPatch, make: Any
+) -> None:
+    errors: list[str] = []
+    monkeypatch.setattr(window, "report_callback_exception", lambda _type, error, _trace: errors.append(str(error)))
+    held = make(window)
+    held.pack()
+    child = tk.Label(held, text="a")
+    held.add("a", child) if make is FormLayout else held.add(child)
+    held.bind("<<Reflowed>>", lambda _e: held.destroy())
+    held.refresh()
+    settle(window)
+    assert errors == [] and not held.winfo_exists()
+
+
+def test_a_very_long_label_wraps_and_leaves_room_for_the_field(window: tk.Tk) -> None:
+    form = FormLayout(window)
+    form.place(x=0, y=0, width=420)
+    entry = form.add("L" * 300, tk.Entry(form), error="Must not be empty please")
+    settle(window)
+    row = form.row_of(entry)
+    assert not form.narrow and entry.winfo_width() >= 150 and row.label.winfo_width() <= 260
+    assert entry.winfo_x() + entry.winfo_width() == 420
+    assert row.error.winfo_height() < 3 * entry.winfo_height()
+    line = row.error.winfo_reqheight()
+    assert row.label.winfo_height() > line
+    form.place_configure(width=300)
+    settle(window)
+    assert form.narrow and row.label.winfo_reqwidth() <= 300 and entry.winfo_width() == 300
+
+
+def test_a_long_label_is_on_one_line_again_when_the_form_is_wide_enough(window: tk.Tk) -> None:
+    window.geometry("900x400")
+    form = FormLayout(window)
+    form.place(x=0, y=0, width=300, height=300)
+    entry = form.add("The name that is printed on the card you pay with", tk.Entry(form, width=10))
+    settle(window)
+    label = form.row_of(entry).label
+    wrapped = label.winfo_height()
+    form.place_configure(width=800)
+    settle(window)
+    assert label.winfo_height() < wrapped and label.winfo_width() > 260
+
+
 # -- anchor --------------------------------------------------------------------------------------------
 
 

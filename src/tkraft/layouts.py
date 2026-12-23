@@ -176,7 +176,8 @@ class _Layout(tk.Frame):
         """Arrange now. Needed only to read positions before Tk is idle, or after a change no event reports."""
         self._pending = False
         self.update_idletasks()
-        self._arrange()
+        if look.alive(self):  # a callback run just now may have destroyed the container
+            self._arrange()
 
     def _resized(self, event: tk.Event) -> None:
         if event.widget is self and (event.width, event.height) != self._size:
@@ -330,8 +331,19 @@ class _Gridded(_Layout):
 
     def refresh(self) -> None:
         super().refresh()
+        if not look.alive(self):
+            return
         self.update_idletasks()
-        self._fit_height()
+        if look.alive(self):
+            self._fit_height()
+
+    def destroy(self) -> None:
+        # a child's <Map> can destroy the container while grid is still placing the children, and Tk may then crash.
+        # Taking the children out of grid first stops that.
+        if look.alive(self._inner):
+            for child in self._inner.grid_slaves():
+                child.grid_forget()
+        super().destroy()
 
     def _width_now(self, wanted: int) -> int:
         return self.winfo_width() if self.winfo_ismapped() and self.winfo_width() > 1 else wanted
@@ -594,12 +606,19 @@ class FormLayout(look.StateOption, _Gridded):
         gap = look.px(self, self._gap)
         mark = max((row.mark.winfo_reqwidth() for row in fields if row.required), default=0)  # type: ignore[union-attr]
         space = look.px(self, self._label_gap) + (mark + 2 if mark else 0)
+        for row in fields:
+            row.label.configure(wraplength=0)  # measure each label on one line
         names = max((row.label.winfo_reqwidth() for row in fields), default=0)
         wide = max((row.field.winfo_reqwidth() for row in fields), default=0)  # type: ignore[union-attr]
         wanted = self._width or max(1, names + space + wide)
         width = self._width_now(wanted)
         self.narrow = width < look.px(self, self._narrow_below)
         column = 0 if self.narrow else 1
+        # long labels wrap: beside a field they get half the width, or more when the widest field leaves it free
+        cap = max(1, width if self.narrow else (width - space) // 2, 0 if self.narrow else width - space - wide)
+        for row in fields:
+            row.label.configure(wraplength=cap)
+        names = min(names, cap)
         room = max(1, width if self.narrow else width - names - space)
         self._inner.columnconfigure(0, weight=int(self.narrow))
         self._inner.columnconfigure(1, weight=int(not self.narrow))
