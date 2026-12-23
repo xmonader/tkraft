@@ -186,6 +186,51 @@ def test_info_bar_refuses_bad_values(screen: tk.Tk) -> None:
         InfoBar(screen, "x").respond("nope")
 
 
+def test_info_bar_takes_the_keyboard_with_it_when_it_hides(screen: tk.Tk) -> None:
+    got: list[str] = []
+    bar = show(InfoBar(screen, "m", actions=["Retry"], on_response=got.append), fill="x")
+    for button, hide, said in ((bar.close_button, lambda: key(bar.close_button, "Escape"), ["close"]),
+                               (bar.action_buttons["Retry"], bar.hide, [])):
+        bar.show()
+        button.focus_force()
+        button.update()
+        got.clear()
+        hide()
+        screen.update()
+        focus = screen.focus_get()
+        assert not bar.shown and focus is screen
+        focus.event_generate("<KeyPress-space>")
+        focus.event_generate("<KeyRelease-space>")
+        screen.update()
+        assert got == said
+
+
+def test_info_bar_on_a_grid_page_asks_to_be_gridded_first(screen: tk.Tk) -> None:
+    tk.Label(screen, text="page").grid(row=1)
+    bar = InfoBar(screen, "m")
+    with pytest.raises(ValueError, match="grid the bar first"):
+        bar.show()
+    assert not bar.shown
+    bar.grid(row=0, sticky="ew")
+    bar.hide()
+    bar.show()
+    assert bar.shown and bar.grid_info()["row"] == 0
+
+
+@pytest.mark.parametrize("manager", ["pack", "place"])
+def test_info_bar_goes_to_the_top_when_the_frame_it_was_in_is_gone(screen: tk.Tk, manager: str) -> None:
+    page = show(tk.Label(screen, text="page"))
+    frame = show(tk.Frame(screen, width=300, height=100))
+    bar = InfoBar(screen, "m")
+    getattr(bar, manager)(in_=frame)
+    screen.update()
+    bar.hide()
+    frame.destroy()
+    bar.show()
+    screen.update()
+    assert screen.pack_slaves() == [bar, page] and bar.winfo_ismapped()
+
+
 def test_modern_info_bar_is_tinted_by_its_kind(screen: tk.Tk) -> None:
     p = attach(screen, "modern")
     bar = show(InfoBar(screen, "x", kind="danger"), fill="x")
@@ -554,6 +599,31 @@ def test_flyout_goes_with_its_control(screen: tk.Tk) -> None:
     owner.destroy()
     screen.update()
     assert not made.winfo_exists()
+
+
+def test_open_flyout_tells_when_its_control_is_destroyed(screen: tk.Tk) -> None:
+    told: list[str] = []
+    owner, made, _entry = flyout(screen, on_close=lambda: told.append("callback"))
+    made.bind("<<Closed>>", lambda _event: told.append("event"))
+    made.open()
+    made.update()
+    owner.destroy()
+    screen.update()
+    assert sorted(told) == ["callback", "event"] and not made.winfo_exists()
+    told.clear()
+    failed: list[BaseException] = []
+    report = screen.report_callback_exception
+    screen.report_callback_exception = lambda _kind, error, _trace: failed.append(error)  # type: ignore[method-assign,assignment]
+    owner, made, _entry = flyout(screen, on_close=lambda: int("no"))
+    made.open()
+    made.update()
+    owner.destroy()
+    screen.report_callback_exception = report  # type: ignore[method-assign]
+    assert [type(error) for error in failed] == [ValueError] and not owner.winfo_exists()
+    owner, made, _entry = flyout(screen, on_close=lambda: told.append("callback"))
+    owner.destroy()  # it was never open: nothing to tell
+    screen.update()
+    assert told == []
 
 
 def test_disabled_flyout_stays_shut(screen: tk.Tk) -> None:

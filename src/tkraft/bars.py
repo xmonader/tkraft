@@ -10,7 +10,8 @@
 ``InfoBar`` is a strip that says one thing about the page. Its action buttons and its cross deliver a response: it is
 kept in ``response``, ``<<Response>>`` is raised and ``on_response(response)`` runs. An action leaves the bar where it
 is; the cross, and Escape while the keyboard is in the bar, hide it and respond ``close``. ``hide()`` and ``show()``
-work with pack, grid and place, and ``show()`` puts a bar that was never placed at the top of its page.
+work with pack, grid and place. ``show()`` puts a bar that was never placed, or whose frame has been destroyed, at the
+top of its page with pack; on a page that uses grid it raises ``ValueError``, so grid the bar there first.
 
 ``HeaderBar`` keeps its title in the middle. When the controls leave no room there it moves the title aside, and when
 that is not enough either it cuts it with an ellipsis. Make the controls with the bar as their master.
@@ -20,11 +21,13 @@ when ``duration`` is 0 or the widget cannot be seen. Each finished change raises
 ``on_done(revealed)``. A hidden revealer keeps one pixel along the way it slides: Tk gives a frame no size of zero.
 
 ``Flyout`` is a ``Popover`` without an arrow that opens below its control, or above where the screen has no room below.
-Escape, a click elsewhere and the control going away close it, which raises ``<<Closed>>`` and runs ``on_close``.
+Escape, a click elsewhere and the control going away (hidden or destroyed) close it, which raises ``<<Closed>>`` and runs
+``on_close``.
 """
 
 from __future__ import annotations
 
+import sys
 import time
 import tkinter as tk
 from collections.abc import Callable, Sequence
@@ -120,6 +123,8 @@ class InfoBar(Drawn):
 
     def hide(self) -> None:
         manager = self.winfo_manager()
+        if manager and f"{self.tk.call('focus')}.".startswith(f"{self}."):
+            self.winfo_toplevel().focus_set()  # a hidden button would still answer Space
         if manager == "pack":
             info = dict(self.pack_info())
             slaves = info["in"].pack_slaves()
@@ -135,7 +140,11 @@ class InfoBar(Drawn):
     def show(self) -> None:
         if self.shown:
             return
+        if self._kept is not None and "in" in self._kept[1] and not look.alive(self._kept[1]["in"]):
+            self._kept = None  # the frame it was in is gone
         if self._kept is None:
+            if self.master.grid_slaves():
+                raise ValueError("InfoBar cannot choose a row on a page that uses grid: grid the bar first")
             packed = self.master.pack_slaves()
             self.pack(side="top", fill="x", **({"before": packed[0]} if packed else {}))
             return
@@ -467,6 +476,16 @@ class Flyout(Popover):
         super().close()
         if was and look.alive(self):
             self.event_generate("<<Closed>>")
+
+    def destroy(self) -> None:
+        """Close first when open. tkinter destroys a child through this method before its master, while the window can
+        still raise ``<<Closed>>``; Tk drops an event sent from ``<Destroy>``."""
+        if self.is_open:
+            try:
+                self.close()
+            except Exception:  # raised by on_close: report it, or the control would be left half destroyed
+                self._root().report_callback_exception(*sys.exc_info())  # type: ignore[union-attr]
+        super().destroy()
 
 
 __all__ = ["Flyout", "HeaderBar", "InfoBar", "Revealer"]
