@@ -36,14 +36,14 @@ There are three styles: the modern one above, and `win95` and `beos` for program
 
 - Foundation: `theme`, `skin` (ttk styles), `paint` (smooth shapes), `look`, `ctl`, `tooltip`, `icons`, `imaging`
 - Actions: `press` (Button, IconButton), `buttons` (Switch, SplitButton, ButtonGroup, LinkLabel)
-- Input: `toggles` (Checkbox, Radio), `slider` (Slider, NumberStepper), `sliders` (RangeSlider, Dial, Rating), `fields`, `search`, `filedrop`, `input`
-- Pickers: `pickers` (dates, times, colours, long lists), `lookup`
+- Input: `toggles` (Checkbox, Radio), `slider` (Slider, NumberStepper), `sliders` (RangeSlider, Dial, Rating), `fields`, `search`, `filedrop`, `input`, `entries` (PasswordEntry, IpEntry)
+- Pickers: `pickers` (dates, times, colours, long lists), `lookup`, `daterange` (DateRangeField, DateTimeField)
 - Cards: `cards` (Card, StatCard, EmptyState, Timeline)
 - Status: `feedback` (ProgressBar, ProgressRing, Alert, Chip, Skeleton, Sparkline), `indicators`, `toast`
 - Navigation: `navigation` (Sidebar, Toolbar, Stepper, Pagination, Drawer, CommandPalette, PopupMenu)
 - Windows: `window` (AppWindow, MenuBar, StatusBar, SplashScreen), `docking` (DockArea), `popover` (Popover, Tour), `choosers` (ColorDialog, FontDialog)
 - Data views: `grid` (with frozen columns, groups, totals and CSV), `agenda` (a calendar of events), `tree`, `tiles`, `duallist`, `propgrid`, `table`, `records`, `model`, `bind`, `value`, `validate`, `cells`
-- Containers: `pages`, `panes`, `scroll`
+- Containers: `pages`, `panes`, `scroll`, `layouts` (FlowPanel, UniformGrid, FormLayout, anchor), `bars` (InfoBar, HeaderBar, Revealer, Flyout)
 - Display: `shapes`, `chart` (14 kinds, zoom, SVG), `markdown`, `imageview`, `carousel`
 - Editors: `codeview` (CodeEditor), `richtext` (RichTextEditor), `rich_format` (Markdown and HTML)
 - Paper: `print_layout` (Document), `printing` (PrintPreview, PrintDialog), `pdf`
