@@ -75,7 +75,7 @@ class _Marked(Pressable):
                 grow = self.px(3)
                 self.ring(left - grow, top - grow, left + size + grow, top + size + grow, p, radius + grow)
             self.round_rect(left, top, left + size, top + size, radius, fill=p["surface_alt"] if not self.enabled else p["window"] if self.held else p["surface"], relief="sunken")
-            return (p["text"] if self.enabled else p["text_disabled"]) if on else ""
+            return (look.style_colour(self, "mark", p["text"]) if self.enabled else p["text_disabled"]) if on else ""
         if not self.enabled:
             fill, edge, ink = (p["text_disabled"], p["text_disabled"], p["surface"]) if on else (p["surface_alt"], p["border"], "")
         elif on:
@@ -164,7 +164,10 @@ class Checkbox(_Marked):
         if not ink:
             return
         shape = [(0.28, 0.5), (0.72, 0.5)] if self._value is None else [(0.27, 0.52), (0.43, 0.68), (0.74, 0.35)]
-        self.stamp(paint.strokes(self, size, size, [([(x * size, y * size) for x, y in shape], max(1.6, size * 0.11), ink)]), left, top)
+        lines, thick = [shape], max(1.6, size * 0.11)
+        if self._value is not None and paint.shape_of(self).cross:  # Haiku marks a chosen box with a cross
+            lines, thick = [[(0.3, 0.3), (0.7, 0.7)], [(0.3, 0.7), (0.7, 0.3)]], max(2.0, size / 5)
+        self.stamp(paint.strokes(self, size, size, [([(x * size, y * size) for x, y in line], thick, ink) for line in lines]), left, top)
 
 
 class Radio(_Marked):

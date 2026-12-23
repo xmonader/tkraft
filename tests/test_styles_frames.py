@@ -85,13 +85,13 @@ def test_the_shared_colours_of_a_chosen_entry_and_of_a_title_read_in_both_styles
     palette = look.colours(tk_root)
     fill, ink = overlay.chosen(tk_root, palette, menu=True)
     assert fill not in (palette["accent"], palette["window"]) and ink == BLACK and reads(ink, fill), "a darker grey in a menu of BeOS"
-    assert overlay.chosen(tk_root, palette) == (palette["accent"], WHITE)
+    assert overlay.chosen(tk_root, palette) == ("#bebebe", BLACK), "and the lighter grey of a chosen row in a list"
     for active in (True, False):
         assert reads(*overlay.title_colours(tk_root, palette, active)[::-1])
     assert overlay.title_colours(tk_root, palette)[0] == YELLOW
 
 
-@pytest.mark.parametrize(("style", "chosen", "ink"), [("win95", NAVY, WHITE), ("beos", "#a2a2a2", BLACK)])
+@pytest.mark.parametrize(("style", "chosen", "ink"), [("win95", NAVY, WHITE), ("beos", "#999999", BLACK)])
 def test_a_menu_is_a_raised_grey_panel_whose_chosen_entry_has_the_selection_colour(tk_root: tk.Tk, style: str, chosen: str, ink: str) -> None:
     palette = attach(tk_root, style)
     owner = tk.Frame(tk_root, width=80, height=20)
@@ -368,7 +368,7 @@ def test_a_progress_bar_lies_in_a_trough(tk_root: tk.Tk, style: str, trough: str
     bar._shown = 0.5
     assert drawn(tk_root, bar.invalidate) == {(trough, "", "sunken")}
     done = bar.find_withtag("done")
-    assert (len(done) > 5) is blocks and len(done) >= 1 and {str(bar.itemcget(item, "fill")) for item in done} == {palette["accent"]}
+    assert (len(done) > 5) is blocks and len(done) >= 1 and {str(bar.itemcget(item, "fill")) for item in done} == {palette["accent"] if blocks else "#3296ff"}
     assert bar.winfo_height() >= look.px(tk_root, feedback.CLASSIC_BAR)
     right = max(bar.coords(item)[2] for item in done)
     assert abs(right - bar.winfo_width() / 2) <= look.px(tk_root, 12), "half of the trough is filled"

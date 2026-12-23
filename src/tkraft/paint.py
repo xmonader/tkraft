@@ -55,6 +55,14 @@ class Shape:
     raised: tuple[Ring, ...] = ()
     sunken: tuple[Ring, ...] = ()
     pressed: tuple[Ring, ...] = ()
+    shades: tuple[tuple[str, float, float], ...] = ()  # relief, tint at the top, tint at the bottom: the face runs from one to the other
+    focus: RGB | None = None  # the line around what has the keyboard; None: the accent colour
+    main: RGB | None = None  # the line around the main button; None: the text colour
+    mark: RGB | None = None  # a tick or a dot; None: the text colour
+    cross: bool = False  # a chosen check box has a cross where the others have a tick
+    bar: RGB | None = None  # the filled part of a progress bar; None: the accent colour
+    chosen: RGB | None = None  # a chosen row, with the text colour on it; None: the accent colour with its text
+    chosen_menu: RGB | None = None  # the same for the entry of a menu
 
     @property
     def classic(self) -> bool:
@@ -63,12 +71,30 @@ class Shape:
 
 
 _WHITE, _BLACK, _LIGHT, _GREY = (255, 255, 255), (0, 0, 0), (223, 223, 223), (128, 128, 128)
-_EDGE, _SHADE = (96, 96, 96), (152, 152, 152)  # the dark line around a BeOS control, and the shaded side inside it
 MODERN = Shape()
 WIN95 = Shape("win95", 0, False, raised=((_WHITE, _BLACK), (_LIGHT, _GREY)), sunken=((_GREY, _WHITE), (_BLACK, _LIGHT)),
               pressed=((_BLACK, _BLACK), (_GREY, _GREY)))
-BEOS = Shape("beos", 3, False, raised=((_EDGE, _EDGE), (_WHITE, _SHADE)), sunken=((_SHADE, _WHITE), (_EDGE, _EDGE)),
-             pressed=((_EDGE, _EDGE), (_SHADE, _WHITE)))
+
+
+def tint(colour: RGB, amount: float) -> RGB:
+    """Haiku's ``tint_color``: below 1 the colour goes towards white, above 1 towards black, and 1 leaves it."""
+    if amount < 1:
+        return tuple(int(255 - (255 - part) * amount) for part in colour)  # type: ignore[return-value]
+    return tuple(int(part * (2 - amount)) for part in colour)  # type: ignore[return-value]
+
+
+# The numbers of Haiku's own drawing code (HaikuControlLook.cpp, InterfaceDefs.cpp) on its grey of 216. A control has, from the
+# outside in: a faint edge that lies in, a frame of middle grey, and a bevel; its face is lighter at the top than at the bottom.
+_PANEL = (216, 216, 216)
+_RECESS = (tint(_PANEL, 1.0735), tint(_PANEL, 0.59))
+_FRAME = (tint(_PANEL, 1.35), tint(_PANEL, 1.485))
+BEOS = Shape(
+    "beos", 3, False,
+    raised=(_RECESS, _FRAME, (tint(_PANEL, 0.2), tint(_PANEL, 1.105))),
+    sunken=(_RECESS, (tint(_PANEL, 1.40), tint(_PANEL, 1.38))),
+    pressed=(_RECESS, _FRAME, (tint(_PANEL, 1.17), tint(_PANEL, 1.17))),
+    shades=(("raised", 0.6, 1.01), ("pressed", 1.2, 1.1)),
+    focus=(0, 0, 229), main=(172, 172, 172), mark=(27, 82, 140), cross=True, bar=(50, 150, 255), chosen=(190, 190, 190), chosen_menu=(153, 153, 153))
 SHAPES = {shape.name: shape for shape in (MODERN, WIN95, BEOS)}
 
 
@@ -173,6 +199,7 @@ def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RG
             radius = min(radius, (shape.corner or 0) * unit)
         shade = 0.0
         rings = getattr(shape, relief) if relief else ()
+    shades = next(((top, bottom) for name, top, bottom in shape.shades if name == relief), None) if fill is not None else None
     half_w, half_h, drop = width / 2, height / 2, shadow / 4
     band = border_width if border is not None else 0.0
     if rings:
@@ -180,20 +207,29 @@ def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RG
         band = float(plain + len(rings) * unit)
     base = fill or border or (0, 0, 0)
 
+    def face(row: int) -> RGB | None:
+        """The fill in this row: a style may shade it from the top to the bottom."""
+        if shades is None or fill is None:
+            return fill
+        share = min(1.0, max(0.0, (row - pad) / max(1, height - 1)))
+        return tint(fill, shades[0] + (shades[1] - shades[0]) * share)
+
     def at(column: int, row: int) -> bytes:
         x, y = column + 0.5 - full_w / 2, row + 0.5 - full_h / 2
         square = (corners == "left" and x > 0) or (corners == "right" and x < 0) or (corners == "top" and y > 0) or (corners == "bottom" and y < 0)
         edge = _rounded(x, y, half_w, half_h, 0 if square else radius)
         if edge < -band - 1:
-            return solid
+            return solid if shades is None else _pixel(face(row), 1.0)  # type: ignore[arg-type]
         outer, inner = _clamp(0.5 - edge), _clamp(0.5 - edge - band)
         if rings:
             left, top = column - pad, row - pad
             lit, dim = min(left, top), min(width - 1 - left, height - 1 - top)  # where they meet, the dim side wins
             depth = min(lit, dim)
+            if radius and not circle:  # the lines follow the rounded corner
+                depth = int(max(0.0, -edge))
             if circle:  # the lines follow the curve, lit on the upper left half
                 depth, lit, dim = int(max(0.0, -edge - 0.25)), 0, int(left + top < width)
-            tone = border if depth < plain else rings[(depth - plain) // unit][dim <= lit] if depth < band else fill
+            tone = border if depth < plain else rings[(depth - plain) // unit][dim <= lit] if depth < band else face(row)
             return _pixel(tone, outer) if tone is not None else CLEAR
         if border is None:
             colour, alpha = base, outer if fill is not None else 0.0
@@ -223,7 +259,7 @@ def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RG
 
     rows = [line(row) for row in range(end)]
     if full_h > 2 * end:
-        rows += [line(full_h // 2)] * (full_h - 2 * end)
+        rows += [line(row) for row in range(end, full_h - end)] if shades else [line(full_h // 2)] * (full_h - 2 * end)
     if shadow or rings or corners in ("top", "bottom"):
         rows += [line(row) for row in range(full_h - end, full_h)]
     else:
@@ -475,6 +511,9 @@ def _toggle(size: int, gap: int, kind: str, inside: RGB, edge: RGB, border_width
         thick = max(1.5, size * 0.12)
         if kind == "radio":
             _stroke(cover, [(size / 2, size / 2)], size * 0.42, size, size)
+        elif shape.cross and not mixed:
+            for line in ([(size * 0.28, size * 0.28), (size * 0.72, size * 0.72)], [(size * 0.28, size * 0.72), (size * 0.72, size * 0.28)]):
+                _stroke(cover, line, max(2.0, size / 5), size, size)
         elif mixed:
             _stroke(cover, [(size * 0.28, size / 2), (size * 0.72, size / 2)], thick, size, size)
         else:
@@ -533,4 +572,4 @@ def underline_png(widget: tk.Misc, width: int, height: int, thickness: int, colo
 
 
 __all__ = ["BEOS", "MODERN", "SHAPES", "WIN95", "Shape", "box", "box_png", "disc", "outside_disc", "png", "polygon", "rgb", "ring", "shadow_pad",
-           "shape_of", "strokes", "strokes_png"]
+           "shape_of", "strokes", "strokes_png", "tint"]

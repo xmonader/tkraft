@@ -68,7 +68,8 @@ def test_a_check_box_is_a_white_box_that_lies_in_with_a_dark_tick(tk_root: tk.Tk
     p = attach(tk_root, style)
     box, off = show(toggles.Checkbox(tk_root, "Newsletter", checked=True)), show(toggles.Checkbox(tk_root, "Off", checked=True, state="disabled"))
     assert boxes(tk_root, box) == {(p["surface"], "", "sunken")}, "no fill in the accent colour"
-    assert inks(tk_root, box) == {p["text"]} and readable(p["text"], p["surface"])
+    mark = look.style_colour(tk_root, "mark", p["text"])
+    assert mark == {"win95": "#000000", "beos": "#1b528c"}[style] and inks(tk_root, box) == {mark} and readable(mark, p["surface"])
     box.event_generate("<Enter>")
     assert boxes(tk_root, box) == {(p["surface"], "", "sunken")}, "nothing lights up under the pointer"
     box.event_generate("<ButtonPress-1>", x=8, y=8)
@@ -87,9 +88,9 @@ def test_a_radio_button_is_a_circle_that_lies_in_with_a_dark_dot(tk_root: tk.Tk,
     drawn = [key for key in keys(tk_root, team.redraw) if key[0] == "box"]
     well = next(key for key in drawn if key[-3] == "sunken")
     assert (well[1], well[2], well[3], well[4]) == (side, side, side / 2, p["surface"]), "a circle stays a circle"
-    assert any(key[4] == p["text"] and key[1] < side for key in drawn), "the dot"
+    assert any(key[4] == look.style_colour(tk_root, "mark", p["text"]) and key[1] < side for key in drawn), "the dot"
     assert not any(key[4] == p["text"] for key in keys(tk_root, free.redraw) if key[0] == "box")
-    assert p["accent"] not in {key[4] for key in drawn}
+    assert style == "beos" or p["accent"] not in {key[4] for key in drawn}, "the dark blue of BeOS is the mark itself"
 
 
 @pytest.mark.parametrize("style", STYLES)
@@ -181,7 +182,8 @@ def test_a_number_stepper_is_a_field_that_lies_in_with_two_small_raised_buttons(
     assert (p["window"], "", "pressed") not in boxes(tk_root, stepper)
     stepper.focus_force()
     tk_root.update()
-    assert (p["surface"], p["accent"], "sunken") in boxes(tk_root, stepper), "the line of the focus goes around the edge"
+    focus = {"win95": p["accent"], "beos": "#0000e5"}[style]
+    assert (p["surface"], focus, "sunken") in boxes(tk_root, stepper), "the line of the focus goes around the edge"
 
 
 @pytest.mark.parametrize("style", STYLES)

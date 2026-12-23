@@ -93,18 +93,20 @@ WIN95 = {
     "success": "#005200",
     "warning": "#5e4600",
 }
+# Haiku's default colours (InterfaceDefs.cpp): the panel grey of 216, the document white, the grey of a chosen row, the
+# dark blue of a mark, the yellow of a window's tab. A chosen row is grey with black text; see ``paint.BEOS`` for the rest.
 BEOS = {
     "window": "#d8d8d8",
     "surface": "#ffffff",
-    "surface_alt": "#c8c8c8",
+    "surface_alt": "#bebebe",
     "hover": "#e8e8e8",
     "text": "#000000",
-    "text_muted": "#484848",
-    "text_disabled": "#8c8c8c",
-    "border": "#989898",
-    "accent": "#4d5aa8",  # the blue of a chosen menu entry, darkened until white text reads on it
-    "accent_hover": "#3f4a90",
-    "accent_soft": "#ffcb00",  # the yellow of a window's tab
+    "text_muted": "#505050",
+    "text_disabled": "#808080",
+    "border": "#acacac",
+    "accent": "#1b528c",
+    "accent_hover": "#3366bb",
+    "accent_soft": "#ffcb00",
     "accent_text": "#ffffff",
     "danger": "#b01818",
     "success": "#125c22",

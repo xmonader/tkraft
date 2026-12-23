@@ -55,12 +55,12 @@ def test_a_chosen_row_is_tinted_in_the_modern_style_and_filled_in_a_classic_one(
     assert look.lit(tk_root, palette) == WHITE, "nothing lights up under the pointer"
     kit.set_style("beos")
     palette = kit.palette()
-    assert look.chosen(tk_root, palette) == ("#4d5aa8", WHITE) and look.chosen(tk_root, palette, False) == ("#c8c8c8", "#000000")
+    assert look.chosen(tk_root, palette) == look.chosen(tk_root, palette, False) == ("#bebebe", "#000000"), "one grey, with or without the keyboard"
     assert look.lit(tk_root, palette) == "#e8e8e8"
     assert all(reads(ink, back) for back, ink in (look.chosen(tk_root, palette), look.chosen(tk_root, palette, False)))
 
 
-@pytest.mark.parametrize(("style", "fill"), [("win95", NAVY), ("beos", "#4d5aa8")])
+@pytest.mark.parametrize(("style", "fill"), [("win95", NAVY), ("beos", "#bebebe")])
 def test_the_rows_of_a_classic_style_have_raised_headings_and_a_selection_that_follows_the_keyboard(tk_root: tk.Tk, style: str, fill: str) -> None:
     kit = theme.attach(tk_root, {"style": style})
     palette = kit.palette()
@@ -68,7 +68,7 @@ def test_the_rows_of_a_classic_style_have_raised_headings_and_a_selection_that_f
     assert with_keys != without
     styles = ttk.Style(tk_root)
     assert dict(styles.map(with_keys))["background"][-1] == ("selected", fill)
-    assert dict(styles.map(with_keys))["foreground"][-1] == ("selected", WHITE)
+    assert dict(styles.map(with_keys))["foreground"][-1] == ("selected", WHITE if style == "win95" else "#000000")
     grey = look.chosen(tk_root, palette, False)[0]
     assert dict(styles.map(without))["background"][-1] == ("selected", grey) and dict(styles.map(without))["foreground"][-1] == ("selected", "#000000")
     heading = str(styles.layout(f"{with_keys}.Heading"))
@@ -130,14 +130,14 @@ def test_a_tree_and_a_list_take_the_selection_colours_and_drop_the_focus_line(tk
     view.tree.selection_set(first)
     view.tree.event_generate("<FocusIn>")
     settle(tk_root)
-    assert view._row_colour(first) == "#4d5aa8"
+    assert view._row_colour(first) == "#bebebe"
     assert str(view._backing.itemcget(view._backing.find_all()[0], "fill")) == WHITE, "no line in the accent colour around the panel"
     view.tree.event_generate("<FocusOut>")
     settle(tk_root)
-    assert view._row_colour(first) == "#c8c8c8"
+    assert view._row_colour(first) == "#bebebe"
 
 
-@pytest.mark.parametrize(("style", "fill"), [("win95", NAVY), ("beos", "#4d5aa8")])
+@pytest.mark.parametrize(("style", "fill"), [("win95", NAVY), ("beos", "#bebebe")])
 def test_a_chosen_tile_is_filled_and_its_caption_reads_on_the_fill(tk_root: tk.Tk, style: str, fill: str) -> None:
     theme.attach(tk_root, {"style": style})
     view = tiles.TileView(tk_root, items=["Alice", "Bob", "Carol"])
@@ -147,7 +147,7 @@ def test_a_chosen_tile_is_filled_and_its_caption_reads_on_the_fill(tk_root: tk.T
     settle(tk_root)
     focused = view._has_focus()
     back, ink = look.chosen(view, look.colours(view), focused)
-    assert (back == fill) == focused and view._box(1, view._colours_now(), focused) == (back, "", look.px(view, 2))
+    assert (back == fill) == (focused or style == "beos") and view._box(1, view._colours_now(), focused) == (back, "", look.px(view, 2))
     assert fills(view.canvas, "text", "tile1") == [ink] and fills(view.canvas, "text", "tile0") == ["#000000"] and reads(ink, back)
     assert (back, "", "") in boxes(tk_root)
 
@@ -168,7 +168,7 @@ def week() -> tuple[list[agenda.Event], datetime.datetime]:
             agenda.Event("lunch", "Lunch", monday.replace(hour=12), monday.replace(hour=13), colour="warning")], monday
 
 
-@pytest.mark.parametrize(("style", "fill", "edge"), [("win95", NAVY, ["#808080", WHITE, "#000000", "#dfdfdf"]), ("beos", "#4d5aa8", ["#989898", WHITE, "#606060"])])
+@pytest.mark.parametrize(("style", "fill", "edge"), [("win95", NAVY, ["#808080", WHITE, "#000000", "#dfdfdf"]), ("beos", "#bebebe", ["#c8c8c8", "#e7e7e7", "#818181", "#858585"])])
 def test_a_calendar_is_a_grid_that_lies_in_with_white_events_and_a_filled_chosen_one(tk_root: tk.Tk, style: str, fill: str, edge: list[str]) -> None:
     theme.attach(tk_root, {"style": style})
     events, monday = week()
@@ -181,7 +181,7 @@ def test_a_calendar_is_a_grid_that_lies_in_with_white_events_and_a_filled_chosen
     board.redraw()
     focused = board.focused
     back, ink = look.chosen(board, board.palette, focused)
-    assert (back == fill) == focused
+    assert (back == fill) == (focused or style == "beos")
     assert sorted(set(fills(board, "rectangle", "frame"))) == sorted(set(edge)), "the edge of two tones, with no round corners"
     drawn = set(fills(board, "rectangle"))
     tints = {board.tone(colour)[number] for colour in ("", "warning") for number in (0, 1)}

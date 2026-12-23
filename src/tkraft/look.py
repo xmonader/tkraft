@@ -340,8 +340,11 @@ def themed(widget: tk.Misc, override: dict[str, str] | None) -> bool:
 def chosen(widget: tk.Misc, palette: dict[str, str], focused: bool = True) -> tuple[str, str]:
     """The background and the text colour of a chosen row or cell. The modern style tints the row and keeps the text.
     A classic style fills it with the accent colour while the view has the keyboard, and with grey while it has not."""
-    if not paint.shape_of(widget).classic:
+    shape = paint.shape_of(widget)
+    if not shape.classic:
         return palette["accent_soft"], palette["text"]
+    if shape.chosen is not None:  # one grey whether the view has the keyboard or not
+        return hex_of(shape.chosen), palette["text"]
     if focused:
         return palette["accent"], palette["accent_text"]
     grey = min(palette["window"], palette["surface_alt"], key=lambda colour: sum(paint.rgb(widget, colour)))
@@ -666,7 +669,18 @@ def field_edge(widget: tk.Misc, palette: dict[str, str], focused: bool = False, 
     """The colour and thickness of a field's outline, the same for every entry-like control."""
     if invalid:
         return palette["danger"], max(1.5, px(widget, 3) / 2)
-    return (palette["accent"], px(widget, 2)) if focused else (palette["border"], px(widget, 1))
+    return (style_colour(widget, "focus", palette["accent"]), px(widget, 2)) if focused else (palette["border"], px(widget, 1))
+
+
+def hex_of(colour: tuple[int, int, int]) -> str:
+    return "#{:02x}{:02x}{:02x}".format(*colour)
+
+
+def style_colour(widget: tk.Misc, role: str, fallback: str) -> str:
+    """The colour a style gives to ``role`` (``focus``, ``main``, ``mark``, ``bar``, ``chosen``, ``chosen_menu``; see
+    ``paint.Shape``), or ``fallback`` where the style leaves it to the palette."""
+    colour = getattr(paint.shape_of(widget), role)
+    return hex_of(colour) if colour is not None else fallback
 
 
 def unbind(widget: tk.Misc, sequence: str, identifier: str) -> None:

@@ -65,6 +65,11 @@ class Skin:
     def classic(self) -> bool:
         return bool(self.theme.shape.classic)
 
+    def role(self, name: str, fallback: str) -> str:
+        """The colour the style gives to a role (see ``paint.Shape``), or ``fallback``."""
+        colour = getattr(self.theme.shape, name)
+        return "#{:02x}{:02x}{:02x}".format(*colour) if colour is not None else fallback
+
     @property
     def unit(self) -> int:
         """The thickness of one line of a classic edge."""
@@ -105,7 +110,7 @@ class Skin:
         }
         if self.classic:  # every button is a grey one that stands out; the main one has a dark line around it
             face = disabled = p["window"]
-            kinds = {"": (face, face, face, "", p["text"]), "Accent": (face, face, face, p["text"], p["text"]),
+            kinds = {"": (face, face, face, "", p["text"]), "Accent": (face, face, face, self.role("main", p["text"]), p["text"]),
                      "Danger": (face, face, face, "", p["danger"]), "Soft": (face, face, face, "", p["accent"]), "Ghost": ("", face, face, "", p["text"])}
         for kind, (fill, hover, pressed, border, text) in kinds.items():
             key = kind or "Plain"
@@ -115,7 +120,7 @@ class Skin:
             over = self._box(f"{key}.hover", RADIUS, hover, border, line, relief="raised")
             down = self._box(f"{key}.pressed", RADIUS, pressed, border, line, relief="pressed")
             off = self._box(f"{key}.disabled", RADIUS, disabled if kind != "Ghost" else "", relief=up)
-            ring = p["accent"] if kind != "Accent" and not self.classic else p["text"]
+            ring = p["accent"] if kind != "Accent" and not self.classic else self.role("focus", p["text"])
             focus = self._box(f"{key}.focus", RADIUS, fill, ring, 2, relief="raised")
             focus_over = self._box(f"{key}.focushover", RADIUS, hover, ring, 2, relief="raised")
             self._element(
@@ -140,7 +145,7 @@ class Skin:
         p, px, style = self.theme.palette(), self.theme.px, self.style
         normal = self._box("field.normal", RADIUS, p["surface"], p["border"], relief="sunken")
         over = self._box("field.hover", RADIUS, p["surface"], self.theme.blend(p["border"], p["text_muted"], 0.45), relief="sunken")
-        focus = self._box("field.focus", RADIUS, p["surface"], p["accent"], 2, relief="sunken")
+        focus = self._box("field.focus", RADIUS, p["surface"], self.role("focus", p["accent"]), 2, relief="sunken")
         wrong = self._box("field.invalid", RADIUS, p["surface"], p["danger"], 1.5, relief="sunken")
         off = self._box("field.disabled", RADIUS, p["surface_alt"], p["border"], relief="sunken")
         states = (("disabled", off), ("invalid", wrong), ("focus", focus), ("readonly", off), ("active", over))
@@ -186,7 +191,7 @@ class Skin:
 
             on, tick = p["accent"], p["accent_text"]
             if self.classic:  # a white box that lies in, with a dark mark
-                on, tick = p["surface"], p["text"]
+                on, tick = p["surface"], self.role("mark", p["text"])
             normal = make("off", p["surface"], soft)
             self._element(
                 f"{kind}.indicator", normal,
@@ -208,7 +213,7 @@ class Skin:
         p, px, style = self.theme.palette(), self.theme.px, self.style
         thick = px(8)
         track = self._box("bar.track", 4, p["surface_alt"], middle=24, relief="sunken")
-        fill = self._box("bar.fill", 4, p["accent"], middle=24)
+        fill = self._box("bar.fill", 4, self.role("bar", p["accent"]), middle=24)
         self._element("Round.trough", track, border=px(4), size=(thick, thick))
         self._element("Round.pbar", fill, border=px(4), size=(thick, thick))
         for way, sticky in (("Horizontal", "nsw"), ("Vertical", "ews")):
@@ -313,6 +318,8 @@ class Skin:
         style.layout("Treeview", [("Treeview.treearea", {"sticky": "nsew"})])
         style.configure("Treeview", background=p["surface"], fieldbackground=p["surface"], foreground=p["text"], rowheight=row, borderwidth=0)
         chosen, on_chosen = (p["accent"], p["accent_text"]) if self.classic else (p["accent_soft"], p["text"])  # as the drawn lists do
+        if self.theme.shape.chosen is not None:
+            chosen, on_chosen = self.role("chosen", chosen), p["text"]
         style.map("Treeview", background=[("selected", chosen)], foreground=[("disabled", p["text_disabled"]), ("selected", on_chosen)])
         style.configure("Treeview.Heading", background=p["surface"], foreground=p["text_muted"], font="TkHeadingFont", relief="flat",
                         padding=(px(8), px(7)), borderwidth=0, bordercolor=p["surface"], lightcolor=p["surface"], darkcolor=p["surface"])

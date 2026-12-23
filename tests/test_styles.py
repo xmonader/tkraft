@@ -65,7 +65,22 @@ def test_a_circle_stays_a_circle_and_beos_keeps_a_small_round_corner(tk_root: tk
     disc = pixels(tk_root, paint.box_png(20, 20, 10, GREY, relief="raised", shape=paint.WIN95))
     assert disc(0, 0) is None and disc(10, 0) == WHITE and disc(10, -1) == BLACK and disc(10, 10) == GREY
     beos = pixels(tk_root, paint.box_png(30, 20, 8, GREY, relief="raised", shape=paint.BEOS))
-    assert beos(0, 0) is None and beos(3, 0) == (96, 96, 96) and beos(15, 1) == WHITE and beos(15, -2) == (152, 152, 152)
+    assert beos(0, 0) is None and beos(15, 0) == (200, 200, 200) and beos(15, 1) == (140, 140, 140) and beos(15, 2) == (247, 247, 247)
+    assert beos(15, -1) == (231, 231, 231) and beos(15, -2) == (111, 111, 111) and beos(15, -3) == (193, 193, 193)
+
+
+def test_the_face_of_a_beos_button_is_lighter_at_the_top_and_a_pressed_one_is_darker(tk_root: tk.Tk) -> None:
+    panel = (216, 216, 216)
+    assert paint.tint(panel, 1.147) == (184, 184, 184) and paint.tint(panel, 0.385) == (239, 239, 239) and paint.tint(panel, 1) == panel
+    up = pixels(tk_root, paint.box_png(60, 24, 8, panel, relief="raised", shape=paint.BEOS))
+    rows = [up(30, row)[0] for row in range(3, 21)]
+    assert rows == sorted(rows, reverse=True) and panel[0] < rows[0] <= paint.tint(panel, 0.6)[0] and panel[0] <= rows[-1] < rows[0] - 8
+    down = pixels(tk_root, paint.box_png(60, 24, 8, panel, relief="pressed", shape=paint.BEOS))
+    assert all(down(30, row)[0] < panel[0] for row in range(3, 21)), "a held button is darker than the panel all the way"
+    flat = pixels(tk_root, paint.box_png(60, 24, 8, panel, relief="raised", shape=paint.WIN95))
+    assert {flat(30, row) for row in range(3, 21)} == {panel}, "Windows 95 has one grey from top to bottom"
+    well = pixels(tk_root, paint.box_png(60, 24, 8, (255, 255, 255), relief="sunken", shape=paint.BEOS))
+    assert {well(30, row) for row in range(3, 21)} == {(255, 255, 255)}, "a field stays white"
     assert pixels(tk_root, paint.box_png(30, 20, 8, GREY, shape=paint.BEOS))(8, 0) == GREY, "the corner is cut back to three pixels"
 
 
@@ -87,7 +102,7 @@ def test_an_unknown_style_is_refused_by_name(tk_root: tk.Tk) -> None:
     assert kit.style == "modern"
 
 
-@pytest.mark.parametrize(("style", "window", "accent"), [("win95", "#c0c0c0", "#000080"), ("beos", "#d8d8d8", "#4d5aa8")])
+@pytest.mark.parametrize(("style", "window", "accent"), [("win95", "#c0c0c0", "#000080"), ("beos", "#d8d8d8", "#1b528c")])
 def test_a_classic_style_has_its_colours_and_one_appearance(tk_root: tk.Tk, style: str, window: str, accent: str) -> None:
     kit = theme.attach(tk_root, {"style": style, "mode": "dark", "colors": {"danger": {"light": "#123456"}}})
     assert (kit.style, kit.appearance, kit.mode) == (style, "light", "dark")
@@ -181,4 +196,4 @@ def test_a_chosen_row_of_a_ttk_tree_has_the_selection_colours_of_the_style(tk_ro
     kit.set_style("win95")
     assert chosen() == ("#000080", "#ffffff")
     kit.set_style("beos")
-    assert chosen() == ("#4d5aa8", "#ffffff")
+    assert chosen() == ("#bebebe", "#000000"), "Haiku: a grey row with black text"

@@ -183,7 +183,7 @@ class ProgressBar(_Progress):
             if self.indeterminate:
                 part = time.monotonic() / self.PASS_S % 1.0 if self.enabled else 0.0
                 done = (end * 1.3 * part - end * 0.3, end * 1.3 * part) if self.enabled else (0.0, 0.0)
-            self._classic_bar(top, end, thick, *done, fill, palette)
+            self._classic_bar(top, end, thick, *done, look.style_colour(self, "bar", fill) if self.enabled else fill, palette)
             return
         pill(self, 0, top, end, top + thick, track)
         if self.indeterminate:

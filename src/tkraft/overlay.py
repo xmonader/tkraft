@@ -44,8 +44,10 @@ def classic(widget: tk.Misc) -> bool:
 def chosen(widget: tk.Misc, palette: dict[str, str], menu: bool = False) -> tuple[str, str]:
     """The fill and the text colour of the chosen entry of a list in a classic style: the selection colour and the
     text that goes on it. The entry of a ``menu`` of BeOS is black on a darker grey."""
-    if menu and paint.shape_of(widget).name == "beos":
-        return look.blend(widget, palette["window"], palette["text"], 0.25), palette["text"]
+    shape = paint.shape_of(widget)
+    grey = shape.chosen_menu if menu else shape.chosen
+    if grey is not None:
+        return look.hex_of(grey), palette["text"]
     return palette["accent"], palette["accent_text"]
 
 

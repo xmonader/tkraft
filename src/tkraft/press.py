@@ -369,7 +369,8 @@ class _Push(Pressable):
         p, down = palette, self.held != "" and self.held == self.hot
         if self.classic:  # every button is a grey one; the kind shows in the text and in the line around the main one
             ink = {"danger": p["danger"], "soft": p["accent"]}.get(kind, p["text"]) if self.enabled else p["text_disabled"]
-            return "" if kind == "ghost" and not self.hot else p["window"], p["text"] if kind == "accent" and self.enabled else "", ink
+            main = look.style_colour(self, "main", p["text"]) if kind == "accent" and self.enabled else ""
+            return "" if kind == "ghost" and not self.hot else p["window"], main, ink
         if not self.enabled:
             fill = "" if kind == "ghost" else look.blend(self, p["surface_alt"], self.backdrop(), 0.4)
             return fill, p["border"] if kind == "default" else "", p["text_disabled"]
@@ -395,7 +396,7 @@ class _Push(Pressable):
             return ink
         solid = kind in ("accent", "danger") and not self.classic
         if self.ringed and not solid:
-            outline = palette["text" if self.classic else "accent"]
+            outline = look.style_colour(self, "focus", palette["text"]) if self.classic else palette["accent"]
         if fill or outline:
             relief = "pressed" if self.held != "" and self.held == self.hot else "raised"
             self.round_rect(0, 0, width, height, radius, fill=fill, outline=outline, width=self.px(2 if self.ringed else 1),

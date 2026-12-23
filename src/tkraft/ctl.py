@@ -260,7 +260,7 @@ class Control(look.Watchable, tk.Canvas):
     def ring(self, left: float, top: float, right: float, bottom: float, palette: dict[str, str], radius: float = 4) -> None:
         """The focus ring: two pixels of the accent colour around the given box, when focused."""
         if self._focused and self.enabled and self.focusable:
-            self.round_rect(left, top, right, bottom, radius, outline=palette["accent"], width=self.px(2), tags="ring")
+            self.round_rect(left, top, right, bottom, radius, outline=look.style_colour(self, "focus", palette["accent"]), width=self.px(2), tags="ring")
 
     def chevron(self, cx: float, cy: float, colour: str, way: str = "down", size: float = 4) -> int:
         """A small open arrow pointing ``down``, ``up``, ``left`` or ``right``."""
