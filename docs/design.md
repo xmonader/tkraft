@@ -48,6 +48,31 @@ Rules for every widget in `src/tkraft`. The reference implementations are `butto
 Every interactive component shows normal, hover, pressed, focused and disabled, in light and dark. It changes
 at once when the theme does (`look.follow`), and works without an attached theme.
 
+## Styles (`theme.attach(root, {"style": ...})`, `theme.set_style`)
+
+There are three: `modern` (the default), `win95` and `beos`. A style is a palette and a `paint.Shape`. The two classic
+ones have one appearance, so `mode` rests while one of them is shown and counts again in `modern`.
+
+In a classic style `paint.box` and `Control.round_rect` change what they draw, so a control needs no code of its own for most of it:
+
+- Corners are cut back: square in `win95`, three design pixels in `beos`. A circle stays a circle.
+- A shadow is left out. Its room stays, so nothing moves.
+- A box that says what it is gets an edge of two tones. Say it with `relief`:
+  `raised` for what is pressed or dragged (a button, a handle, a tab), `sunken` for what is typed in or looked into
+  (a field, a list, the track of a bar, a card), `pressed` for a button while it is held down. The modern style ignores `relief`,
+  so it is always safe to pass.
+- With a `relief`, an outline is a plain line around the two tones. Give one only when it says something (focus, the main
+  button, a wrong value): a field at rest has none.
+
+What a control decides itself, with `self.classic` (or `paint.shape_of(widget).classic`):
+
+- Colours that mean "this stands out" in the modern style. A raised thing has the face `palette["window"]` whatever its kind;
+  the kind shows in the text (`danger`, `accent`) or in a dark line around it. `press._Push.face` is the model.
+- A mark on white: a chosen check box is a white box with a dark tick, not a filled one.
+- `surface` stays the colour of what holds content (white in both classic styles), `window` the grey everything stands on.
+
+Every component must read well in all three styles. `python3 examples/showcase.py win95` (or `beos`) shows them.
+
 ## Behaviour
 
 - Everything the mouse can do, the keyboard can do. Tab reaches the control once; arrows move inside it.

@@ -16,6 +16,10 @@ blanks an image once Python has dropped the last reference to it.
 
 A shadow needs room around the box: the picture of ``box(w, h, shadow=s)`` is ``shadow_pad(s)``
 pixels larger on every side.
+
+A style changes how every box is drawn (``Shape``): Windows 95 and BeOS have square or nearly square corners,
+no shadows, and edges of two tones. A caller says what a box is with ``relief``: ``raised`` for something to press,
+``sunken`` for something to type in or look into, ``pressed`` while it is held down. The modern style ignores it.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import tkinter as tk
 import zlib
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
@@ -35,6 +40,47 @@ LARGEST = 32_000  # X11 ends the program when a picture has a side of 32768 or m
 CLEAR = b"\x00\x00\x00\x00"
 Point = tuple[float, float]
 RGB = tuple[int, int, int]
+Ring = tuple[RGB | None, RGB | None]  # one line of an edge: its colour at the top and left, and at the bottom and right
+RELIEFS = ("", "raised", "sunken", "pressed")
+
+
+@dataclass(frozen=True)
+class Shape:
+    """How a style draws its boxes. ``corner`` is the most a corner is rounded, in design pixels (None: as the caller asks).
+    ``raised``, ``sunken`` and ``pressed`` are the lines of an edge from the outside in."""
+
+    name: str = "modern"
+    corner: float | None = None
+    shadows: bool = True
+    raised: tuple[Ring, ...] = ()
+    sunken: tuple[Ring, ...] = ()
+    pressed: tuple[Ring, ...] = ()
+
+    @property
+    def classic(self) -> bool:
+        """Whether the edges have two tones, as on the desktops of the 1990s."""
+        return self.corner is not None
+
+
+_WHITE, _BLACK, _LIGHT, _GREY = (255, 255, 255), (0, 0, 0), (223, 223, 223), (128, 128, 128)
+_EDGE, _SHADE = (96, 96, 96), (152, 152, 152)  # the dark line around a BeOS control, and the shaded side inside it
+MODERN = Shape()
+WIN95 = Shape("win95", 0, False, raised=((_WHITE, _BLACK), (_LIGHT, _GREY)), sunken=((_GREY, _WHITE), (_BLACK, _LIGHT)),
+              pressed=((_BLACK, _BLACK), (_GREY, _GREY)))
+BEOS = Shape("beos", 3, False, raised=((_EDGE, _EDGE), (_WHITE, _SHADE)), sunken=((_SHADE, _WHITE), (_EDGE, _EDGE)),
+             pressed=((_EDGE, _EDGE), (_SHADE, _WHITE)))
+SHAPES = {shape.name: shape for shape in (MODERN, WIN95, BEOS)}
+
+
+def shape_of(widget: tk.Misc) -> Shape:
+    """The shape of the style of the widget's application; the theme sets it."""
+    return widget._root().__dict__.get("_tkrad_shape", MODERN)
+
+
+def unit_of(widget: tk.Misc) -> int:
+    """How many pixels one line of an edge is thick on this display."""
+    theme = widget._root().__dict__.get("_tkrad_theme")
+    return max(1, round(theme.scale)) if theme is not None else 1
 
 
 # -- pixels to image --------------------------------------------------------------------------------
@@ -113,14 +159,25 @@ def _rounded(x: float, y: float, half_w: float, half_h: float, radius: float) ->
 
 @lru_cache(maxsize=512)
 def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RGB | None = None, border_width: float = 1,
-            shadow: int = 0, shade: float = 0.16, corners: str = "all") -> bytes:
+            shadow: int = 0, shade: float = 0.16, corners: str = "all", relief: str = "", shape: Shape = MODERN, unit: int = 1) -> bytes:
     """The PNG of a rounded box. ``corners`` rounds ``all`` of them, or the ``left``, ``right``, ``top`` or
-    ``bottom`` pair only."""
+    ``bottom`` pair only. In a classic ``shape`` the corners are cut back, the shadow is left out (its room stays),
+    and ``relief`` gives the box an edge of two tones inside its border, each line ``unit`` pixels thick."""
     pad = shadow_pad(shadow)
     full_w, full_h = width + 2 * pad, height + 2 * pad
     radius = max(0.0, min(radius, width / 2, height / 2))
+    rings: tuple[Ring, ...] = ()
+    circle = width == height and radius >= width / 2 - 0.5  # stays one in every style: a radio button, a light, a face
+    if shape.classic:
+        if not circle:
+            radius = min(radius, (shape.corner or 0) * unit)
+        shade = 0.0
+        rings = getattr(shape, relief) if relief else ()
     half_w, half_h, drop = width / 2, height / 2, shadow / 4
     band = border_width if border is not None else 0.0
+    if rings:
+        plain = round(band)  # a border is a plain line around the two tones
+        band = float(plain + len(rings) * unit)
     base = fill or border or (0, 0, 0)
 
     def at(column: int, row: int) -> bytes:
@@ -130,6 +187,14 @@ def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RG
         if edge < -band - 1:
             return solid
         outer, inner = _clamp(0.5 - edge), _clamp(0.5 - edge - band)
+        if rings:
+            left, top = column - pad, row - pad
+            lit, dim = min(left, top), min(width - 1 - left, height - 1 - top)  # where they meet, the dim side wins
+            depth = min(lit, dim)
+            if circle:  # the lines follow the curve, lit on the upper left half
+                depth, lit, dim = int(max(0.0, -edge - 0.25)), 0, int(left + top < width)
+            tone = border if depth < plain else rings[(depth - plain) // unit][dim <= lit] if depth < band else fill
+            return _pixel(tone, outer) if tone is not None else CLEAR
         if border is None:
             colour, alpha = base, outer if fill is not None else 0.0
         elif fill is None:
@@ -148,7 +213,7 @@ def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RG
     reach = math.ceil(max(radius, band)) + 1 + pad
     side, end = min(reach, full_w // 2), min(reach + math.ceil(drop), full_h // 2)
     solid = _pixel(base, 1.0) if fill is not None else CLEAR
-    mirrored = corners not in ("left", "right")
+    mirrored = corners not in ("left", "right") and not rings
 
     def line(row: int) -> bytes:
         left = [at(column, row) for column in range(side)]
@@ -159,7 +224,7 @@ def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RG
     rows = [line(row) for row in range(end)]
     if full_h > 2 * end:
         rows += [line(full_h // 2)] * (full_h - 2 * end)
-    if shadow or corners in ("top", "bottom"):
+    if shadow or rings or corners in ("top", "bottom"):
         rows += [line(row) for row in range(full_h - end, full_h)]
     else:
         rows += rows[:end][::-1]
@@ -167,12 +232,16 @@ def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RG
 
 
 def box(widget: tk.Misc, width: float, height: float, radius: float = 0, fill: str = "", border: str = "", border_width: float = 1,
-        shadow: int = 0, shade: float = 0.16, corners: str = "all") -> tk.PhotoImage:
-    """A rounded rectangle; an empty ``fill`` or ``border`` leaves that part out."""
+        shadow: int = 0, shade: float = 0.16, corners: str = "all", relief: str = "") -> tk.PhotoImage:
+    """A rounded rectangle; an empty ``fill`` or ``border`` leaves that part out. ``relief`` says what the box is
+    (``raised``, ``sunken`` or ``pressed``) for the styles that draw edges of two tones."""
     width, height = min(LARGEST, max(1, round(width))), min(LARGEST, max(1, round(height)))
-    key = ("box", width, height, round(radius, 1), fill, border, border_width, shadow, shade, corners)
+    shape = shape_of(widget)
+    unit = unit_of(widget) if shape.classic else 1
+    key = ("box", width, height, round(radius, 1), fill, border, border_width, shadow, shade, corners, relief if shape.classic else "", shape.name, unit)
     return _cached(widget, key, lambda: box_png(
-        width, height, radius, rgb(widget, fill) if fill else None, rgb(widget, border) if border else None, border_width, shadow, shade, corners))
+        width, height, radius, rgb(widget, fill) if fill else None, rgb(widget, border) if border else None, border_width, shadow, shade, corners,
+        relief, shape, unit))
 
 
 def corners(widget: tk.Misc, radius: int, fill: str, border: str, border_width: float) -> tuple[int, list[tk.PhotoImage]]:
@@ -180,7 +249,7 @@ def corners(widget: tk.Misc, radius: int, fill: str, border: str, border_width: 
     sides. With plain rectangles between them they make a box of any size without a new picture."""
     root = widget._root()
     kept: dict[tuple[Any, ...], tuple[int, list[tk.PhotoImage]]] = root.__dict__.setdefault("_tkrad_corners", {})
-    key = (radius, fill, border, border_width)
+    key = (radius, fill, border, border_width, shape_of(widget).name)
     if key not in kept:
         part = radius + math.ceil(border_width) + 1
         whole, pictures = box(widget, 2 * part, 2 * part, radius, fill, border, border_width), []
@@ -392,12 +461,15 @@ def toggle_png(widget: tk.Misc, size: int, gap: int, kind: str, fill: str, borde
     """A check box or radio button with ``gap`` clear pixels at its right. ``mark`` is the colour of the
     tick or the dot; with a leading minus sign it is the dash of a mixed check box."""
     ink = rgb(widget, mark.lstrip("-")) if mark else None
-    return _toggle(size, gap, kind, rgb(widget, fill), rgb(widget, border), border_width, ink, mark[:1] == "-")
+    shape = shape_of(widget)
+    return _toggle(size, gap, kind, rgb(widget, fill), rgb(widget, border), border_width, ink, mark[:1] == "-", shape, unit_of(widget) if shape.classic else 1)
 
 
 @lru_cache(maxsize=128)
-def _toggle(size: int, gap: int, kind: str, inside: RGB, edge: RGB, border_width: float, ink: RGB | None, mixed: bool) -> bytes:
-    radius = size / 2 if kind == "radio" else size * 0.28
+def _toggle(size: int, gap: int, kind: str, inside: RGB, edge: RGB, border_width: float, ink: RGB | None, mixed: bool,
+            shape: Shape = MODERN, unit: int = 1) -> bytes:
+    radius = size / 2 if kind == "radio" else 0.0 if shape.classic else size * 0.28
+    rings = shape.sunken if shape.classic else ()
     cover: dict[int, dict[int, float]] = {}
     if ink is not None:
         thick = max(1.5, size * 0.12)
@@ -414,6 +486,11 @@ def _toggle(size: int, gap: int, kind: str, inside: RGB, edge: RGB, border_width
             far = _rounded(column + 0.5 - size / 2, row + 0.5 - size / 2, size / 2, size / 2, radius)
             inner = _clamp(0.5 - far - border_width)
             shown = (inside, 1.0) if inner >= 1 else _over((inside, inner), (edge, _clamp(0.5 - far)))
+            if rings:  # the box lies in: the lines of its edge by their depth, shaded at the top and left
+                depth = int(max(0.0, -far - 0.25) // unit) if kind == "radio" else min(column, row, size - 1 - column, size - 1 - row) // unit
+                dim = column + row >= size if kind == "radio" else min(size - 1 - column, size - 1 - row) <= min(column, row)
+                tone = rings[depth][dim] if depth < len(rings) else None
+                shown = (tone or inside, _clamp(0.5 - far))
             part = cover.get(row, {}).get(column, 0.0)
             line.append(_pixel(*(_over((ink, part), shown) if part and ink else shown)))
         rows.append(b"".join(line) + CLEAR * gap)
@@ -455,4 +532,5 @@ def underline_png(widget: tk.Misc, width: int, height: int, thickness: int, colo
     return png(width, height, [clear] * (height - thickness) + [line] * thickness)
 
 
-__all__ = ["box", "box_png", "disc", "outside_disc", "png", "polygon", "rgb", "ring", "shadow_pad", "strokes", "strokes_png"]
+__all__ = ["BEOS", "MODERN", "SHAPES", "WIN95", "Shape", "box", "box_png", "disc", "outside_disc", "png", "polygon", "rgb", "ring", "shadow_pad",
+           "shape_of", "strokes", "strokes_png"]

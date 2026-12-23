@@ -343,6 +343,9 @@ class _Push(Pressable):
     def face(self, palette: dict[str, str], kind: str) -> tuple[str, str, str]:
         """Fill, outline and text colour for the present state."""
         p, down = palette, self.held != "" and self.held == self.hot
+        if self.classic:  # every button is a grey one; the kind shows in the text and in the line around the main one
+            ink = {"danger": p["danger"], "soft": p["accent"]}.get(kind, p["text"]) if self.enabled else p["text_disabled"]
+            return "" if kind == "ghost" and not self.hot else p["window"], p["text"] if kind == "accent" and self.enabled else "", ink
         if not self.enabled:
             fill = "" if kind == "ghost" else look.blend(self, p["surface_alt"], self.backdrop(), 0.4)
             return fill, p["border"] if kind == "default" else "", p["text_disabled"]
@@ -361,12 +364,13 @@ class _Push(Pressable):
     def draw_face(self, width: int, height: int, palette: dict[str, str], kind: str, radius: float) -> str:
         """Draw the box and its focus ring; returns the text colour."""
         fill, outline, ink = self.face(palette, kind)
-        solid = kind in ("accent", "danger")
+        solid = kind in ("accent", "danger") and not self.classic
         if self.ringed and not solid:
-            outline = palette["accent"]
+            outline = palette["text" if self.classic else "accent"]
         if fill or outline:
+            relief = "pressed" if self.held != "" and self.held == self.hot else "raised"
             self.round_rect(0, 0, width, height, radius, fill=fill, outline=outline, width=self.px(2 if self.ringed else 1),
-                            tags="ring" if self.ringed and not solid else "")
+                            tags="ring" if self.ringed and not solid else "", relief=relief if fill else "")
         if self.ringed and solid:  # an accent ring would not show on the accent colour: a line inside the edge
             inset = self.px(2)
             self.round_rect(inset, inset, width - inset, height - inset, max(1, radius - inset), outline=ink, width=max(1.5, self.px(3) / 2), tags="ring")

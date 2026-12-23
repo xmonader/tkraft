@@ -86,7 +86,7 @@ def test_the_same_shape_is_the_same_image_and_the_store_is_limited(tk_root: tk.T
     paint_store = tk_root._tkrad_paint
     for width in range(1, 60):
         paint.box(tk_root, width, 8, 2, "#123456")
-    assert ("box", 59, 8, 2, "#123456", "", 1, 0, 0.16, "all") in paint_store
+    assert ("box", 59, 8, 2, "#123456", "", 1, 0, 0.16, "all", "", "modern", 1) in paint_store
 
 
 @pytest.mark.parametrize("name", ["TButton", "Accent.TButton", "TEntry", "TCombobox", "TCheckbutton", "Horizontal.TScale", "TNotebook.Tab"])

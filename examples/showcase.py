@@ -66,6 +66,7 @@ from tkraft.print_layout import Document  # noqa: E402
 CITIES = ("Paris", "Berlin", "Lisbon", "Cairo", "Oslo", "Madrid", "Vienna")
 NAMES = ("Alice Moreau", "Bob Keller", "Carol Duarte", "Dina Hassan", "Erik Lund", "Fatima Rahal", "George Ellis", "Hana Sato", "Ivan Petrov", "Julia Weiss")
 STATES = ("Active", "Invited", "Paused")
+STYLE_NAMES = {"modern": "Modern", "win95": "Win 95", "beos": "BeOS"}
 
 
 CUSTOMER_COLUMNS = ({"key": "name", "heading": "Name"}, {"key": "city", "heading": "City"}, {"key": "orders", "heading": "Orders", "type": "int"},
@@ -126,10 +127,10 @@ def week_of_events() -> list[agenda.Event]:
 class Gallery:
     """The window: a sidebar, a bar with the page's title, and the page."""
 
-    def __init__(self, root: tk.Tk, mode: str = "system", first: str = "overview") -> None:
+    def __init__(self, root: tk.Tk, mode: str = "system", first: str = "overview", style: str = "modern") -> None:
         self.root = root
         root.title("TKraft gallery")
-        self.theme = theme.attach(root, {"mode": mode})
+        self.theme = theme.attach(root, {"mode": mode, "style": style})
         root.geometry(self.theme.size(1240, 820))
         root.minsize(self.theme.px(820), self.theme.px(560))
         self.px = self.theme.px
@@ -198,7 +199,10 @@ class Gallery:
         self.dark = buttons.Switch(bar, checked=self.theme.appearance == "dark", text="Dark")
         self.dark.pack(side="right", padx=(self.px(12), 0))
         self.dark.on_change = lambda on: self.theme.set_mode("dark" if on else "light")
-        press.Button(bar, "Search", lambda: self.palette.open(), icon="search").pack(side="right")
+        self.style = buttons.ButtonGroup(bar, list(STYLE_NAMES.values()), value=STYLE_NAMES[self.theme.style])
+        self.style.pack(side="right", padx=(0, self.px(12)))
+        self.style.on_change = self.choose_style
+        press.Button(bar, "Search", lambda: self.palette.open(), icon="search").pack(side="right", padx=(0, self.px(12)))
         self.root.bind("<Control-t>", lambda _event: self.toggle_theme())
 
     def _mute(self) -> None:
@@ -206,6 +210,13 @@ class Gallery:
 
     def toggle_theme(self) -> None:
         self.dark.value = not self.dark.value
+
+    def choose_style(self, name: str) -> None:
+        """Windows 95 and BeOS have one appearance, so the switch for dark rests while one of them is shown."""
+        style = next((key for key, text in STYLE_NAMES.items() if text == name), "")
+        if style:
+            self.theme.set_style(style)
+            self.dark.configure(state="normal" if style == "modern" else "disabled")
 
     def show(self, key: str) -> None:
         if key not in self.pages or key == self.current:
@@ -559,8 +570,9 @@ class Gallery:
 def main() -> None:
     arguments = [word.lower() for word in sys.argv[1:]]
     mode = next((word for word in arguments if word in theme.MODES), "system")
+    style = next((word for word in arguments if word in theme.STYLES), "modern")
     root = tk.Tk()
-    gallery = Gallery(root, mode)
+    gallery = Gallery(root, mode, style=style)
     for word in arguments:
         if word in gallery.pages:
             gallery.show(word)

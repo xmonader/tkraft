@@ -49,13 +49,26 @@ class Skin:
         return found
 
     def _box(self, name: str, radius: float, fill: str = "", border: str = "", border_width: float = 1, shadow: int = 0,
-             middle: int = MIDDLE, corners: str = "all") -> tk.PhotoImage:
+             middle: int = MIDDLE, corners: str = "all", relief: str = "") -> tk.PhotoImage:
+        """``relief`` is what the box is for a classic style (see ``paint``). There a border is left out unless it says
+        something: a plain line around an edge of two tones is drawn only when it is thicker than one pixel or ``relief`` is empty."""
         root, px = self.theme.root, self.theme.px
         edge = px(radius) * 2 + middle
         shade = 0.45 if self.theme.appearance == "dark" else 0.13
+        if self.classic and relief and border_width <= 1:
+            border = ""
         return self._put(name, paint.box_png(
             edge, edge, px(radius) if radius else 0, paint.rgb(root, fill) if fill else None, paint.rgb(root, border) if border else None,
-            max(1, border_width * self.theme.scale), px(shadow) if shadow else 0, shade, corners))
+            max(1, border_width * self.theme.scale), px(shadow) if shadow else 0, shade, corners, relief, self.theme.shape, self.unit))
+
+    @property
+    def classic(self) -> bool:
+        return bool(self.theme.shape.classic)
+
+    @property
+    def unit(self) -> int:
+        """The thickness of one line of a classic edge."""
+        return max(1, round(self.theme.scale))
 
     def _element(self, name: str, default: tk.PhotoImage, *states: Any, border: int, padding: Any = 0, sticky: str = "nsew",
                  size: tuple[int, int] | None = None) -> None:
@@ -90,15 +103,21 @@ class Skin:
             "Soft": (p["accent_soft"], blend(p["accent_soft"], p["accent"], 0.1), blend(p["accent_soft"], p["accent"], 0.2), "", p["accent"]),
             "Ghost": ("", p["surface_alt"], p["border"], "", p["text"]),
         }
+        if self.classic:  # every button is a grey one that stands out; the main one has a dark line around it
+            face = disabled = p["window"]
+            kinds = {"": (face, face, face, "", p["text"]), "Accent": (face, face, face, p["text"], p["text"]),
+                     "Danger": (face, face, face, "", p["danger"]), "Soft": (face, face, face, "", p["accent"]), "Ghost": ("", face, face, "", p["text"])}
         for kind, (fill, hover, pressed, border, text) in kinds.items():
             key = kind or "Plain"
-            normal = self._box(f"{key}.normal", RADIUS, fill, border)
-            over = self._box(f"{key}.hover", RADIUS, hover, border)
-            down = self._box(f"{key}.pressed", RADIUS, pressed, border)
-            off = self._box(f"{key}.disabled", RADIUS, disabled if kind != "Ghost" else "")
-            ring = p["accent"] if kind != "Accent" else p["text"]
-            focus = self._box(f"{key}.focus", RADIUS, fill, ring, 2)
-            focus_over = self._box(f"{key}.focushover", RADIUS, hover, ring, 2)
+            up = "raised" if fill else ""  # a ghost button stands out only under the pointer
+            line = 2 if self.classic and border else 1  # more than one pixel: a classic style draws it around the edge
+            normal = self._box(f"{key}.normal", RADIUS, fill, border, line, relief=up)
+            over = self._box(f"{key}.hover", RADIUS, hover, border, line, relief="raised")
+            down = self._box(f"{key}.pressed", RADIUS, pressed, border, line, relief="pressed")
+            off = self._box(f"{key}.disabled", RADIUS, disabled if kind != "Ghost" else "", relief=up)
+            ring = p["accent"] if kind != "Accent" and not self.classic else p["text"]
+            focus = self._box(f"{key}.focus", RADIUS, fill, ring, 2, relief="raised")
+            focus_over = self._box(f"{key}.focushover", RADIUS, hover, ring, 2, relief="raised")
             self._element(
                 f"{key}.button", normal, ("disabled", off), ("pressed", "!disabled", down), ("active", "focus", focus_over), ("active", over),
                 ("focus", focus), border=px(RADIUS))
@@ -119,11 +138,11 @@ class Skin:
 
     def _fields(self) -> None:
         p, px, style = self.theme.palette(), self.theme.px, self.style
-        normal = self._box("field.normal", RADIUS, p["surface"], p["border"])
-        over = self._box("field.hover", RADIUS, p["surface"], self.theme.blend(p["border"], p["text_muted"], 0.45))
-        focus = self._box("field.focus", RADIUS, p["surface"], p["accent"], 2)
-        wrong = self._box("field.invalid", RADIUS, p["surface"], p["danger"], 1.5)
-        off = self._box("field.disabled", RADIUS, p["surface_alt"], p["border"])
+        normal = self._box("field.normal", RADIUS, p["surface"], p["border"], relief="sunken")
+        over = self._box("field.hover", RADIUS, p["surface"], self.theme.blend(p["border"], p["text_muted"], 0.45), relief="sunken")
+        focus = self._box("field.focus", RADIUS, p["surface"], p["accent"], 2, relief="sunken")
+        wrong = self._box("field.invalid", RADIUS, p["surface"], p["danger"], 1.5, relief="sunken")
+        off = self._box("field.disabled", RADIUS, p["surface_alt"], p["border"], relief="sunken")
         states = (("disabled", off), ("invalid", wrong), ("focus", focus), ("readonly", off), ("active", over))
         self._element("Round.field", normal, *states, border=px(RADIUS))
         chevron = self._chevron("chevron", p["text_muted"], down=True)
@@ -166,13 +185,15 @@ class Skin:
                 return self._put(f"{kind}.{key}", paint.toggle_png(self.theme.root, size, gap, kind, fill, border, width * self.theme.scale, mark))
 
             on, tick = p["accent"], p["accent_text"]
+            if self.classic:  # a white box that lies in, with a dark mark
+                on, tick = p["surface"], p["text"]
             normal = make("off", p["surface"], soft)
             self._element(
                 f"{kind}.indicator", normal,
-                ("disabled", "selected", make("on.disabled", p["text_disabled"], p["text_disabled"], p["surface"])),
+                ("disabled", "selected", make("on.disabled", *((p["surface_alt"], p["border"], p["text_disabled"]) if self.classic else (p["text_disabled"], p["text_disabled"], p["surface"])))),
                 ("disabled", make("off.disabled", p["surface_alt"], p["border"])),
                 ("alternate", make("mixed", on, on, f"-{tick}")),
-                ("selected", "active", make("on.hover", p["accent_hover"], p["accent_hover"], tick)),
+                ("selected", "active", make("on.hover", on if self.classic else p["accent_hover"], p["accent_hover"], tick)),
                 ("selected", "focus", make("on.focus", on, p["text"], tick, 2)),
                 ("selected", make("on", on, on, tick)),
                 ("focus", make("off.focus", p["surface"], on, "", 2)), ("active", make("off.hover", p["hover"], on)),
@@ -186,7 +207,7 @@ class Skin:
     def _bars(self) -> None:
         p, px, style = self.theme.palette(), self.theme.px, self.style
         thick = px(8)
-        track = self._box("bar.track", 4, p["surface_alt"], middle=24)
+        track = self._box("bar.track", 4, p["surface_alt"], middle=24, relief="sunken")
         fill = self._box("bar.fill", 4, p["accent"], middle=24)
         self._element("Round.trough", track, border=px(4), size=(thick, thick))
         self._element("Round.pbar", fill, border=px(4), size=(thick, thick))
@@ -199,6 +220,9 @@ class Skin:
         shade = max(2, px(3))
 
         def handle(key: str, border: str, width: float) -> tk.PhotoImage:
+            if self.classic:  # a small button to drag
+                return self._put(f"scale.{key}", paint.box_png(knob, knob, 0, paint.rgb(self.theme.root, p["window"]), None, 1, shade, 0.0, "all",
+                                                             "raised", self.theme.shape, self.unit))
             return self._put(f"scale.{key}", paint.box_png(
                 knob, knob, knob / 2, paint.rgb(self.theme.root, "#ffffff" if self.theme.appearance == "light" else p["text"]),
                 paint.rgb(self.theme.root, border), width * self.theme.scale, shade, 0.25))
@@ -222,6 +246,10 @@ class Skin:
             flat = way == "Horizontal"
 
             def thumb(key: str, colour: str, inset: float, flat: bool = flat, way: str = way) -> tk.PhotoImage:
+                if self.classic:  # a raised bar as wide as its track
+                    width, height = (px(28), wide) if flat else (wide, px(28))
+                    return self._put(f"thumb.{way}.{key}", paint.box_png(width, height, 0, paint.rgb(self.theme.root, p["window"]), None, 1, 0, 0.0, "all",
+                                                                        "raised", self.theme.shape, self.unit))
                 return self._put(f"thumb.{way}.{key}", paint.thumb_png(self.theme.root, wide, px(28), max(1, px(inset)), flat, colour))
 
             self._element(f"{way}.Round.thumb", thumb("normal", resting, 3), ("disabled", thumb("off", p["window"], 3)),
@@ -229,7 +257,7 @@ class Skin:
                           border=px(6), size=(px(28), wide) if flat else (wide, px(28)))
             style.layout(f"{way}.TScrollbar", [(f"{way}.Scrollbar.trough", {"sticky": "nsew", "children": [
                 (f"{way}.Round.thumb", {"expand": True, "sticky": "nsew"})]})])
-            style.configure(f"{way}.TScrollbar", troughcolor=p["window"], background=p["window"], bordercolor=p["window"], lightcolor=p["window"],
+            style.configure(f"{way}.TScrollbar", troughcolor=p["surface_alt"] if self.classic else p["window"], background=p["window"], bordercolor=p["window"], lightcolor=p["window"],
                             darkcolor=p["window"], borderwidth=0, relief="flat", troughrelief="flat")
             style.map(f"{way}.TScrollbar", background=[])
 
@@ -237,9 +265,9 @@ class Skin:
         p, px, style = self.theme.palette(), self.theme.px, self.style
         pad = paint.shadow_pad(px(CARD_SHADOW))
         edge = self.theme.blend(p["border"], p["surface"], 0.35)
-        self._element("Card.panel", self._box("card", CARD_RADIUS, p["surface"], edge, shadow=CARD_SHADOW, middle=96),
+        self._element("Card.panel", self._box("card", CARD_RADIUS, p["surface"], edge, shadow=CARD_SHADOW, middle=96, relief="sunken"),
                       border=pad + px(CARD_RADIUS), padding=pad)
-        self._element("Panel.panel", self._box("panel", CARD_RADIUS, p["surface"], p["border"], middle=96), border=px(CARD_RADIUS), padding=1)
+        self._element("Panel.panel", self._box("panel", CARD_RADIUS, p["surface"], p["border"], middle=96, relief="sunken"), border=px(CARD_RADIUS), padding=1)
         for name, inner in (("Card", pad + px(16)), ("Panel", px(16))):
             style.layout(f"{name}.TFrame", [(f"{name}.panel", {"sticky": "nsew"})])
             style.configure(f"{name}.TFrame", background=p["window"], padding=inner)
@@ -263,6 +291,9 @@ class Skin:
         root = self.theme.root
 
         def tab(key: str, line: str, thick: float) -> tk.PhotoImage:
+            if self.classic:  # a raised tab; the chosen one is told by the colour of its text
+                return self._put(f"tab.{key}", paint.box_png(48, px(24), px(4), paint.rgb(root, p["window"]), None, 1, 0, 0.0, "top", "raised",
+                                                             self.theme.shape, self.unit))
             return self._put(f"tab.{key}", paint.underline_png(root, 48, px(24), max(1, px(thick)), line, p["window"]))
 
         self._element("Line.tab", tab("normal", p["border"], 1), ("selected", tab("selected", p["accent"], 2)),

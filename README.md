@@ -28,6 +28,8 @@ press.Button(card.body, "Save", kind="accent", icon="check").pack(anchor="w", pa
 root.mainloop()
 ```
 
+There are three styles: the modern one above, and `win95` and `beos` for programs that want the look of those desktops. Choose one with `theme.attach(root, {"style": "win95"})`, change it while the program runs with `theme.set_style("beos")`, and see them all with `python3 examples/showcase.py win95`.
+
 `theme.attach` gives the standard ttk widgets the same look and lets everything follow light and dark mode. Styles such as `Accent.TButton` and `Card.TFrame` are listed in `skin`; the rules behind the look are in [docs/design.md](docs/design.md). `TKRAFT_SCALE` (or the older `TKRAD_SCALE`) overrides the display scale.
 
 ## Modules

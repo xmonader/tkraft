@@ -75,6 +75,43 @@ DARK = {
     "success": "#4cc57a",
     "warning": "#f0b429",
 }
+# The desktops of the 1990s: grey to stand on, white to type in. They have one appearance, so light and dark are the same.
+WIN95 = {
+    "window": "#c0c0c0",
+    "surface": "#ffffff",
+    "surface_alt": "#dfdfdf",
+    "hover": "#c0c0c0",  # nothing lights up under the pointer
+    "text": "#000000",
+    "text_muted": "#404040",
+    "text_disabled": "#808080",
+    "border": "#808080",
+    "accent": "#000080",
+    "accent_hover": "#000080",
+    "accent_soft": "#dfdfdf",
+    "accent_text": "#ffffff",
+    "danger": "#a00000",
+    "success": "#006400",
+    "warning": "#7a5c00",
+}
+BEOS = {
+    "window": "#d8d8d8",
+    "surface": "#ffffff",
+    "surface_alt": "#c8c8c8",
+    "hover": "#e8e8e8",
+    "text": "#000000",
+    "text_muted": "#484848",
+    "text_disabled": "#8c8c8c",
+    "border": "#989898",
+    "accent": "#4d5aa8",  # the blue of a chosen menu entry, darkened until white text reads on it
+    "accent_hover": "#3f4a90",
+    "accent_soft": "#ffcb00",  # the yellow of a window's tab
+    "accent_text": "#ffffff",
+    "danger": "#b01818",
+    "success": "#18702c",
+    "warning": "#7a5200",
+}
+STYLES = ("modern", "win95", "beos")
+STYLE_COLORS = {"win95": WIN95, "beos": BEOS}
 BUILTIN_COLORS = {name: {"light": LIGHT[name], "dark": DARK[name]} for name in LIGHT}
 BUILTIN_FONTS: dict[str, dict[str, Any]] = {
     "body": {"family": "", "size": 10, "weight": "normal", "italic": False},
@@ -232,7 +269,8 @@ def merged_tokens(config: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     ``{"light": ..., "dark": ...}``.
     """
     config = config or {}
-    colors = {name: dict(pair) for name, pair in BUILTIN_COLORS.items()}
+    classic = STYLE_COLORS.get(config.get("style", "modern"))
+    colors = {name: dict(pair) if classic is None else {"light": classic[name], "dark": classic[name]} for name, pair in BUILTIN_COLORS.items()}
     for name, pair in config.get("colors", {}).items():
         merged = {**colors.get(name, {}), **pair}
         for given, other in (APPEARANCES, APPEARANCES[::-1]):
@@ -490,6 +528,9 @@ class Theme:
         mode = config.get("mode", "system")
         if mode not in MODES:
             raise ThemeError(f"Theme mode must be one of {', '.join(MODES)}, not {mode!r}")
+        self._config = dict(config)
+        self.shape = paint.SHAPES[self._check_style(config.get("style", "modern"))]
+        root.__dict__["_tkrad_shape"] = self.shape  # paint reads it for every box
         tokens = merged_tokens(config)
         self.root = root
         self.colors: dict[str, dict[str, str]] = tokens["colors"]
@@ -528,7 +569,34 @@ class Theme:
         """The chosen mode: ``light``, ``dark`` or ``system``."""
         return self._mode
 
+    @staticmethod
+    def _check_style(style: Any) -> str:
+        if style not in STYLES:
+            raise ThemeError(f"Theme style must be one of {', '.join(STYLES)}, not {style!r}")
+        return str(style)
+
+    @property
+    def style(self) -> str:
+        """The look of the shapes and the colours that go with it: ``modern``, ``win95`` or ``beos``."""
+        return self.shape.name
+
+    def set_style(self, style: str) -> None:
+        """Switch to another style and repaint every open window. ``win95`` and ``beos`` have one appearance:
+        the mode is kept and counts again in the modern style."""
+        if self._check_style(style) == self.style:
+            return
+        previous = self.palette()
+        self._config["style"] = style
+        self.shape = self.root.__dict__["_tkrad_shape"] = paint.SHAPES[style]
+        self.colors = merged_tokens(self._config)["colors"]
+        self._cancel_poll()
+        self.appearance = self._resolve(self._mode)
+        self._repaint(previous)
+        self._schedule_poll()
+
     def _resolve(self, mode: str) -> str:
+        if self.shape.classic:
+            return "light"
         if mode == "system":
             detected = self._detector()
             return detected if detected in APPEARANCES else "light"
@@ -553,7 +621,7 @@ class Theme:
         self._listeners.append(callback)
 
     def _schedule_poll(self) -> None:
-        if self._mode == "system" and self._poll_job is None:
+        if self._mode == "system" and self._poll_job is None and not self.shape.classic:  # a classic style has one appearance
             self._poll_job = self.root.after(POLL_MS, self._poll)
 
     def _cancel_poll(self) -> None:
@@ -615,6 +683,11 @@ class Theme:
             return
         previous = self.palette()
         self.appearance = appearance
+        self._repaint(previous)
+
+    def _repaint(self, previous: dict[str, str]) -> None:
+        """Give every window the present colours and shapes; ``previous`` is the palette they have now."""
+        appearance = self.appearance
         self._setup_ttk()
         self._setup_options()
         self._style_tree(previous)
@@ -854,7 +927,7 @@ class Theme:
         self._indicator_images = {
             key: image
             for key, image in self._indicator_images.items()
-            if key.startswith(f"{self.appearance}-")
+            if key.startswith(f"{self.style}-{self.appearance}-")
         }
 
     def _style_drop_down(self, box: ttk.Combobox, previous: dict[str, str] | None) -> None:
@@ -887,7 +960,7 @@ class Theme:
         self._paint_indicator(widget, kind)
 
     def _indicator_image(self, shape: str, checked: bool) -> tk.PhotoImage:
-        key = f"{self.appearance}-{shape}-{checked}"
+        key = f"{self.style}-{self.appearance}-{shape}-{checked}"
         if key not in self._indicator_images:
             size, gap = max(12, self.px(16)), self.px(6)
             image = tk.PhotoImage(master=self.root, width=size + gap, height=size)
@@ -943,6 +1016,6 @@ def get(window: tk.Misc) -> Theme | None:
 
 
 __all__ = [
-    "Theme", "ThemeError", "attach", "get", "enable_dpi_awareness", "detect_scale",
+    "STYLES", "Theme", "ThemeError", "attach", "get", "enable_dpi_awareness", "detect_scale",
     "detect_system_mode", "scale_image", "merged_tokens", "is_reference", "contrast_ratio"
 ]

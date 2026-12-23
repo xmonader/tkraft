@@ -237,12 +237,19 @@ class Control(look.Watchable, tk.Canvas):
         return self.create_image(round(x), round(y), image=image, anchor=anchor, tags=tags)
 
     def round_rect(self, left: float, top: float, right: float, bottom: float, radius: float, fill: str = "", outline: str = "",
-                   width: float = 1, tags: str = "", shadow: int = 0, corners: str = "all") -> int:
-        """A rounded box with smooth edges; the outline lies inside the box, the shadow outside it."""
+                   width: float = 1, tags: str = "", shadow: int = 0, corners: str = "all", relief: str = "") -> int:
+        """A rounded box with smooth edges; the outline lies inside the box, the shadow outside it. ``relief`` says what
+        the box is (``raised``, ``sunken`` or ``pressed``) for the styles with edges of two tones; see ``paint``."""
         left, top = round(left), round(top)
         drop = paint.shadow_pad(shadow)
-        image = paint.box(self, round(right) - left, round(bottom) - top, radius, fill, outline, width, shadow, 0.5 if self.dark else 0.18, corners)
+        image = paint.box(self, round(right) - left, round(bottom) - top, radius, fill, outline, width, shadow, 0.5 if self.dark else 0.18, corners,
+                          relief)
         return self.stamp(image, left - drop, top - drop, tags=tags)
+
+    @property
+    def classic(self) -> bool:
+        """Whether the style draws edges of two tones (Windows 95, BeOS): a control then says what its boxes are."""
+        return paint.shape_of(self).classic
 
     def disc(self, cx: float, cy: float, radius: float, fill: str = "", outline: str = "", width: float = 1, tags: str = "", shadow: int = 0) -> int:
         """A smooth circle around a centre."""

@@ -559,6 +559,19 @@ class Backing(tk.Canvas):
         width, height, radius = self.winfo_width(), self.winfo_height(), px(self, self.radius)
         self.configure(background=outside)
         self.delete("all")
+        shape = paint.shape_of(self)
+        if shape.classic and fill:  # the box lies in: a plain line only when it says something (focus, a wrong value)
+            self._pictures = []
+            line = (round(thick) if thick > px(self, 1) else 0) if border else 0
+            self.create_rectangle(0, 0, width, height, fill=border if line else fill, width=0)
+            unit = paint.unit_of(self)
+            for ring, (lit, dim) in enumerate(shape.sunken):
+                inset = line + ring * unit
+                for tone, box in ((dim, (inset, inset, width - inset, height - inset)), (lit, (inset, inset, width - inset - unit, height - inset - unit))):
+                    self.create_rectangle(*box, fill="#{:02x}{:02x}{:02x}".format(*tone) if tone else fill, width=0)
+            inset = line + len(shape.sunken) * unit
+            self.create_rectangle(inset, inset, width - inset, height - inset, fill=fill, width=0)
+            return
         part, pictures = paint.corners(self, radius, fill, border, thick)
         if width < 2 * part or height < 2 * part or not fill:
             self._pictures = [paint.box(self, width, height, radius, fill, border, thick)]
