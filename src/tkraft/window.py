@@ -50,6 +50,7 @@ from . import imaging as imaging
 from . import look as look
 from . import navigation as navigation
 from . import overlay as overlay
+from . import paint as paint
 from .actions import Action, describe_shortcut, split_caption
 from .feedback import ProgressBar
 from .navigation import MenuItem, PopupMenu, Toolbar
@@ -341,9 +342,16 @@ class _Title(ctl.Control):
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         text, letter = self.label
         opened = self.bar._current is self.menu or self.menu is self.bar._more and self.bar._current in self.bar._hidden
-        if self.enabled and (opened or self._focused or self._over):
+        ink = self.ink(palette)
+        if self.classic and self.enabled:
+            if opened and paint.shape_of(self).name == "beos":  # the title of the open menu has the colours of a chosen entry
+                fill, ink = overlay.chosen(self, palette, menu=True)
+                self.round_rect(0, 0, width, height, 0, fill=fill)
+            elif paint.shape_of(self).name == "win95" and (opened or self._over):  # pressed in while its menu is open, raised under the pointer
+                self.round_rect(0, 0, width, height, 0, fill=self.backdrop(), relief="sunken" if opened else "raised")
+        elif self.enabled and (opened or self._focused or self._over):
             self.round_rect(0, 0, width, height, self.px(6), fill=look.blend(self, self.backdrop(), palette["text"], 0.13 if opened else 0.07))
-        ink, middle, font = self.ink(palette), height / 2, self.font()
+        middle, font = height / 2, self.font()
         if self.icon:
             glyph = self.px(16)
             self.stamp(icons.image(self, self.icon, glyph, ink), (width - glyph) / 2, (height - glyph) / 2)
@@ -769,7 +777,7 @@ class MenuBar(tk.Frame):
             self._more._title.place_forget()
 
     def restyle(self) -> None:
-        super().configure(background=look.behind(self))
+        super().configure(background=_bar_colour(self))
         self._redraw_titles()
 
     def _gone(self, event: tk.Event) -> None:
@@ -780,6 +788,12 @@ class MenuBar(tk.Frame):
         for tag, sequence, _name in self._heard:
             self.unbind_class(tag, sequence)
         look.drop_commands(self, [name for _tag, _sequence, name in self._heard])  # they belong to the root and hold the bar
+
+
+def _bar_colour(bar: tk.Misc) -> str:
+    """The background of a menu bar or a status bar: what it stands on, or the grey of the window in a classic style,
+    where a bar is flat grey wherever it is."""
+    return look.colours(bar)["window"] if overlay.classic(bar) else look.behind(bar)
 
 
 # -- status bar -------------------------------------------------------------------------------------------------
@@ -903,10 +917,12 @@ class StatusPanel(ctl.Control):
             self.invoke()
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
-        if self.clickable and (self._over or self._down):
+        if self.classic:  # a panel of a status bar lies in; one that can be clicked goes down while it is held
+            self.round_rect(0, 0, width, height, 0, fill=self.backdrop(), relief="pressed" if self.clickable and self._down else "sunken")
+        elif self.clickable and (self._over or self._down):
             fill = look.blend(self, self.backdrop(), palette["text"], 0.14 if self._down else 0.07)
             self.round_rect(0, 0, width, height, self.px(6), fill=fill)
-        ink = self.ink(palette, "text" if self._message is not None or self.clickable and self._over else "text_muted")
+        ink = self.ink(palette, "text" if self.classic or self._message is not None or self.clickable and self._over else "text_muted")
         left, middle, font, glyph = self.px(8), height / 2, self.font(0.94), self.px(14)
         if self._icon:
             self.stamp(icons.image(self, self._icon, glyph, ink), left, (height - glyph) / 2)
@@ -1096,7 +1112,7 @@ class StatusBar(tk.Frame):
         stretching = sum(1 for part in shown if part[1] == "stretch")
         spare = max(0, room - total())
         while len(self._lines) < len(shown) - 1:
-            self._lines.append(tk.Frame(self, borderwidth=0, background=look.colours(self)["border"]))
+            self._lines.append(tk.Frame(self, borderwidth=0, background=self._line_colour()))
         for line in self._lines:
             line.place_forget()
         for widget in self.hidden:
@@ -1135,11 +1151,14 @@ class StatusBar(tk.Frame):
             able[max(0, min(able.index(panel) + step, len(able) - 1))].focus_set()
         return "break"
 
+    def _line_colour(self) -> str:
+        """The colour of the lines between the panels; sunken panels need none."""
+        return _bar_colour(self) if overlay.classic(self) else look.colours(self)["border"]
+
     def restyle(self) -> None:
-        super().configure(background=look.behind(self))
-        border = look.colours(self)["border"]
+        super().configure(background=_bar_colour(self))
         for line in (self._edge, *self._lines):
-            line.configure(background=border)
+            line.configure(background=self._line_colour())
         for widget in (*(part[0] for part in self._parts), *([self._grip] if self._grip is not None else [])):
             if callable(getattr(widget, "invalidate", None)):
                 widget.invalidate()  # type: ignore[union-attr]
@@ -1347,12 +1366,15 @@ class _SplashPanel(ctl.Control):
         self.configure(width=self.px(wide), height=high + self.font().metrics("linespace") + self.px(20))
 
     def backdrop(self) -> str:
-        return look.colours(self, self._override)["surface"]
+        return overlay.panel(self, look.colours(self, self._override))
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         line, side = self.px(1), self.px(28)
+        if self.classic:  # a raised grey panel, as every window of the desktop
+            self.round_rect(0, 0, width, height, 0, fill=self.backdrop(), relief="raised")
         for box in ((0, 0, width, line), (0, height - line, width, height), (0, 0, line, height), (width - line, 0, width, height)):
-            self.create_rectangle(*box, fill=palette["border"], width=0)
+            if not self.classic:
+                self.create_rectangle(*box, fill=palette["border"], width=0)
         if self.picture is not None:
             self.create_image(width // 2, self.px(28), image=self.picture, anchor="n")
         middle, font = self.picture is not None, self.font(1.6, "bold")
@@ -1389,7 +1411,8 @@ class SplashScreen:
         self._panel.pack(fill="both", expand=True)
         self._bar = _SplashBar(self._panel, indeterminate=True, height=6)
         side = self._panel.px(28)
-        self._bar.place(x=side, y=self._panel.bar_y, relwidth=1, width=-2 * side, height=self._panel.px(6))
+        thick = max(self._panel.px(6), self._bar._thick())  # a classic bar lies in a trough and needs more room
+        self._bar.place(x=side, y=self._panel.bar_y - (thick - self._panel.px(6)) // 2, relwidth=1, width=-2 * side, height=thick)
         look.follow(self._bar, self._bar.invalidate)  # once more after the panel, whose colour is behind it
         self.window.update_idletasks()
         wide, high = self._panel.winfo_reqwidth(), self._panel.winfo_reqheight()

@@ -36,6 +36,35 @@ def is_dark(widget: tk.Misc, colour: str) -> bool:
     return 0.299 * red + 0.587 * green + 0.114 * blue < 128
 
 
+def classic(widget: tk.Misc) -> bool:
+    """Whether the style of the widget's application draws edges of two tones (Windows 95, BeOS)."""
+    return paint.shape_of(widget).classic
+
+
+def chosen(widget: tk.Misc, palette: dict[str, str], menu: bool = False) -> tuple[str, str]:
+    """The fill and the text colour of the chosen entry of a list in a classic style: the selection colour and the
+    text that goes on it. The entry of a ``menu`` of BeOS is black on a darker grey."""
+    if menu and paint.shape_of(widget).name == "beos":
+        return look.blend(widget, palette["window"], palette["text"], 0.25), palette["text"]
+    return palette["accent"], palette["accent_text"]
+
+
+def panel(widget: tk.Misc, palette: dict[str, str]) -> str:
+    """The colour of a panel that lies over the window (a menu, a toast, a pop-up): the grey that everything
+    stands on in a classic style, the surface colour otherwise."""
+    return palette["window" if classic(widget) else "surface"]
+
+
+def title_colours(widget: tk.Misc, palette: dict[str, str], active: bool = True) -> tuple[str, str]:
+    """The fill and the text colour of the title of a window or a panel in a classic style. Windows 95: white on
+    navy, and on dark grey when the panel is not the active one. BeOS: black on the yellow of a tab, on grey when not."""
+    if paint.shape_of(widget).name == "beos":
+        return (palette["accent_soft"], palette["text"]) if active else (palette["surface_alt"], palette["text"])
+    return (palette["accent"] if active else look.blend(widget, palette["border"], palette["text"], 0.25)), palette["accent_text"]
+
+
+
+
 def fill_of(widget: tk.Misc) -> str:
     """The colour that fills most of ``widget`` as it is drawn now, a ttk widget or a classic one."""
     if isinstance(widget, look.Backing) and widget._look is not None:
@@ -110,14 +139,15 @@ class Sheet(tk.Canvas):
         self.pad = paint.shadow_pad(self.shadow)
         self.inset = self.pad + look.px(owner, 4)
         self._areas: list[Area] = []
-        self._skin: tuple[str, str] | None = None
+        self._skin: tuple[str, str, str] | None = None
         self._picture: tk.PhotoImage | None = None
         self.place(x=0, y=0, relwidth=1, relheight=1)
         tk.Misc.lower(self)
         self.bind("<Configure>", lambda _event: self._draw())
 
-    def paint(self, fill: str, border: str) -> None:
-        self._skin = (fill, border)
+    def paint(self, fill: str, border: str, relief: str = "") -> None:
+        """``relief`` is what the panel is for a classic style (see ``paint``); the border is then left out."""
+        self._skin = (fill, border, relief)
         self._draw()
 
     def cover(self, areas: list[Area]) -> None:
@@ -129,10 +159,12 @@ class Sheet(tk.Canvas):
         width, height = self.winfo_width(), self.winfo_height()
         if self._skin is None or width < 2 * self.pad + 4 or height < 2 * self.pad + 4:
             return
-        fill, border = self._skin
+        fill, border, relief = self._skin
         shade = 0.5 if is_dark(self, fill) else 0.2
+        if relief and classic(self):
+            border = ""  # the two tones are the edge
         self._picture = paint.box(self, width - 2 * self.pad, height - 2 * self.pad, look.px(self, self.radius), fill, border,
-                                  look.px(self, 1), self.shadow, shade)
+                                  look.px(self, 1), self.shadow, shade, relief=relief)
         self.delete("all")
         self.configure(background=look.colours(self)["window"])
         paint_behind(self, self._areas)
@@ -241,7 +273,10 @@ class StatusIcon(tk.Canvas):
         tint = look.blend(self, back, self.colour, 0.2 if is_dark(self, back) else 0.12)
         glyph = round(self.across * 0.56)
         glyph += (self.across - glyph) % 2  # the same number of pixels on both sides
-        self._pictures = [paint.disc(self, self.across, tint), icons.image(self, KINDS[self.kind][0], glyph, self.colour)]
+        ink = self.colour
+        if classic(self):  # a plain disc in the colour of the message with a white mark, as on a message box of the time
+            tint, ink = self.colour, look.colours(self)["accent_text"]
+        self._pictures = [paint.disc(self, self.across, tint), icons.image(self, KINDS[self.kind][0], glyph, ink)]
         for picture in self._pictures:
             self.create_image(self.across // 2, self.across // 2, image=picture)
 
@@ -336,7 +371,9 @@ class FlatButton(ctl.Control):
         if self.enabled and (self._over or self._down):
             fill = look.blend(self, fill or back, palette["accent" if fill else "text"], strength)
             ink = "text" if ink == "text_muted" else ink
-        if fill:
+        if self.classic:
+            ink = self._classic_face(width, height, palette, radius)
+        elif fill:
             self.round_rect(0, 0, width, height, radius, fill=fill if self.enabled else palette["surface_alt"])
         colour, glyph = self.ink(palette, ink), self.px(self.icon_size)
         middle, left = height / 2, (width - glyph) / 2 if not self.text else self.px(12)
@@ -350,4 +387,18 @@ class FlatButton(ctl.Control):
         self.ring(0, 0, width, height, palette, radius)
 
 
-__all__ = ["Area", "FlatButton", "Ground", "KINDS", "Sheet", "StatusIcon", "behind", "fill_of", "is_dark", "paint_behind"]
+    def _classic_face(self, width: int, height: int, palette: dict[str, str], radius: float) -> str:
+        """The button of a toolbar on the old desktops: flat until the pointer is on it, then raised, pressed in while
+        held, and lying in while checked. A ``soft`` one is always raised. Returns the role of its text colour."""
+        down = self._down and self.enabled
+        if self._checked:
+            self.round_rect(0, 0, width, height, radius, fill=palette["surface_alt"], relief="sunken")
+        elif down:
+            self.round_rect(0, 0, width, height, radius, fill=palette["window"], relief="pressed")
+        elif self.kind == "soft" or (self._over and self.enabled):
+            self.round_rect(0, 0, width, height, radius, fill=palette["window"], relief="raised")
+        return "text"
+
+
+__all__ = ["Area", "FlatButton", "Ground", "KINDS", "Sheet", "StatusIcon", "behind", "chosen", "classic", "fill_of", "is_dark", "paint_behind",
+           "panel", "title_colours"]

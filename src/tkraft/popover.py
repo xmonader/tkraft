@@ -91,15 +91,15 @@ class _ArrowSheet(overlay.Sheet):
         wide, high = width - room["left"] - room["right"], height - room["top"] - room["bottom"]
         if self._skin is None or wide < 4 or high < 4:
             return
-        fill, border = self._skin
-        line = look.px(self, 1)
-        self._picture = paint.box(self, wide, high, look.px(self, self.radius), fill, border, line, self.shadow,
-                                  0.5 if overlay.is_dark(self, fill) else 0.2)
+        fill, border, relief = self._skin
+        line, classic = look.px(self, 1), overlay.classic(self)
+        self._picture = paint.box(self, wide, high, look.px(self, self.radius), fill, "" if classic and relief else border, line, self.shadow,
+                                  0.5 if overlay.is_dark(self, fill) else 0.2, relief=relief)
         self.delete("all")
         self.configure(background=look.colours(self)["window"])
         overlay.paint_behind(self, self._areas)
         self.create_image(room["left"] - self.pad, room["top"] - self.pad, image=self._picture, anchor="nw")
-        if self.edge:
+        if self.edge and not classic:  # a raised panel of the old desktops has no arrow; its room stays
             self._draw_arrow(room[self.edge], width, height, fill, border, line)
 
     def _draw_arrow(self, room: int, width: int, height: int, fill: str, border: str, line: int) -> None:
@@ -168,7 +168,8 @@ class Popover(look.Popup):
         for part in (self, self.body):
             part.configure(background=palette["surface"])
         self._ground.paint()
-        self.sheet.paint(palette["surface"], palette["border"])
+        # It holds content of the program, so it stays a surface; a classic style draws it as a note with a dark line around it.
+        self.sheet.paint(palette["surface"], palette["text" if overlay.classic(self.owner) else "border"])
         if self._open:
             look.later(self, self._cover)  # once the widgets behind it have their new colours
 

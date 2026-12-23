@@ -26,6 +26,7 @@ from typing import Any
 
 from . import look as look
 from . import overlay as overlay
+from . import paint as paint
 from . import theme as theme_api
 from .thread import Dispatcher
 from .tooltip import keep_on_screen
@@ -112,6 +113,7 @@ class _Modal(tk.Toplevel):
         self._grab_before: tk.Misc | None = None
         self.first_focus: tk.Misc = self
         self._tints: list[tuple[Any, str]] = []
+        self._edge: overlay.Sheet | None = None
         self.bind("<Destroy>", self._destroyed, add="+")
         look.follow(self, self._restyle)
 
@@ -141,6 +143,21 @@ class _Modal(tk.Toplevel):
         for label, role in self._tints:
             if label.winfo_exists():
                 label.configure(foreground=look.colours(self)[role])
+        self._dress()
+
+    def _dress(self) -> None:
+        """In a classic style the window is a raised grey panel. The title stays with the desktop, which draws one already."""
+        if not overlay.classic(self):
+            if self._edge is not None:
+                self._edge.destroy()
+                self._edge = None
+                self.body.pack_configure(padx=0, pady=0)
+            return
+        edge = self.px(3)
+        if self._edge is None:
+            self._edge = overlay.Sheet(self, radius=0)
+            self.body.pack_configure(padx=edge, pady=edge)
+        self._edge.paint(look.colours(self)["window"], "", "raised")
 
     def _destroyed(self, event: tk.Event) -> None:
         if event.widget is self:
@@ -153,6 +170,7 @@ class _Modal(tk.Toplevel):
         """Show it centred over its owner and take the grab."""
         if self.theme is not None:
             self.theme.apply(self)
+        self._dress()
         self.update_idletasks()
         owner = self.owner.winfo_toplevel()
         if owner.winfo_viewable():

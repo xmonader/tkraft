@@ -518,15 +518,23 @@ class DocumentTabs(tk.Frame):
             return
         palette = look.colours(self)
         canvas, width, height, line = tab.canvas, tab.winfo_width(), tab.winfo_height(), look.px(self, 1)  # type: ignore[attr-defined]
-        selected, over, strip = page is self.current, page is self._over, palette["surface_alt"]
-        fill = overlay.fill_of(page) if selected else look.blend(self, strip, palette["text"], 0.07) if over else strip
+        classic = paint.shape_of(self).classic  # raised tabs on the grey of the window; the chosen one is taller and joined to its page
+        selected, over, strip = page is self.current, page is self._over, palette["window" if classic else "surface_alt"]
+        fill = overlay.fill_of(page) if selected else strip if classic else look.blend(self, strip, palette["text"], 0.07) if over else strip
         ink = palette["accent" if self._focused else "text"] if selected else palette["text" if over else "text_muted"]
         canvas.delete("all")
         canvas.configure(background=strip)
         pictures = []
         if width > 8 and height > 8:
             gap = look.px(self, 4)
-            if selected:
+            if classic:
+                low = 0 if selected else look.px(self, 2)
+                deep = 2 * paint.unit_of(self) + line  # the lower edge of the box is out of sight: the tab is open below
+                pictures.append(paint.box(self, width, height - gap - low + deep, look.px(self, 8), fill, corners="top", relief="raised"))
+                canvas.create_image(0, gap + low, image=pictures[0], anchor="nw")
+                if not selected:
+                    canvas.create_rectangle(0, height - line, width, height, fill=palette["border"], width=0)
+            elif selected:
                 edge = palette["accent" if self._focused else "border"]
                 pictures.append(paint.box(self, width, height - gap, look.px(self, 8), fill, edge, line, corners="top"))
                 canvas.create_image(0, gap, image=pictures[0], anchor="nw")
@@ -565,7 +573,7 @@ class DocumentTabs(tk.Frame):
     def _restyle(self) -> None:
         self._ground.paint()
         palette = look.colours(self)
-        strip = palette["surface_alt"]
+        strip = palette["window" if paint.shape_of(self).classic else "surface_alt"]
         for part in (self.strip, self.tabs):
             part.configure(background=strip)
         for line in (self.rule, self.base):

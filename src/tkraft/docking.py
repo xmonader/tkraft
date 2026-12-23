@@ -43,6 +43,7 @@ from . import ctl as ctl
 from . import icons as icons
 from . import look as look
 from . import overlay as overlay
+from . import paint as paint
 from . import tooltip as tooltip
 from .navigation import MenuItem, PopupMenu
 from .overlay import FlatButton
@@ -514,7 +515,15 @@ class _Header(ctl.Control):
             self.invalidate()
 
     def backdrop(self) -> str:
-        return look.colours(self)["surface"]
+        palette = look.colours(self)
+        if self._bar:  # Windows 95: the whole title is a bar, navy while the keyboard is in the panel
+            return overlay.title_colours(self, palette, self.lit)[0]
+        return palette["window" if self.classic else "surface"]
+
+    @property
+    def _bar(self) -> bool:
+        """Whether the title is a bar in the colour of a title from side to side. In BeOS only the tab has that colour."""
+        return paint.shape_of(self).name == "win95"
 
     def _take_focus(self, _event: tk.Event) -> None:
         """A click gives the keyboard to the panel, when the button is released."""
@@ -605,9 +614,9 @@ class _Header(ctl.Control):
             first = max(0, min(names.index(self.front) - fits + 1, len(names) - fits))
             names, wide, room = names[first:first + fits], wide[first:first + fits], room - self.px(26)
             self._spots.append((room, room + self.px(26), "*"))
-            if self._over == "*":
+            if self._over == "*" and not self.classic:
                 self.round_rect(room + 1, (height - self.px(24)) / 2, room + self.px(25), (height + self.px(24)) / 2, self.px(6), fill=palette["hover"])
-            self.chevron(room + self.px(13), height / 2, palette["text_muted"])
+            self.chevron(room + self.px(13), height / 2, overlay.title_colours(self, palette, self.lit)[1] if self._bar else palette["text_muted"])
         alone, left = len(self.names) == 1, self.px(2)
         for name, wanted in zip(names, cap_widths(wide, max(0, room - left), floor)):
             right = min(left + wanted, room)
@@ -618,19 +627,28 @@ class _Header(ctl.Control):
 
     def _draw_tab(self, name: str, left: int, right: int, height: int, palette: dict[str, str], alone: bool) -> None:
         panel, front = self.area._panels[name], name == self.front
-        if not front and name == self._over:
+        if not front and name == self._over and not self.classic:
             self.round_rect(left + 1, self.px(4), right - 1, height - self.px(4), self.px(6), fill=palette["hover"])
         ink, x = palette["text" if front or name == self._over else "text_muted"], left + self.px(8)
+        glyph, mark = palette["accent"] if front and self.lit else palette["text_muted"], palette["accent" if self.lit else "text_muted"]
+        if self.classic:
+            fill, strong = overlay.title_colours(self, palette, self.lit)
+            if self._bar:  # on the bar: the title in front in full, the others a little paler
+                ink = strong if front or name == self._over else look.blend(self, strong, fill, 0.2)
+            elif front:  # BeOS: the title in front is a tab, yellow while the keyboard is in the panel
+                self.round_rect(left, self.px(3), right, height + self.px(4), self.px(6), fill=fill, corners="top", relief="raised")
+                ink = strong
+            glyph = mark = ink
         if panel.icon:
             size = self.px(16)
             if x + size <= right:
-                self.stamp(icons.image(self, panel.icon, size, palette["accent"] if front and self.lit else palette["text_muted"]), x, (height - size) / 2)
+                self.stamp(icons.image(self, panel.icon, size, glyph), x, (height - size) / 2)
             x += size + self.px(6)
         font = self._font(name)
         self.create_text(x, height / 2, text=ctl.fit_text(font, panel.caption, right - x - (self.px(8) if not alone else 0)), anchor="w", font=font, fill=ink)
-        if front and not alone:
+        if front and not alone and (self._bar or not self.classic):
             thick = self.px(2)
-            self.create_rectangle(left + self.px(8), height - thick, right - self.px(8), height, width=0, fill=palette["accent" if self.lit else "text_muted"])
+            self.create_rectangle(left + self.px(8), height - thick, right - self.px(8), height, width=0, fill=mark)
 
     def _place_buttons(self, width: int, height: int, closable: bool) -> int:
         """Put the buttons at the right and return where they begin. A narrow title keeps the menu, which has it all."""
@@ -639,7 +657,11 @@ class _Header(ctl.Control):
             wanted += ["pin"] if self.area.mode(self.front) != "floating" else []
             wanted += ["close"] if closable else []
         x, size = width - self.px(2), self.px(24)
+        kind = "soft" if self._bar else "ghost"  # on the bar of Windows 95 they are small raised buttons
         for name in ("close", "pin", "more"):
+            if self.buttons[name].kind != kind:
+                self.buttons[name].kind = kind
+                self.buttons[name].invalidate()
             if name in wanted:
                 x -= size
                 self.buttons[name].place(x=x, y=(height - size) // 2, width=size, height=size)
@@ -748,7 +770,9 @@ class _Strip(ctl.Control):
             fill = palette["accent_soft"] if out else look.blend(self, self.backdrop(), palette["text"], 0.09 if name == self._over else 0.04)
             ink = palette["accent" if out else "text" if name == self._over else "text_muted"]
             box = (1, at, deep - 1, at + size) if self.upright else (at, 1, at + size, deep - 1)
-            self.round_rect(*box, self.px(6), fill=fill)
+            if self.classic:  # a raised tab; the one whose panel is out lies in
+                fill, ink = palette["surface_alt" if out else "window"], palette["text"]
+            self.round_rect(*box, self.px(6), fill=fill, relief="sunken" if out else "raised")
             along, across = at + pad, deep / 2
             if panels[name].icon:
                 place = (across - icon / 2, along) if self.upright else (along, across - icon / 2)
@@ -805,7 +829,7 @@ class _Sash(tk.Frame):
         if not self.lit:
             self.line.place_forget()
             return
-        self.line.configure(background=look.colours(self)["accent"])
+        self.line.configure(background=look.colours(self)["text_muted" if overlay.classic(self) else "accent"])  # plain grey on the old desktops
         thick, pad = look.px(self, 2), look.px(self, 8)
         if self.flat:
             self.line.place(relx=0.5, y=pad, width=thick, relheight=1, height=-2 * pad, anchor="n")
@@ -827,8 +851,11 @@ class _Guide(ctl.Control):
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         overlay.paint_behind(self, self.areas)
-        self.round_rect(0, 0, width, height, self.px(6), fill=palette["accent_soft" if self.lit else "surface"],
-                        outline=palette["accent" if self.lit else "border"], width=self.px(1))
+        if self.classic:  # a small button that goes in when the panel would land there
+            self.round_rect(0, 0, width, height, self.px(6), fill=palette["surface_alt" if self.lit else "window"], relief="pressed" if self.lit else "raised")
+        else:
+            self.round_rect(0, 0, width, height, self.px(6), fill=palette["accent_soft" if self.lit else "surface"],
+                            outline=palette["accent" if self.lit else "border"], width=self.px(1))
         wide, high, line = self.px(20), self.px(18), self.px(1)
         left, top = (width - wide) // 2, (height - high) // 2
         ink, part = palette["accent" if self.lit else "text_muted"], self.px(9 if self.beside else 6)
@@ -858,11 +885,15 @@ class _Preview(tk.Frame):
 
     def restyle(self) -> None:
         palette = look.colours(self)
-        self.configure(background=palette["accent_soft"])
-        self.backing.paint(palette["accent_soft"], palette["accent"], look.px(self, 2))
-        self.label.configure(background=palette["accent_soft"], foreground=palette["accent"])
+        fill, ink = palette["accent_soft"], palette["accent"]
+        if overlay.classic(self):  # a grey box with a dark line: the outline that was dragged on the old desktops
+            fill, ink = palette["surface_alt"], palette["text"]
+            self.backing.relief = ""
+        self.configure(background=fill)
+        self.backing.paint(fill, ink, look.px(self, 2))
+        self.label.configure(background=fill, foreground=ink)
         if self.icon:
-            self.label.configure(image=icons.image(self, self.icon, look.px(self, 16), palette["accent"]), text=f"  {self.label.cget('text').strip()}")
+            self.label.configure(image=icons.image(self, self.icon, look.px(self, 16), ink), text=f"  {self.label.cget('text').strip()}")
 
 
 class _Card(tk.Frame):

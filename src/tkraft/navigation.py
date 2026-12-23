@@ -46,6 +46,7 @@ from . import ctl as ctl
 from . import icons as icons
 from . import look as look
 from . import overlay as overlay
+from . import paint as paint
 from .overlay import FlatButton
 from .tooltip import Tooltip
 
@@ -170,34 +171,46 @@ class _MenuPanel(ctl.Control):
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         overlay.paint_behind(self, self.areas)
-        self.round_rect(0, 0, width, height, self.px(8), fill=palette["surface"], outline=palette["border"], width=self.px(1))
+        classic = self.classic  # a raised grey panel; the entry under the pointer has the selection colour from side to side
+        if classic:
+            self.round_rect(0, 0, width, height, self.px(8), fill=palette["window"], relief="raised")
+        else:
+            self.round_rect(0, 0, width, height, self.px(8), fill=palette["surface"], outline=palette["border"], width=self.px(1))
         tops, font, small = self.tops(), self.font(), self.font(0.92)
-        inset, side = self.px(5), self.px(16)
+        inset, side = self.px(3 if classic else 5), self.px(16)
         for index, item in enumerate(self.items):
             top, bottom = tops[index] - self.scrolled, tops[index + 1] - self.scrolled
             if top < self.px(4) or bottom > height - self.px(4):
                 continue
             middle = (top + bottom) / 2
             if item is None:
-                self.create_line(self.px(1), round(middle), width - self.px(1), round(middle), fill=palette["border"])
+                self.create_line(inset if classic else self.px(1), round(middle), width - (inset if classic else self.px(1)), round(middle), fill=palette["border"])
+                if classic:  # a groove: a light line under the dark one
+                    self.create_line(inset, round(middle) + 1, width - inset, round(middle) + 1, fill=palette["surface"])
                 continue
-            if index == self.active and item.enabled:
-                tint = look.blend(self, palette["surface"], palette["danger"], 0.12) if item.danger else palette["surface_alt"]
-                self.round_rect(inset, top, width - inset, bottom, self.px(6), fill=tint)
             ink = palette["text_disabled"] if not item.enabled else palette["danger"] if item.danger else palette["text"]
             quiet = ink if item.danger or not item.enabled else palette["text_muted"]
+            lit = index == self.active and item.enabled
+            if lit and classic:
+                tint, ink = overlay.chosen(self, palette, menu=True)
+                quiet = ink
+                self.create_rectangle(inset, top, width - inset, bottom, fill=tint, width=0, tags="chosen")
+            elif lit:
+                tint = look.blend(self, palette["surface"], palette["danger"], 0.12) if item.danger else palette["surface_alt"]
+                self.round_rect(inset, top, width - inset, bottom, self.px(6), fill=tint)
             left, glyph = side, self.px(16)
             if self._lead:
                 name = "check" if item.checked is not None and item.on else item.icon
                 if name:
-                    colour = palette["accent"] if name == "check" and item.checked is not None and item.enabled else quiet
+                    colour = palette["accent"] if name == "check" and item.checked is not None and item.enabled and not classic else quiet
                     self.stamp(icons.image(self, name, glyph, colour), left, middle - glyph / 2)
                 left += self.px(26)
             self.create_text(left, middle, text=item.text, anchor="w", font=font, fill=ink)
             if item.items:
                 self.chevron(width - side - self.px(2), middle, quiet, "right")
             elif item.shortcut:
-                self.create_text(width - side, middle, text=item.shortcut, anchor="e", font=small, fill=palette["text_muted" if item.enabled else "text_disabled"])
+                self.create_text(width - side, middle, text=item.shortcut, anchor="e", font=small,
+                                 fill=quiet if lit and classic else palette["text_muted" if item.enabled else "text_disabled"])
         for more, y, way in ((self.scrolled > 0, self.px(3), "up"), (tops[-1] + self.px(5) - self.scrolled > height, height - self.px(4), "down")):
             if more:
                 self.chevron(width / 2, y, palette["text_muted"], way, 3)
@@ -695,10 +708,17 @@ class _SideList(ctl.Control):
                 back = palette["accent_soft"] if self.enabled else palette["surface_alt"]
             elif item.value == self.over and live:
                 back = palette["surface_alt"] if self.pressed else look.blend(self, palette["surface"], palette["surface_alt"], 0.75)
-            if back != palette["surface"]:
-                self.round_rect(margin, top, width - margin, bottom, self.px(6), fill=back)
             ink = palette["text"] if live else palette["text_disabled"]
             quiet = palette["accent"] if on and live else palette["text_muted"] if live else ink
+            if self.classic:  # the chosen entry has the selection colour; the pointer lights nothing that the desktop did not
+                back = palette["surface"] if palette["hover"] == palette["window"] or back == palette["surface"] else palette["hover"]
+                if on and live:
+                    back, ink = overlay.chosen(self, palette)
+                    quiet = ink
+                elif on:
+                    back = palette["surface_alt"]
+            if back != palette["surface"]:
+                self.round_rect(margin, top, width - margin, bottom, self.px(6), fill=back)
             glyph = self.px(18)
             left = (width - glyph) // 2 if folded else margin + self.px(10)
             if item.icon and not (row.nested and not folded):
@@ -711,7 +731,11 @@ class _SideList(ctl.Control):
             else:
                 self._draw_rest(item, row.nested, left, width - margin - self.px(10), middle, font, ink, quiet, on, palette)
             if self._focused and item.value == self.cursor_at:
-                self.ring(margin, top, width - margin, bottom, palette, self.px(6))
+                if self.classic and on and live:  # the accent would not show on the selection colour: a line in the text colour inside
+                    gap = self.px(2)
+                    self.round_rect(margin + gap, top + gap, width - margin - gap, bottom - gap, 0, outline=ink, width=self.px(1), tags="ring")
+                else:
+                    self.ring(margin, top, width - margin, bottom, palette, self.px(6))
         if rows and rows[-1].bottom + self.px(6) > height:  # how far the list is scrolled
             total = rows[-1].bottom + self.px(6)
             size = max(self.px(24), round(height * height / total))
@@ -729,9 +753,13 @@ class _SideList(ctl.Control):
         if item.badge:
             small = self.font(0.85, "bold")
             wide = max(self.px(20), small.measure(item.badge) + self.px(12))
-            self.round_rect(right - wide, middle - self.px(10), right, middle + self.px(10), self.px(10),
-                            fill=self.faded(palette["accent"], palette) if on else palette["surface_alt"])
-            self.create_text(right - wide / 2, middle, text=item.badge, font=small, fill=palette["accent_text"] if on else ink if ink == palette["text_disabled"] else palette["text_muted"])
+            if self.classic and on and self.enabled and item.enabled:  # on the selection colour: the two colours change places
+                self.round_rect(right - wide, middle - self.px(10), right, middle + self.px(10), self.px(10), fill=ink)
+                self.create_text(right - wide / 2, middle, text=item.badge, font=small, fill=overlay.chosen(self, palette)[0])
+            else:
+                self.round_rect(right - wide, middle - self.px(10), right, middle + self.px(10), self.px(10),
+                                fill=self.faded(palette["accent"], palette) if on else palette["surface_alt"])
+                self.create_text(right - wide / 2, middle, text=item.badge, font=small, fill=palette["accent_text"] if on else ink if ink == palette["text_disabled"] else palette["text_muted"])
             right -= wide + self.px(8)
         self.create_text(left, middle, text=ctl.fit_text(font, item.caption, right - left), anchor="w", font=font, fill=ink)
 
@@ -1283,16 +1311,24 @@ class Stepper(ctl.Control):
             done, now = index < self._current, index == self._current
             left = x
             accent = self.faded(palette["accent_hover" if index == self._over else "accent"], palette)
-            if done or now:
+            if self.classic:  # square marks: a step that is done is a ticked box, the present one has the selection colour, the rest stand out
+                box = (x, round(middle - size / 2), x + size, round(middle - size / 2) + size, self.px(6))
+                if now and self.enabled:
+                    self.round_rect(*box, fill=accent, outline=palette["text"], width=self.px(1))
+                elif now:
+                    self.round_rect(*box, fill=palette["surface_alt"], relief="sunken")
+                else:
+                    self.round_rect(*box, fill=palette["surface" if done else "window"], relief="sunken" if done else "raised")
+            elif done or now:
                 self.disc(x + size / 2, middle, size / 2, fill=accent)
             else:
                 self.disc(x + size / 2, middle, size / 2, fill=palette["surface"], outline=palette["border"], width=max(1.5, self.px(3) / 2))
             if done:
                 glyph = self.px(14)
-                self.stamp(icons.image(self, "check", glyph, palette["accent_text"]), x + (size - glyph) / 2, middle - glyph / 2)
+                self.stamp(icons.image(self, "check", glyph, self.ink(palette) if self.classic else palette["accent_text"]), x + (size - glyph) / 2, middle - glyph / 2)
             else:
                 self.create_text(x + size / 2, middle, text=str(index + 1), font=self.font(0.9, "bold"),
-                                 fill=palette["accent_text"] if now else self.ink(palette, "text_muted"))
+                                 fill=palette["accent_text"] if now and (self.enabled or not self.classic) else self.ink(palette, "text_muted"))
             x += size
             if index in named:
                 self.create_text(x + gap, middle, text=name, anchor="w", font=bold if now else font,
@@ -1469,7 +1505,16 @@ class Pagination(ctl.Control):
                 fill = palette["accent"] if self.enabled else palette["surface_alt"]
             elif live and what == self._over:
                 fill = look.blend(self, self.backdrop(), palette["text"], 0.14 if what == self._down else 0.07)
-            if fill:
+            ink = palette["accent_text"] if on and self.enabled else self.ink(palette)
+            if self.classic:  # the page that is shown has the selection colour; a button stands out under the pointer
+                if on and self.enabled:
+                    fill, ink = overlay.chosen(self, palette)
+                    self.round_rect(x, top, x + wide, top + size, radius, fill=fill)
+                elif on:
+                    self.round_rect(x, top, x + wide, top + size, radius, fill=palette["surface_alt"], relief="sunken")
+                elif fill:
+                    self.round_rect(x, top, x + wide, top + size, radius, fill=palette["window"], relief="pressed" if what == self._down else "raised")
+            elif fill:
                 self.round_rect(x, top, x + wide, top + size, radius, fill=fill)
             middle = x + wide / 2
             if isinstance(what, str):
@@ -1478,8 +1523,7 @@ class Pagination(ctl.Control):
                 for step in (-1, 0, 1):
                     self.disc(middle + step * self.px(5), height / 2, max(1.0, self.px(2) / 2), fill=self.ink(palette, "text_muted"))
             else:
-                self.create_text(middle, height / 2, text=str(what), font=font,
-                                 fill=palette["accent_text"] if on and self.enabled else self.ink(palette))
+                self.create_text(middle, height / 2, text=str(what), font=font, fill=ink)
             x += wide + gap
         self.ring(start, top, x - gap, top + size, palette, radius)
 
@@ -1552,10 +1596,27 @@ class Drawer:
 
     def restyle(self) -> None:
         palette = look.colours(self.panel)
+        classic, back = overlay.classic(self.panel), palette["surface"]  # the body holds content of the program: a surface in every style
         for part in (self.panel, self.header, self.body, self.caption):
-            part.configure(background=palette["surface"])
+            part.configure(background=back)
         self.caption.configure(foreground=palette["text"], font=look.font(self.panel, factor=1.2, weight="bold"))
-        self.line.configure(background=palette["border"])
+        pad, near, small = (look.px(self.panel, value) for value in (20, 12, 3))
+        if classic:  # the title of a window above it: a navy bar in Windows 95, a yellow tab in BeOS
+            bar, ink = overlay.title_colours(self.panel, palette)
+            tab = paint.shape_of(self.panel).name == "beos"
+            self.header.configure(background=back if tab else bar)
+            self.caption.configure(background=bar, foreground=ink, font=look.font(self.panel, weight="bold"), padx=near, pady=small)
+            self.caption.pack_configure(expand=not tab, fill="both")
+            self.close_button.pack_configure(padx=small, pady=small)
+            self.header.pack_configure(padx=small, pady=(small, near))
+        else:
+            self.caption.configure(padx=0, pady=0)
+            self.caption.pack_configure(expand=True, fill="x")
+            self.close_button.pack_configure(padx=0, pady=0)
+            self.header.pack_configure(padx=(pad, near), pady=(look.px(self.panel, 14), look.px(self.panel, 10)))
+        self.close_button.kind = "soft" if classic else "ghost"  # a small raised button on the bar of the title
+        self.close_button.configure(width=look.px(self.panel, 24 if classic else 34), height=look.px(self.panel, 24 if classic else 34))
+        self.line.configure(background=palette["text" if classic else "border"])
         self.close_button.invalidate()
 
     def open(self) -> None:
@@ -1796,17 +1857,18 @@ class _PaletteList(ctl.Control):
                 self.create_text(side + self.px(10), middle + self.px(3), text=what, anchor="w", font=self.font(0.88, "bold"), fill=palette["text_muted"])
                 continue
             on = number == self.active
+            fill, ink = (*overlay.chosen(self, palette), ) if on and self.classic else (palette["accent_soft"], "")
             if on:
-                self.round_rect(side, top, width - side, bottom, self.px(8), fill=palette["accent_soft"])
+                self.round_rect(side, top, width - side, bottom, self.px(8), fill=fill)
             left, right = side + self.px(10), width - side - self.px(10)
             if what.icon:
-                self.stamp(icons.image(self, what.icon, glyph, palette["accent" if on else "text_muted"]), left, middle - glyph / 2)
+                self.stamp(icons.image(self, what.icon, glyph, ink or palette["accent" if on else "text_muted"]), left, middle - glyph / 2)
             left += glyph + self.px(10)
             if what.shortcut:
                 small = self.font(0.88)
-                self.create_text(right, middle, text=what.shortcut, anchor="e", font=small, fill=palette["text_muted"])
+                self.create_text(right, middle, text=what.shortcut, anchor="e", font=small, fill=ink or palette["text_muted"])
                 right -= small.measure(what.shortcut) + self.px(12)
-            self._write(left, right, middle, what.name, set(places), font, bold, palette)
+            self._write(left, right, middle, what.name, set(places), font, bold, {**palette, "text": ink, "accent": ink} if ink else palette)
 
     def _write(self, left: float, right: float, middle: float, name: str, places: set[int], font: Any, bold: Any, palette: dict[str, str]) -> None:
         """The name with the letters that match in bold."""
@@ -1901,6 +1963,7 @@ class CommandPalette:
 
         self.panel = tk.Frame(window, borderwidth=0, highlightthickness=0)
         self.sheet = overlay.Sheet(self.panel, radius=12, shadow=6)
+        self._field: look.Backing | None = None  # the box that the entry lies in, in a classic style
         inside = self.sheet.pad + px(1)
         self.top = tk.Frame(self.panel, borderwidth=0)
         self.variable = tk.StringVar(self.panel)
@@ -1991,12 +2054,25 @@ class CommandPalette:
         if self.panel is None:
             return
         palette = look.colours(self.window)
-        back = palette["surface"]
-        for part in (self.panel, self.top, self.icon):
+        classic = overlay.classic(self.window)
+        panel = overlay.panel(self.window, palette)
+        back = palette["surface"]  # what is typed in is white in every style; around it a classic style has its grey
+        self.panel.configure(background=panel)
+        for part in (self.top, self.icon):
             part.configure(background=back)
-        self.sheet.paint(back, palette["border"])
+        if classic and self._field is None:
+            self._field = look.Backing(self.top, 0)
+        elif not classic and self._field is not None:
+            self._field.destroy()
+            self._field = None
+        if self._field is not None:
+            self._field.paint(back, "")
+        edge = look.px(self.window, 5) if classic else 0
+        self.icon.pack_configure(pady=edge)
+        self.entry.pack_configure(pady=edge, padx=(0, edge))
+        self.sheet.paint(panel, palette["border"], "raised")
         self._cover()
-        self.rule.configure(background=palette["border"])
+        self.rule.configure(background=panel if classic else palette["border"])
         self.icon.configure(image=icons.image(self.window, "search", look.px(self.window, 18), palette["text_muted"]))
         font = look.font(self.window, factor=1.15)
         self.entry.configure(background=back, foreground=palette["text"], insertbackground=palette["text"], font=font,

@@ -33,7 +33,13 @@ def bubble(owner: tk.Misc, text: str, wrap: int = WRAP) -> tk.Toplevel:
                      justify="left", wraplength=look.px(owner, wrap), font=look.font(owner, factor=0.92))
     label.pack(padx=look.px(owner, 10), pady=look.px(owner, 6))
     sheet = overlay.Sheet(window, radius=6)
-    sheet.paint(back, palette["border"] if dark else back)
+    if overlay.classic(owner):  # pale yellow with a dark line around it, and square
+        back, ink = look.TIP, "#000000"
+        label.configure(background=back, foreground=ink)
+        sheet.radius = 0
+        sheet.paint(back, ink)
+    else:
+        sheet.paint(back, palette["border"] if dark else back)
     window._sheet = sheet  # type: ignore[attr-defined]
     return window
 

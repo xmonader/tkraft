@@ -150,11 +150,16 @@ class Led(ctl.Control):
         size = min(height - 2 * self.px(4), self.px(10))
         cx, cy = self.px(5) + size / 2, height / 2
         lit = status_colour(self, palette, self.colour)
-        if self._on and self.enabled:
+        dim = look.blend(self, palette["border"], palette["text_disabled"], 0.35 if self.enabled else 0.0)
+        if self.classic:  # a lamp that lies in the panel, without a glow around it
+            across = size + 2 * len(paint.shape_of(self).sunken) * paint.unit_of(self)
+            left, top = round(cx - across / 2), round(cy - across / 2)
+            self.round_rect(left, top, left + across, top + across, across / 2, fill=lit if self._on and self.enabled else dim, relief="sunken")
+        elif self._on and self.enabled:
             self.disc(cx, cy, size / 2 + self.px(4), fill=look.blend(self, self.backdrop(), lit, 0.22))
             self.disc(cx, cy, size / 2, fill=lit)
         else:
-            self.disc(cx, cy, size / 2, fill=look.blend(self, palette["border"], palette["text_disabled"], 0.35 if self.enabled else 0.0))
+            self.disc(cx, cy, size / 2, fill=dim)
         if self.text:
             font = self.font()
             left = cx + size / 2 + self.px(10)
@@ -213,7 +218,7 @@ class SevenSegment(ctl.Control):
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         pad = self.px(8)
         back = palette["surface"] if self.enabled else palette["surface_alt"]
-        self.round_rect(0, 0, width, height, self.px(8), fill=back, outline=palette["border"], width=self.px(1))
+        self.round_rect(0, 0, width, height, self.px(8), fill=back, outline="" if self.classic else palette["border"], width=self.px(1), relief="sunken")
         cell_w = (width - 2 * pad) / self.digits
         cell_h = height - 2 * pad
         digit_w = min(cell_w * 0.78, cell_h * 0.6)

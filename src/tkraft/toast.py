@@ -160,7 +160,7 @@ class Toast:
 
     def _build(self, item: _Item) -> None:
         host, palette = self._host, look.colours(self._host)
-        back, wide = palette["surface"], look.px(host, self.width)
+        back, wide = overlay.panel(host, palette), look.px(host, self.width)
 
         def px(value: int) -> int:
             return look.px(host, value)
@@ -168,7 +168,7 @@ class Toast:
         frame = item.frame = tk.Frame(host, background=back, borderwidth=0, highlightthickness=0, cursor="hand2")
         sheet = item.sheet = overlay.Sheet(frame, RADIUS, SHADOW)
         edge = palette["border"] if overlay.is_dark(host, back) else look.blend(host, palette["border"], back, 0.35)
-        sheet.paint(back, edge)
+        sheet.paint(back, edge, "raised")
         inner = tk.Frame(frame, background=back)
         inner.pack(fill="both", expand=True, padx=sheet.pad + px(12), pady=sheet.pad + px(12))
         inner.columnconfigure(1, weight=1)

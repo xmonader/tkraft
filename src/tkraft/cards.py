@@ -52,7 +52,7 @@ def _click_style(theme: Any, name: str) -> str:
         p = theme.palette()
         rest = theme.blend(p["border"], p["surface"], 0.35) if shadow else p["border"]
         edges = {"normal": (rest, 1), "hover": (theme.blend(p["border"], p["accent"], 0.6), 1), "pressed": (p["accent"], 1), "focus": (p["accent"], 2)}
-        made = {key: painter._box(f"click.{name}.{key}", skin.CARD_RADIUS, p["surface"], edge, width, shadow, middle=96)
+        made = {key: painter._box(f"click.{name}.{key}", skin.CARD_RADIUS, p["surface"], edge, width, shadow, middle=96, relief="sunken")
                 for key, (edge, width) in edges.items()}
         painter._element(element, made["normal"], ("disabled", made["normal"]), ("pressed", made["pressed"]), ("focus", made["focus"]),
                          ("active", made["hover"]), border=pad + px(skin.CARD_RADIUS), padding=pad or 1)
@@ -254,8 +254,8 @@ class _StatFace(Drawn):
         if self.icon:
             tile = self.px(32)
             room -= tile + self.px(12)
-            self.round_rect(width - tile, 0, width, tile, self.px(8), fill=palette["accent_soft"])
-            self.picture(self.icon, width - tile / 2, tile / 2, self.px(16), palette["accent"])
+            self.round_rect(width - tile, 0, width, tile, self.px(8), fill=palette["window" if self.classic else "accent_soft"], relief="sunken")
+            self.picture(self.icon, width - tile / 2, tile / 2, self.px(16), palette["text" if self.classic else "accent"])
         self.create_text(0, label / 2, text=ctl.fit_text(font, self.label, room), font=font, fill=palette["text_muted"], anchor="w")
         self.create_text(0, label + self.px(4) + value / 2, text=ctl.fit_text(big, self.value_text, room), font=big, fill=palette["text"], anchor="w")
         text, way = self.change()
@@ -267,7 +267,8 @@ class _StatFace(Drawn):
             arrow = size + self.px(4) if way else 0
             used = small.measure(text) + arrow + self.px(16)
             tint = look.blend(self, palette["surface"], colour, 0.18 if self.dark else 0.1)
-            self.round_rect(0, middle - high / 2, used, middle + high / 2, self.px(6), fill=tint)
+            if not self.classic:  # the old desktops had no tints: the colour of the text says it
+                self.round_rect(0, middle - high / 2, used, middle + high / 2, self.px(6), fill=tint)
             if way:
                 self.picture("arrow_up" if way > 0 else "arrow_down", self.px(8) + size / 2, middle, size, colour)
             self.create_text(self.px(8) + arrow, middle, text=text, font=small, fill=colour, anchor="w")
@@ -387,7 +388,10 @@ class EmptyState(Drawn):
         middle, wrap = width / 2, min(self.px(self.MAX_TEXT), room)
         for part, high, gap in parts:
             if part == "icon":
-                self.disc(middle, y + high / 2, high / 2, fill=look.blend(self, palette["surface_alt"], self.backdrop(), 0.15))
+                if self.classic:  # a round well in the grey of the window
+                    self.round_rect(round(middle - high / 2), y, round(middle - high / 2) + high, y + high, high / 2, fill=palette["window"], relief="sunken")
+                else:
+                    self.disc(middle, y + high / 2, high / 2, fill=look.blend(self, palette["surface_alt"], self.backdrop(), 0.15))
                 self.picture(self.icon, middle, y + high / 2, self.px(24), self.ink(palette, "text_muted"))
             elif part == "button" and self.button is not None:
                 self.button.place(x=round(middle), y=y, anchor="n")
@@ -467,8 +471,9 @@ class Timeline(Drawn):
                 self.disc(cx, cy, self.px(5), fill=self.backdrop(), outline=self.ink(palette, "text_disabled"), width=self.px(2))
             else:
                 colour = palette[item["status"]] if self.enabled else palette["text_disabled"]
-                self.disc(cx, cy, self.px(8), fill=look.blend(self, self.backdrop(), colour, 0.2))
-                self.disc(cx, cy, self.px(4), fill=colour)
+                if not self.classic:  # no glow around the mark on the old desktops
+                    self.disc(cx, cy, self.px(8), fill=look.blend(self, self.backdrop(), colour, 0.2))
+                self.disc(cx, cy, self.px(5 if self.classic else 4), fill=colour)
             room, below = width - left, y + line
             if item["time"] and stacked:
                 self.create_text(left, below + self.px(1), text=ctl.fit_text(small, item["time"], room), font=small,

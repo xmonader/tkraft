@@ -39,6 +39,7 @@ FRAME_MS = 20
 GLIDE_S = 0.28
 SHIMMER_MS = 50
 SHIMMER_S = 1.8  # one pass of the light and the pause after it
+CLASSIC_BAR = 14  # the least thickness of a progress bar with an edge of two tones, in design pixels
 
 
 def pill(control: ctl.Control, left: float, top: float, right: float, bottom: float, colour: str) -> None:
@@ -141,11 +142,34 @@ class ProgressBar(_Progress):
 
     def natural(self, width: int) -> tuple[int, int]:
         text = self.font(0.9).metrics("linespace") if self.show_text else 0
-        return self.px(240), max(self.px(self.thickness), text)
+        return self.px(240), max(self._thick(), text)
+
+    def _thick(self) -> int:
+        """How thick the bar is drawn. A classic one lies in a trough, whose edge needs room around the blocks."""
+        return max(self.px(self.thickness), self.px(CLASSIC_BAR)) if self.classic else self.px(self.thickness)
+
+    def _classic_bar(self, top: int, end: int, thick: int, left: float, right: float, fill: str, palette: dict[str, str]) -> None:
+        """The bar of the old desktops between ``left`` and ``right``: a trough that lies in, filled with separate
+        blocks in Windows 95 and with one bar on white in BeOS."""
+        blocks = paint.shape_of(self).name == "win95"
+        self.round_rect(0, top, end, top + thick, 0, fill=palette["window" if blocks else "surface"], relief="sunken")
+        inset = len(paint.shape_of(self).sunken) * paint.unit_of(self) + (self.px(1) if blocks else 0)
+        low, high, first, last = top + inset, top + thick - inset, inset, end - inset
+        left, right = max(first, round(left)), min(last, round(right))
+        if high <= low or right <= left:
+            return
+        if not blocks:
+            self.create_rectangle(left, low, right, high, fill=fill, width=0, tags="done")
+            return
+        wide, gap = max(self.px(4), round((high - low) * 0.75)), self.px(2)
+        x = first + (left - first) // (wide + gap) * (wide + gap)
+        while x < right:
+            self.create_rectangle(max(x, first), low, min(x + wide, last), high, fill=fill, width=0, tags="done")
+            x += wide + gap
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         track, fill = self.shades(palette)
-        thick = min(height, self.px(self.thickness))
+        thick = min(height, self._thick())
         top = math.ceil((height - thick) / 2)
         end = width
         if self.show_text and not self.indeterminate:
@@ -153,6 +177,13 @@ class ProgressBar(_Progress):
             end -= font.measure("100%") + self.px(10)
             self.create_text(width, height / 2, text=self.percent(), font=font, fill=self.ink(palette, "text_muted"), anchor="e")
         if end < thick:
+            return
+        if self.classic:
+            done = (0.0, end * self._shown)
+            if self.indeterminate:
+                part = time.monotonic() / self.PASS_S % 1.0 if self.enabled else 0.0
+                done = (end * 1.3 * part - end * 0.3, end * 1.3 * part) if self.enabled else (0.0, 0.0)
+            self._classic_bar(top, end, thick, *done, fill, palette)
             return
         pill(self, 0, top, end, top + thick, track)
         if self.indeterminate:
@@ -265,8 +296,11 @@ class Alert(Drawn):
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         colour = palette["accent" if self.kind == "info" else self.kind] if self.enabled else palette["text_disabled"]
         fill = look.blend(self, palette["surface"], colour, 0.13 if self.dark else 0.07)
+        if self.classic:  # a raised grey panel; the kind shows in the colour of the mark
+            fill = palette["window"]
         self.inside = fill
-        self.round_rect(0, 0, width, height, self.px(8), fill=fill, outline=look.blend(self, palette["surface"], colour, 0.32), width=self.px(1))
+        self.round_rect(0, 0, width, height, self.px(8), fill=fill, outline="" if self.classic else look.blend(self, palette["surface"], colour, 0.32),
+                        width=self.px(1), relief="raised")
         left, room, title, text = self._layout(width)
         gap = self.px(2) if title and text else 0
         top = round((height - title - gap - text) / 2)
@@ -375,12 +409,21 @@ class Chip(Pressable):
             strength = 0.22 if self.dark else 0.11
             fill = look.blend(self, p["surface"], p[colour], strength + (0.08 if self.hot == "main" else 0))
             edge, ink = look.blend(self, p["surface"], p[colour], 0.55) if self._chosen else "", p[colour]
-        ring = self.ringed
-        self.round_rect(0, 0, width, height, self.px(6), fill=fill, outline=p["accent"] if ring else edge, width=self.px(2 if ring else 1), tags="ring" if ring else "")
+        ring, relief = self.ringed, ""
+        if self.classic:  # a small grey button: it lies in while chosen, the kind shows in its text
+            down = self.held == "main" and self.hot == "main"
+            fill, edge, relief = p["surface_alt" if self._chosen else "window"], "", "pressed" if down else "sunken" if self._chosen else "raised"
+            ink = p["text" if self.enabled else "text_disabled"]
+        self.round_rect(0, 0, width, height, self.px(6), fill=fill, outline=p["text" if self.classic else "accent"] if ring else edge,
+                        width=self.px(2 if ring else 1), tags="ring" if ring else "", relief=relief)
+        mark = ink
+        if self.classic and self.enabled and self.kind != "default":  # the text stays black on the grey; a stripe and the icon have the colour
+            mark, inset = p[self.kind], self.px(2 if ring else 0) + len(paint.shape_of(self).raised) * paint.unit_of(self) + self.px(1)
+            self.create_rectangle(inset, inset, inset + self.px(3), height - inset, fill=mark, width=0, tags="kind")
         left = self.px(10)
         if self.icon:
             size = self.px(14)
-            self.picture(self.icon, left + size / 2, height / 2, size, ink)
+            self.picture(self.icon, left + size / 2, height / 2, size, mark)
             left += size + self.px(6)
         right = width - (self.px(26) if self.closable else self.px(8))
         font = self.font(0.9)
@@ -389,7 +432,10 @@ class Chip(Pressable):
             cx = width - self.px(14)
             if self.hot == "close":
                 half = self.px(9)
-                self.round_rect(cx - half, height / 2 - half, cx + half, height / 2 + half, self.px(4), fill=look.blend(self, fill, ink, 0.28 if self.held else 0.16))
+                if self.classic:
+                    self.round_rect(cx - half, height / 2 - half, cx + half, height / 2 + half, 0, fill=p["window"], relief="pressed" if self.held else "raised")
+                else:
+                    self.round_rect(cx - half, height / 2 - half, cx + half, height / 2 + half, self.px(4), fill=look.blend(self, fill, ink, 0.28 if self.held else 0.16))
             self.picture("close", cx, height / 2, self.px(12), ink if self.hot == "close" else look.blend(self, ink, fill, 0.3))
 
 
@@ -428,6 +474,9 @@ class Skeleton(Drawn):
             high, step = self.px(12), self.px(22)
             self._parts = [(0, row * step, round(width * 0.62) if row and row == self.lines - 1 else width, row * step + high, self.px(4))
                            for row in range(self.lines)]
+        corner = paint.shape_of(self).corner
+        if corner is not None and self.shape != "circle":  # the light follows the corners that the style cuts back
+            self._parts = [(*part[:4], min(part[4], corner * paint.unit_of(self))) for part in self._parts]
         base = look.blend(self, palette["surface_alt"], palette["border"], 0.35)
         for part in self._parts:
             self.round_rect(*part, fill=base)
@@ -526,7 +575,10 @@ def draw_series(control: ctl.Control, values: Sequence[float], kind: str, left: 
                round(dot + 1 + inner_h * (1 - ((value / 2 - low / 2) / half if half else 0.5)), 1)) for index, value in enumerate(values)]
     if kind == "area" and len(points) > 1:
         shape = [*points, (points[-1][0], height), (points[0][0], height)]
-        control.stamp(paint.polygon(control, width, height, shape, fill=colour, opacity=0.16), left, top)
+        if control.classic:  # a plain grey under the line: the old desktops had no see-through colours
+            control.stamp(paint.polygon(control, width, height, shape, fill=look.colours(control, control._override)["surface_alt"]), left, top)
+        else:
+            control.stamp(paint.polygon(control, width, height, shape, fill=colour, opacity=0.16), left, top)
     if len(points) > 1:
         control.stamp(paint.strokes(control, width, height, [(points, thick, colour)]), left, top)
     control.disc(left + points[-1][0], top + points[-1][1], dot, fill=colour)

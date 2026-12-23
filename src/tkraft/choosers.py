@@ -35,6 +35,7 @@ from . import dialogs as dialogs
 from . import fieldbox as fieldbox
 from . import imaging as imaging
 from . import look as look
+from . import overlay as overlay
 from . import paint as paint
 from . import pickers as pickers
 from . import press as press
@@ -269,7 +270,10 @@ class _Compare(press.Pressable):
         columns = [(paint.rgb(self, colour), opacity) for colour, opacity in (self.old, self.new)]
         strip = _strip_png([columns[0]] * half + [columns[1]] * (width - half), high, radius, self.px(6), _checks(self, palette))
         self.stamp(tk.PhotoImage(master=self, data=strip, format="png"), 0, 0)
-        self.round_rect(0, 0, width, high, radius, outline=palette["text_muted"] if self.hot else palette["border"], width=self.px(1))
+        if self.classic:  # the two colours lie in a box, as a colour well of the time
+            self.round_rect(0, 0, width, high, radius, relief="sunken")
+        else:
+            self.round_rect(0, 0, width, high, radius, outline=palette["text_muted"] if self.hot else palette["border"], width=self.px(1))
         if self.ringed:
             self.round_rect(0, 0, width, high, radius, outline=palette["accent"], width=self.px(2), tags="ring")
         for text, x in (("Before", half / 2), ("New", half + (width - half) / 2)):
@@ -655,10 +659,15 @@ class _FamilyList(_Choices):
         for row in range(self._top, min(len(self._rows), self._top + height // high + 1)):
             y = (row - self._top) * high
             fill = palette["accent_soft"] if row in self._chosen_rows else palette["hover"] if row == self._hot else ""
+            ink = self.ink(palette)
+            if self.classic:  # the chosen family in the selection colour; the pointer lights only what the desktop lit
+                fill = "" if fill == palette["hover"] == palette["window"] else fill
+                if self._lit(row):
+                    fill, ink = overlay.chosen(self, palette)
             if fill:
                 self.round_rect(0, y + inset, width, y + high - inset, self.px(6), fill=fill)
             name = ctl.fit_text(font, self._rows[row], width - 3 * pad - self.px(40))
-            self.create_text(pad, y + high / 2, text=name, anchor="w", font=font, fill=self.ink(palette))
+            self.create_text(pad, y + high / 2, text=name, anchor="w", font=font, fill=ink)
             face = self.faces.get(self._rows[row])
             if face is None:
                 self._waiting.append(row)
@@ -667,9 +676,13 @@ class _FamilyList(_Choices):
         if self._waiting and self._loader is None:
             self._loader = look.later(self, self._load_one, 1)
 
+    def _lit(self, row: int) -> bool:
+        """Whether the row is drawn in the selection colour of a classic style."""
+        return self.classic and self.enabled and row in self._chosen_rows
+
     def _sample(self, row: int, face: tkfont.Font, palette: dict[str, str]) -> None:
         self.create_text(self.winfo_width() - self.px(10), (row - self._top + 0.5) * self.row_height, text="Aa", anchor="e", font=face,
-                         fill=palette["text_muted"], tags="face")
+                         fill=overlay.chosen(self, palette)[1] if self._lit(row) else palette["text_muted"], tags="face")
 
     def _load_one(self) -> None:
         """Open one font and return to the event loop, so that scrolling and typing go on."""

@@ -113,7 +113,8 @@ class Panes(tk.PanedWindow):
     def _paint_lines(self) -> None:
         palette = self._theme.palette() if self._theme is not None else look.colours(self)
         for index, line in enumerate(self._lines):
-            line.configure(background=palette["accent" if index == self._lit else "border"])
+            lit = "text_muted" if paint.shape_of(self).classic else "accent"  # a splitter of the old desktops is plain grey
+            line.configure(background=palette[lit if index == self._lit else "border"])
 
     def _sash_at(self, x: int, y: int) -> int:
         found = self.identify(x, y)
@@ -433,6 +434,9 @@ class Collapsible(tk.Frame):
         outside = overlay.fill_of(self)
         plain = outside if self.flat else palette["surface_alt"]
         background = look.blend(self, plain, palette["text"], 0.06) if self._hover else plain
+        if paint.shape_of(self).classic:  # a bar that stands out like a button; nothing lights up under the pointer
+            background = plain = outside if self.flat else palette["window"]
+            self.backing.relief = "" if self.flat else "raised"
         self.header.configure(background=background, highlightbackground=outside, highlightcolor=outside)
         for part in (self.arrow, self.title):
             part.configure(background=background)
