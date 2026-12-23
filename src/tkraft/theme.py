@@ -174,6 +174,7 @@ COLOR_RULES: dict[str, tuple[tuple[str, str], ...]] = {
     "Text": (
         ("background", "surface"), ("foreground", "text"), ("insertbackground", "text"),
         ("selectbackground", "accent"), ("selectforeground", "accent_text"),
+        ("inactiveselectbackground", "accent"),  # or a match found from another window is white on Tk's light grey
         ("highlightbackground", "border"), ("highlightcolor", "accent"),
     ),
     "Listbox": (
@@ -218,6 +219,8 @@ SCALED_STATIC = {"borderwidth", "highlightthickness", "sliderlength", "width"}
 
 def _database_name(option: str) -> str:
     """The option-database spelling of a widget option (``selectbackground`` -> ``selectBackground``)."""
+    if option == "inactiveselectbackground":
+        return "inactiveSelectBackground"  # two capitals: the rule below finds one
     return re.sub(
         r"(?<=.)(background|foreground|color|thickness|width|length|relief)$",
         lambda match: match.group(1).capitalize(),

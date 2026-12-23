@@ -471,3 +471,14 @@ def test_the_link_of_a_toolbar_button_ends_when_the_button_is_destroyed(tk_root:
     tk_root.update()
 
     assert action._links == [] and errors == []
+
+
+def test_a_plain_text_widget_keeps_the_selection_colours_without_the_focus(tk_root: tk.Tk) -> None:
+    kit = theme.attach(tk_root, {"mode": "light"})
+    text = tk.Text(tk_root)
+    text.pack()
+    tk_root.update()
+    assert str(text.cget("inactiveselectbackground")) == kit.palette()["accent"]
+    kit.set_mode("dark")
+    tk_root.update()
+    assert str(text.cget("inactiveselectbackground")) == kit.palette()["accent"]
