@@ -54,13 +54,34 @@ Expression bindings in `bind` accept names, attributes, comparisons and boolean 
 
 ## Examples
 
+`examples/` holds 18 programs, each small enough to read in one sitting and each driven by a test. Start with the launcher: it lists them, shows the source of the chosen one and runs it.
+
 ```bash
-python3 examples/showcase.py               # every component; try: showcase.py dark charts
-python3 examples/workbench.py              # a small Python editor
-python3 examples/before_after.py           # a ttk program; add "plain" to see it without TKraft
-python3 examples/contacts.py
-python3 examples/responsive.py
+python3 examples/launcher.py
 ```
+
+| Program | What it is | Shows |
+|---|---|---|
+| `showcase.py` | Every component on its own page; try `showcase.py dark charts` | the whole library |
+| `before_after.py` | An ordinary ttk program; add `plain` to see it without TKraft | `theme` |
+| `workbench.py` | A small Python editor that runs the file you edit | `codeview`, `docking`, `window`, `printing` |
+| `contacts.py` | A contact list with a slide-in form | `grid`, `search`, `navigation.Drawer`, `toast` |
+| `expenses.py` | An expense tracker grouped by category, with a chart and CSV export | `grid` groups and totals, `chart`, `validate` |
+| `orders.py` | Customers and their orders as master and detail | `records`, `table`, `lookup`, `panes` |
+| `planner.py` | A calendar by day, week and month | `agenda`, `pickers`, `navigation.Drawer` |
+| `notes.py` | Notes in rich text, kept as Markdown files | `richtext`, `rich_format`, `window`, `dialogs` |
+| `invoice.py` | An invoice with a print preview and a PDF | `print_layout`, `printing`, `pdf`, editable `grid` |
+| `reader.py` | A Markdown reader with a file tree, an outline and find | `markdown`, `tree`, `find` |
+| `photos.py` | A picture browser with zoom and a slide show | `tiles`, `imageview`, `carousel`, `imaging` |
+| `monitor.py` | A live dashboard of the machine it runs on | `cards.StatCard`, `feedback`, `chart`, `schedule`, `tasks` |
+| `sketch.py` | A drawing program with undo, JSON files and SVG export | `actions`, `undo`, `choosers`, `window` |
+| `chat.py` | A chat room over the local network | `net`, `toast`, `indicators` |
+| `todo.py` | A task list with undo, drag to reorder and a command palette | `undo`, `actions`, `dnd`, `settings` |
+| `timer.py` | A focus timer that stays right after the computer slept | `schedule`, `feedback.ProgressRing`, `slider` |
+| `signup.py` | A wizard in four steps that checks each field as you type | `navigation.Stepper`, `validate`, `propgrid` |
+| `responsive.py` | Background work with progress and cancel | `tasks`, `logging` |
+
+The programs that keep data write it under your configuration folder (`~/.config` on Linux), never into the repository.
 
 ## Website
 

@@ -111,3 +111,10 @@ def test_a_file_that_is_no_python_is_listed_and_cannot_be_run(launcher, tmp_path
 def test_an_empty_folder_gives_a_window_that_says_so(launcher) -> None:
     window = launcher()
     assert names(window) == [] and window.title.cget("text") == "No examples in this folder" and window.start.cget("state") == "disabled"
+
+
+def test_the_readme_lists_every_example() -> None:
+    readme = (EXAMPLES.parent / "README.md").read_text(encoding="utf-8")
+    missing = [path.name for path in sorted(EXAMPLES.glob("*.py")) if f"`{path.name}`" not in readme and path.name not in readme.split("## Examples")[1]]
+    assert missing == []
+    assert f"holds {len(list(EXAMPLES.glob('*.py'))) - 1} programs" in readme
