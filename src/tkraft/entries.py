@@ -47,7 +47,9 @@ def strength(text: str) -> int:
         raise TypeError(f"text must be a str, not {type(text).__name__}")
     folded = text.casefold()
     stem = folded.rstrip(DIGITS + "!@#$%^&*()-_=+.?")
-    if len(text) < 8 or len(set(text)) < 4 or folded in COMMON or stem in COMMON:
+    # the listed password may itself end in digits, so try each cut between the stem and the whole text
+    common = any(folded[:end] in COMMON for end in range(len(stem), len(folded) + 1))
+    if len(text) < 8 or len(set(text)) < 4 or common:
         return 0
     kinds = len({"lower" if c.islower() else "upper" if c.isupper() else "digit" if c.isdigit() else "other" for c in text})
     return min(4, 1 + (kinds >= 2) + (kinds >= 3) + (len(text) >= 12) + (len(text) >= 16))
@@ -368,7 +370,9 @@ class IpEntry(look.StateOption, look.Watchable, tk.Frame):
     an address. A partly filled field has the red outline once it is left. ``address`` is an ``IPv4Address`` or None.
     Leading zeros count as decimal: ``010`` is ten.
 
-    A variable that the program sets to text that is no address empties the parts and shows the red outline.
+    A variable that holds or is set to text that is no address empties the parts and shows the red outline.
+
+    The parts count as one control: ``<FocusOut>`` reaches the field's bindings only when the keyboard leaves all four.
     """
 
     STATES = ("normal", "readonly", "disabled")
@@ -378,14 +382,22 @@ class IpEntry(look.StateOption, look.Watchable, tk.Frame):
                  **options: Any) -> None:
         self._check_state(state)
         holder = _string_variable(master, variable)
-        first = _address_parts(text if text is not None and text != "" else holder.get())
+        given = text is not None and text != ""
+        junk = False
+        try:
+            first = _address_parts(text if given else holder.get())
+        except ValueError:
+            if given:
+                raise
+            first, junk = ["", "", "", ""], True  # as when the variable is set to such text later
         super().__init__(master, borderwidth=0, highlightthickness=0, takefocus=0, **_frame_options(self, options))
         self._init_watch()
         self._init_state(state)
         self.variable = holder
         self._at = 0  # the part that Tab goes to
         self._skip_dot = -1  # the part reached by typing a third digit: a dot typed there is the one already meant
-        self._busy = self._junk = self._invalid = self._focused = self._hovered = False
+        self._busy = self._invalid = self._focused = self._hovered = False
+        self._junk = junk
         self.backing = look.Backing(self)
         self.backing.bind("<Button-1>", lambda _event: self._go(self._first_empty(), "end"))
         check = self.register(_part_fits)
@@ -409,7 +421,7 @@ class IpEntry(look.StateOption, look.Watchable, tk.Frame):
             edge = look.px(self, fieldbox.EDGE)
             entry.pack_configure(padx=(edge if index == 0 else 0, edge if index == 3 else 0), pady=(spare // 2, spare - spare // 2))
         self._told = self.value
-        if self.variable.get() != self._told:
+        if not junk and self.variable.get() != self._told:
             self.variable.set(self._told)
         look.trace(self, self.variable, self._variable_written)
         self.bind("<Enter>", lambda event: self._hover(event, True), add="+")
@@ -424,7 +436,7 @@ class IpEntry(look.StateOption, look.Watchable, tk.Frame):
         entry.bind("<<PasteSelection>>", lambda _event: self._paste(index, "PRIMARY"))
         entry.bind("<Button-1>", lambda _event: setattr(self, "_skip_dot", -1), add="+")
         entry.bind("<FocusIn>", lambda _event: self._focus_changed(True, index), add="+")
-        entry.bind("<FocusOut>", lambda _event: self._focus_changed(False, index), add="+")
+        entry.bind("<FocusOut>", lambda _event: self._part_left(index), add="+")
 
     # -- the value ---------------------------------------------------------------------------------
 
@@ -441,8 +453,7 @@ class IpEntry(look.StateOption, look.Watchable, tk.Frame):
         self._junk = False
         self._write(parts)
         if not any(parts):
-            self._at = 0
-            self._tab_stop()
+            self._start_again()
         self._sync()
 
     @property
@@ -495,6 +506,8 @@ class IpEntry(look.StateOption, look.Watchable, tk.Frame):
             return
         self._junk = False
         self._write(parts)
+        if not any(parts):
+            self._start_again()
         self._sync()
 
     def _sync(self) -> None:
@@ -533,6 +546,17 @@ class IpEntry(look.StateOption, look.Watchable, tk.Frame):
             entry.icursor("end")
         else:
             entry.icursor(cursor)
+
+    def _has_keyboard(self) -> bool:
+        focused = str(self.tk.call("focus", "-displayof", str(self)))  # focus_get fails on some Tk popups
+        return any(focused == str(part) for part in self.parts)
+
+    def _start_again(self) -> None:
+        """After the address is cleared, typing and Tab begin at the first part."""
+        self._at = 0
+        self._tab_stop()
+        if self._has_keyboard():
+            self._go(0, 0)
 
     def _tab_stop(self) -> None:
         for index, entry in enumerate(self.parts):
@@ -671,6 +695,11 @@ class IpEntry(look.StateOption, look.Watchable, tk.Frame):
             self._at = index
             self._tab_stop()
         self.restyle()
+
+    def _part_left(self, index: int) -> str | None:
+        self._focus_changed(False, index)
+        # "break" keeps a move to another part from the field's bindings, which would take it for leaving the field
+        return "break" if self._has_keyboard() else None
 
     def _hover(self, event: tk.Event, inside: bool) -> None:
         if event.widget is self:  # the same events of the entries also come here

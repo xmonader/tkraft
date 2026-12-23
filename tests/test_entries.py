@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from tkraft import entries, look, theme
+from tkraft import entries, look, model, records, theme
 
 STYLES = ("win95", "beos")
 
@@ -72,6 +72,11 @@ def clipboard(screen: tk.Tk) -> str:
 ])
 def test_strength_follows_its_rules(text: str, score: int) -> None:
     assert entries.strength(text) == score
+
+
+@pytest.mark.parametrize("text", ["abcd1234!", "12345678!", "trustno1!", "abc123!!!", "1q2w3e4r2024."])
+def test_a_common_password_ending_in_a_digit_stays_common_with_more_added(text: str) -> None:
+    assert entries.strength(text) == 0
 
 
 def test_strength_takes_text_only() -> None:
@@ -436,8 +441,6 @@ def test_address_bad_options(screen: tk.Tk) -> None:
         entries.IpEntry(screen, width=3)
     with pytest.raises(ValueError):
         entries.IpEntry(screen, text="1.1.1.1", variable=tk.StringVar(screen, value="x"), state="nope")
-    with pytest.raises(ValueError):
-        entries.IpEntry(screen, variable=tk.StringVar(screen, value="x"))
 
 
 @pytest.mark.parametrize("state", ["disabled", "readonly"])
@@ -466,6 +469,63 @@ def test_a_click_on_the_box_goes_to_the_first_empty_part(screen: tk.Tk) -> None:
     screen.focus_force()
     click(field.backing)
     assert focused(screen, field) == 2
+
+
+def test_moving_between_the_parts_does_not_leave_the_field(screen: tk.Tk) -> None:
+    source = records.RecordSet(screen)
+    source.model = model.TableModel(["ip", "name"], [("10.0.0.1", "a")])
+    source.first()
+    field = show(entries.IpEntry(screen))
+    records.bind_field(field, source, "ip")
+    left: list[str] = []
+    field.bind("<FocusOut>", lambda _event: left.append(field.value), add="+")
+    other = tk.Entry(screen)
+    other.pack()
+    focus(field.parts[0])
+    field.parts[0].selection_range(0, "end")
+    type_in(screen, "192.168.1.20")
+    key(field.parts[3], "Home")
+    assert left == []
+    assert source.model.value(0, "ip") == "10.0.0.1", "stored only when the field is left"
+    focus(other)
+    assert left and set(left) == {"192.168.1.20"}
+    assert source.model.value(0, "ip") == "192.168.1.20"
+
+
+@pytest.mark.parametrize("through", ["value", "address", "variable"])
+def test_clearing_a_focused_address_starts_again_at_the_first_part(screen: tk.Tk, through: str) -> None:
+    field = show(entries.IpEntry(screen))
+    focus(field)
+    type_in(screen, "192.168.1.1")
+    if through == "variable":
+        field.variable.set("")
+    else:
+        setattr(field, through, None)
+    screen.update()
+    assert focused(screen, field) == 0
+    type_in(screen, "10.0.0.7")
+    assert field.value == "10.0.0.7"
+
+
+def test_clearing_an_address_leaves_the_keyboard_elsewhere(screen: tk.Tk) -> None:
+    field = show(entries.IpEntry(screen, text="1.2.3.4"))
+    other = tk.Entry(screen)
+    other.pack()
+    focus(other)
+    field.value = ""
+    screen.update()
+    assert screen.focus_get() is other
+
+
+def test_a_variable_that_already_holds_junk_is_shown_as_wrong(screen: tk.Tk) -> None:
+    variable = tk.StringVar(screen, value="n/a")
+    field = show(entries.IpEntry(screen, variable=variable))
+    assert field.value == "" and field.invalid is True and field.tkrad_incomplete() is True
+    assert variable.get() == "n/a"
+    field.value = "1.1.1.1"
+    assert field.invalid is False and variable.get() == "1.1.1.1"
+    with pytest.raises(ValueError):
+        entries.IpEntry(screen, text="n/a")
 
 
 # -- the three styles ----------------------------------------------------------------------------------
