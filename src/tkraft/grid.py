@@ -391,9 +391,11 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
             return
         palette = self.palette()
         below = look.px(self, FILTER_HEIGHT + 2) if self._filter_row else 0
-        name = look.tree_style(self, palette, look.row_height(self), below=below)
+        name = self._row_style(palette, look.row_height(self), below=below)
         self.tree.configure(style=name)
-        self.tree.tag_configure("hover", background=palette["hover"])
+        self.tree.tag_configure("hover", background=look.lit(self, palette))
+        for row in (0, 4):
+            self.rowconfigure(row, minsize=cells.cap(self))
         self._zebra_colour = look.blend(self, palette["surface"], palette["surface_alt"], 0.55)
         self.tree.tag_configure("odd", background=self._zebra_colour)
         self._colours = palette
@@ -1112,6 +1114,14 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         text = self.tree.set(iid, key)
         return {models.CHECKED: "on", models.UNCHECKED: "off"}.get(text, "")
 
+    def _row_trees(self) -> list[tk.Misc]:
+        return [self.tree] if self.frozen_tree is None else [self.tree, self.frozen_tree]
+
+    def _rows_recoloured(self) -> None:
+        self._checks.tint()
+        if self._frozen_checks is not None:
+            self._frozen_checks.tint()
+
     def _row_colour(self, iid: str) -> str:
         """The background that the tree gives a row now."""
         row = self._first + self._iids.index(iid)
@@ -1121,9 +1131,9 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
                 return self._colours["surface"]
             row = found
         if row in self._selected:
-            return self._colours["accent_soft"]
+            return self.chosen(self._colours)[0]
         if row == self._cursor and self.focus_displayof() is self.tree or iid == self._hover.row:
-            return self._colours["hover"]
+            return look.lit(self, self._colours)
         return self._zebra_colour if self.zebra and row % 2 else self._colours["surface"]
 
     def _native_select(self, _event: tk.Event) -> None:

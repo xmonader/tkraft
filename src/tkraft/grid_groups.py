@@ -29,6 +29,7 @@ from . import ctl as ctl
 from . import icons as icons
 from . import look as look
 from . import model as models
+from . import paint as paint
 
 BLANK = "(blank)"
 LABEL_ROOM = 170  # a total whose column starts further to the left stands beside the name of the group, in design pixels
@@ -512,7 +513,8 @@ class GroupTools:
         look_now = (name, title, group.count, group.level, opened, active, current, width, height, tuple(beside), under, room, frozen, colours, grid.enabled)
 
         def draw(canvas: _Heading) -> list[tk.PhotoImage]:
-            back = palette["hover"] if active else palette["surface_alt"] if group.level == 0 else look.blend(grid, palette["surface"], palette["surface_alt"], 0.5)
+            lit = active and look.lit(grid, palette) != palette["surface"]  # false where the style lights no row up
+            back = palette["hover"] if lit else palette["surface_alt"] if group.level == 0 else look.blend(grid, palette["surface"], palette["surface_alt"], 0.5)
             ink, quiet = (palette["text"], palette["text_muted"]) if grid.enabled else (palette["text_disabled"],) * 2
             canvas.configure(background=back)
             middle, x = (height - px(1)) / 2, px(10) + group.level * px(20)
@@ -544,7 +546,8 @@ class GroupTools:
                 start = left + (wide - length - px(12) if side == "e" else px(12) if side == "w" else (wide - length) // 2)
                 if start >= max(x, 0 if fixed else frozen):  # a total that is scrolled under the name is not drawn half
                     canvas.create_text(start, middle, text=text, anchor="w", font=bold, fill=ink)
-            canvas.create_rectangle(0, height - px(1), width, height, width=0, fill=look.blend(grid, palette["border"], palette["surface"], 0.4))
+            rule = palette["window"] if paint.shape_of(grid).classic else look.blend(grid, palette["border"], palette["surface"], 0.4)
+            canvas.create_rectangle(0, height - px(1), width, height, width=0, fill=rule)
             if current:
                 canvas.create_rectangle(0, 0, px(3), height, width=0, fill=palette["accent"])
             return [picture]

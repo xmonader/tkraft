@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import look as look
+from . import paint as paint
 from .ctl import fit_text
 
 Point = tuple[float, float]
@@ -63,6 +64,7 @@ class Block:
     border: str = ""
     tag: str = ""
     thick: float = 1  # of the border, in design pixels
+    relief: str = ""  # what a box with ``ends`` all is for a style with edges of two tones: raised, sunken or pressed
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +169,7 @@ class Sheet:
         self.widget, self.back, self.colours, self.shades, self.dark, self.width = widget, back, colours, shades, dark, width
         self.layers: dict[str, list[Any]] = {name: [] for name in LAYERS}
         self.muted = colours["text_muted"]
+        self.classic = paint.shape_of(widget).classic  # the frame of the chart is drawn with the parts of an old desktop
         self.rule = look.blend(widget, back, colours["border"], 0.7)
         self.axis = look.blend(widget, colours["border"], colours["text_muted"], 0.4)
         self.line = self.height()

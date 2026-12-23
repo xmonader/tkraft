@@ -188,7 +188,10 @@ class ChartInput(Control):
             if colour:
                 self.disc(pad + dot / 2, y, dot / 2, colour, tags="tip")
         wide, high = right + pad, pad * 2 + line * (len(shown) + 1) - px(4)
-        self.round_rect(0, 0, wide, high, px(8), colours["surface"], colours["border"], px(1), "tip tipcard", px(8))
+        if self.classic:  # the pale yellow note of the old desktops, with a dark line and no shadow
+            self.round_rect(0, 0, wide, high, 0, look.TIP, colours["text"], px(1), "tip tipcard")
+        else:
+            self.round_rect(0, 0, wide, high, px(8), colours["surface"], colours["border"], px(1), "tip tipcard", px(8))
         self.tag_lower("tipcard", self.find_withtag("tiptext")[0])
         self._tip_box = (0.0, 0.0, wide, high)
 
@@ -341,7 +344,8 @@ class ChartInput(Control):
         assert self._sheet is not None
         colours, sheet = self._sheet.colours, self._sheet
         x0, y0, x1, y1 = (round(edge) for edge in box)
-        self._painter.layer("select", [Block(x0, y0, max(x1, x0 + 2), max(y1, y0 + 2), sheet.blend(sheet.back, colours["accent"], 0.14), border=colours["accent"])])
+        tint = "" if sheet.classic else sheet.blend(sheet.back, colours["accent"], 0.14)  # a classic style draws the line alone
+        self._painter.layer("select", [Block(x0, y0, max(x1, x0 + 2), max(y1, y0 + 2), tint, border=colours["text" if sheet.classic else "accent"])])
 
     def _zoom_to_box(self, box: Box) -> None:
         plot = self._plot
@@ -493,6 +497,9 @@ class ChartInput(Control):
         x1, y0 = round(right - self.px(4)), round(max(2, top - high - self.px(2)) if self.title else top + self.px(4))  # type: ignore[attr-defined]
         self._reset_box = (x1 - wide, y0, x1, y0 + high)
         fill = sheet.colours["hover" if self._over_reset else "surface"]
+        if sheet.classic:  # a small grey button
+            return [Block(x1 - wide, y0, x1, y0 + high, sheet.colours["window"], "all", self.px(6), tag="reset", relief="raised"),
+                    Text(x1 - wide / 2, y0 + high / 2, text, sheet.colours["text" if self.enabled else "text_disabled"], factor=0.85, tag="reset")]
         return [Block(x1 - wide, y0, x1, y0 + high, fill, "all", self.px(6), sheet.colours["border"], "reset"),
                 Text(x1 - wide / 2, y0 + high / 2, text, sheet.colours["text" if self.enabled else "text_disabled"], factor=0.85, tag="reset")]
 
@@ -515,8 +522,11 @@ class ChartInput(Control):
         full = self.full_range()
         start, end = (round(edge) for edge in self._window())
         colours = sheet.colours
-        sheet.add("window", Block(round(left), round(top), round(right), round(bottom), sheet.blend(sheet.back, colours["text"], 0.05), tag="strip"),
-                  Block(start, round(top), max(end, start + 1), round(bottom), sheet.blend(sheet.back, colours["accent"], 0.18), tag="window"))
+        strip, window = sheet.blend(sheet.back, colours["text"], 0.05), sheet.blend(sheet.back, colours["accent"], 0.18)
+        if sheet.classic:  # plain colours: a grey track with the part in view in white
+            strip, window = colours["surface_alt"], colours["surface"]
+        sheet.add("window", Block(round(left), round(top), round(right), round(bottom), strip, tag="strip"),
+                  Block(start, round(top), max(end, start + 1), round(bottom), window, tag="window"))
         found, lines = [], []
         for track in plot.tracks:
             values = track.closes if track.mark == "candle" else track.highs if track.stacked else track.values
@@ -553,6 +563,10 @@ class ChartInput(Control):
                             sheet.add("overview", Path(tuple(piece), colour, 1, tag="small"))
         middle, reach, half = (top + bottom) / 2, self.px(8), max(1, self.px(2))
         for edge in (start, end):
+            if sheet.classic:  # a raised grey handle
+                wide = self.px(4)
+                sheet.add("grips", Block(edge - wide, round(top), edge + wide, round(bottom), colours["window"], "all", half, tag="grip", relief="raised"))
+                continue
             sheet.add("grips", Block(edge - half, round(middle - reach), edge + half, round(middle + reach), colours["accent"], "all", half, tag="grip"))
 
 

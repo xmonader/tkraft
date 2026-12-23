@@ -44,6 +44,7 @@ from . import ctl as ctl
 from . import fieldbox as fieldbox
 from . import icons as icons
 from . import look as look
+from . import paint as paint
 from . import tooltip as tooltip
 from . import value as values
 from .code_buffer import Buffer, Change, Place, from_tk, to_tk
@@ -409,9 +410,10 @@ class CodeEditor(tk.Frame):
         self._edge()
         for tag, colour in syntax.items():
             self.text.tag_configure(tag, foreground=colour)
-        self._line_colour = look.blend(self, colours["surface"], colours["accent"], 0.08)
+        classic = paint.shape_of(self).classic  # no tints there: the line of the caret is not marked, a bracket is on plain grey
+        self._line_colour = colours["surface"] if classic else look.blend(self, colours["surface"], colours["accent"], 0.08)
         self.text.tag_configure("currentline", background=self._line_colour)
-        self.text.tag_configure("bracket", background=look.blend(self, colours["surface"], colours["accent"], 0.35))
+        self.text.tag_configure("bracket", background=colours["surface_alt"] if classic else look.blend(self, colours["surface"], colours["accent"], 0.35))
         self.text.tag_configure("badbracket", background=colours["danger"], foreground=colours["accent_text"])
         self.text.tag_lower("bracket")
         self.text.tag_lower("currentline")  # lowest: the bracket is always on the current line
@@ -591,7 +593,8 @@ class CodeEditor(tk.Frame):
             if number in self._folds.regions:
                 folded, hot = number in self._folds.folded, number == self.arrows.hot
                 colour = colours["accent"] if hot or folded else colours["text_disabled"]
-                arrows.append((number, top, height, self._arrow(folded, colour), colours["hover"] if hot else ""))
+                lit = look.lit(self, colours)
+                arrows.append((number, top, height, self._arrow(folded, colour), lit if hot and lit != colours["surface"] else ""))
             found = self._markers_beside(number)
             if found:
                 kind = min((marker.kind for marker in found), key=list(KINDS).index)
@@ -627,7 +630,8 @@ class CodeEditor(tk.Frame):
             if number in self._folds.folded and info is not None:
                 left, size = info[0] + info[2] + look.px(self, 6), info[3] - look.px(self, 6)
                 if left < wide and size > 0:  # of the last line in view maybe only the top shows
-                    picture = margin.dots(self, size, colours["accent_soft"], back, colours["accent"])
+                    tones = ("surface_alt", "text") if paint.shape_of(self).classic else ("accent_soft", "accent")
+                    picture = margin.dots(self, size, colours[tones[0]], back, colours[tones[1]])
                     dots.append((left, info[1] + (info[3] - size) // 2, picture.width(), size, picture, back, number))
         self._overlays.show(waves + dots)
 

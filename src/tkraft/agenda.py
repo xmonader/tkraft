@@ -818,6 +818,8 @@ class _Month(_View):
             if block.kind == "day":
                 size = min(block.bottom - block.top, self.rows[1] - self.rows[0], self.columns[1] - self.columns[0])
                 ink = board.ink(p) if self.holds(block.day, shown) else board.ink(p, "text_muted")
+                if board.on_chosen_day(block.day):
+                    ink = board.chosen_look()[1]
                 board.day_number(block.left + size / 2, block.top + size / 2, size, block, str(block.day.day), board.font(), block.day == today, ink)
             else:
                 board.draw_block(block, 0)
@@ -916,20 +918,25 @@ class _List(_Month):
                 board.rect(side, bottom - 1, right, bottom, look.blend(board, p["surface"], p["border"], 0.75))
                 continue
             item, tone = block.item, board.tone(block.item.event.colour)
-            if agenda.current == block.stop:
+            ink, quiet = board.ink(p), board.ink(p, "text_muted")
+            if agenda.current == block.stop and board.classic:
+                fill, picked = board.chosen_look()
+                board.panel(board.px(8), top + 1, right, bottom, board.px(6), fill)
+                ink, quiet = (picked, picked) if board.enabled else (ink, quiet)
+            elif agenda.current == block.stop:
                 board.panel(board.px(8), top + 1, right, bottom, board.px(6), p["accent_soft"], p["accent"] if board.focused else "")
             elif board.hot is not None and board.hot == block.stop and board.enabled:
-                board.panel(board.px(8), top + 1, right, bottom, board.px(6), p["hover"])
+                board.panel(board.px(8), top + 1, right, bottom, board.px(6), look.lit(board, p) if board.classic else p["hover"])
             board.rect(side, top + board.px(7), side + board.px(3), bottom - board.px(6), tone[2] if board.enabled else p["border"])
             left = side + board.px(12)
             if roomy:
-                board.text(left, middle, self.when(item, block.day), board.small, board.ink(p, "text_muted"), "w", clock - board.px(8))
+                board.text(left, middle, self.when(item, block.day), board.small, quiet, "w", clock - board.px(8))
                 left += clock
             title = board.fit(board.font(), item.event.title or agenda.texts["untitled"], right - left - board.px(8))
-            board.text(left, middle, title, board.font(), board.ink(p), "w")
+            board.text(left, middle, title, board.font(), ink, "w")
             used = left + board.font().measure(title) + board.px(12)
             if item.event.location and right - used > board.px(50):
-                board.text(used, middle, item.event.location, board.small, board.ink(p, "text_muted"), "w", right - used - board.px(8))
+                board.text(used, middle, item.event.location, board.small, quiet, "w", right - used - board.px(8))
 
 
 # -- the drawn part --------------------------------------------------------------------------------
@@ -1147,6 +1154,16 @@ class _Board(ctl.Control):
 
     def _draw_frame(self, width: int, height: int) -> None:
         """The rounded outline: the corners of the content are covered with what is behind the agenda."""
+        if self.classic:  # the grid lies in: an edge of two tones and square corners
+            unit = paint.unit_of(self)
+            for ring, tones in enumerate(paint.shape_of(self).sunken):
+                near, far = ("#{:02x}{:02x}{:02x}".format(*tone) if tone else "" for tone in tones)
+                inset, end = ring * unit, (ring + 1) * unit
+                for colour, box in ((far, (inset, height - end, width - inset, height - inset)), (far, (width - end, inset, width - inset, height - inset)),
+                                    (near, (inset, inset, width - end, end)), (near, (inset, inset, end, height - end))):
+                    if colour:
+                        self.create_rectangle(*box, fill=colour, width=0, tags="frame")
+            return
         radius, border, around = self.px(8), self.palette["border"], self.backdrop()
         cover = paint.outside_disc(self, 2 * radius, around)
         for x, y, sx, sy in ((0, 0, 0, 0), (width - radius, 0, radius, 0), (0, height - radius, 0, radius), (width - radius, height - radius, radius, radius)):
@@ -1172,6 +1189,16 @@ class _Board(ctl.Control):
     def day_number(self, cx: float, cy: float, size: float, block: _Block, number: str, font: Any, today: bool, ink: str) -> None:
         """The number of a day: on a disc for today, on a pale one under the pointer. Nothing when there is no room."""
         number = number if font.measure(number) <= size + 1 else ""
+        if self.classic:  # today has a dark frame, and nothing is filled: the number may stand on a chosen day
+            lit = look.lit(self, self.palette)
+            if self.hot == block.stop and self.enabled and lit != self.palette["surface"] and not self.on_chosen_day(block.day):
+                self.round_rect(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, 0, fill=lit, tags=self.tag)
+            if today and self.enabled:
+                inset = max(0, round(size / 2) - max(self.px(12), font.measure(number) // 2 + self.px(5)))
+                self.round_rect(cx - size / 2 + inset, cy - size / 2 + inset, cx + size / 2 - inset, cy + size / 2 - inset, 0, outline=ink,
+                                width=self.px(2), tags=self.tag)
+            self.text(cx, cy, number, font, ink, "center")
+            return
         if today and self.enabled:
             self.disc(cx, cy, size / 2, fill=self.palette["accent_hover" if self.hot == block.stop else "accent"], tags=self.tag)
             ink = self.palette["accent_text"]
@@ -1185,7 +1212,22 @@ class _Board(ctl.Control):
         if chosen is None or chosen[2] != whole or not self.enabled:
             return
         start, end, _whole = chosen
+        if self.classic:
+            self.view.draw_range(start, end, whole, self.chosen_look()[0], "")
+            return
         self.view.draw_range(start, end, whole, self.palette["accent_soft"], self.palette["accent"] if self._focused else "")
+
+    def chosen_look(self) -> tuple[str, str]:
+        """The fill and the text colour of what is chosen in a classic style; see ``look.chosen``."""
+        return look.chosen(self, self.palette, self._focused)
+
+    def on_chosen_day(self, day: datetime.date | None) -> bool:
+        """Whether ``day`` is a filled cell of the month: what is written there takes the text colour of the choice."""
+        if not self.classic or day is None or not self.enabled or type(self.view) is not _Month:
+            return False
+        chosen = self.agenda.chosen_range()
+        return chosen is not None and chosen[2] and any(
+            self.view.cells[week * 7 + column] == day for week, left, right, _flat in self.view.bands(chosen[0], chosen[1]) for column in range(left, right + 1))
 
     def draw_block(self, block: _Block, down: float) -> None:
         if block.item is None:
@@ -1201,10 +1243,15 @@ class _Board(ctl.Control):
         text = f"+{block.count}" if narrow else self.agenda.texts["more"].replace("{count}", str(block.count))
         in_grid = isinstance(self.view, _Times) and block in self.moving.near(block.top, block.bottom)
         fill = p["accent_soft"] if chosen else p["surface_alt"] if hot or in_grid else ""
+        if self.classic and chosen:
+            fill = self.chosen_look()[0]
         if self.enabled and fill:
-            self.panel(block.left, block.top + down, block.right, block.bottom + down, self.px(5), fill, p["accent"] if chosen and self._focused else "")
+            self.panel(block.left, block.top + down, block.right, block.bottom + down, self.px(5), fill,
+                       p["accent"] if chosen and self._focused and not self.classic else "")
         middle = (block.top + block.bottom) / 2 + down
         ink = self.ink(p, "text" if hot or chosen else "text_muted")
+        if self.enabled and self.classic and (chosen or not fill and self.on_chosen_day(block.day)):
+            ink = self.chosen_look()[1]
         if narrow:
             self.text((block.left + block.right) / 2, middle, text, self.small, ink, "center", block.right - block.left)
         else:
@@ -1223,10 +1270,19 @@ class _Board(ctl.Control):
             ink = quiet = p["text_disabled"]
         elif state in ("hot", "chosen", "drag"):
             fill = warm
+        edge, thick = strip if state in ("chosen", "drag") and self.enabled else "", 2
+        if self.classic and self.enabled:  # a white box with a line around it; the chosen one is filled like a chosen row
+            fill, edge, thick = p["surface"], p["border"], 1
+            quiet = p["text_muted"] if state != "moved" else quiet
+            if state in ("chosen", "drag"):
+                (fill, ink), edge = self.chosen_look(), ""
+                quiet = ink
+            elif state == "hot":
+                fill = look.lit(self, p)
         if right - left <= self.px(14) and state != "moved":
             fill = strip  # too narrow for a strip and a tint
         radius = min(self.px(5), max(1, int(bottom - top) // 3), max(1, int(right - left) // 3))
-        self.panel(left, top, right, bottom, radius, fill, strip if state in ("chosen", "drag") and self.enabled else "", flat)
+        self.panel(left, top, right, bottom, radius, fill, edge, flat, thick)
         high, wide = bottom - top, right - left
         gap = self.px(4)
         if "l" not in flat and wide > self.px(14):
@@ -1648,7 +1704,7 @@ class _DayPanel(ctl.Control):
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         p, agenda, side, small = palette, self.agenda, self.px(12), self.font(0.9)
         overlay.paint_behind(self, self.areas)
-        self.round_rect(0, 0, width, height, self.px(8), fill=p["surface"], outline=p["border"])
+        self.round_rect(0, 0, width, height, self.px(8), fill=p["surface"], outline=p["border"], relief="raised" if self.classic else "")
         first = self.scrolled // self.line
         clock = max((small.measure(agenda.short_time(item, self.day)) for item in self.items), default=0) + self.px(10)
         for row in range(first, min(len(self.items), first + height // self.line + 2)):

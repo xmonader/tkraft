@@ -226,11 +226,20 @@ class SuggestionList(fieldbox.RowList):
             item, y = self.items[row], (row - self.top) * high
             middle = y + high / 2
             fill = palette["accent_soft"] if row == self.current else palette["hover"] if row == self._hot else ""
+            ink, quiet, match = palette["text"], palette["text_muted"], palette["accent"]
+            if self.classic:  # the chosen row is filled from side to side, and its text takes the colour that reads on it
+                lit = look.lit(self, palette)
+                fill = "" if row != self.current and lit == palette["surface"] else fill
+                if row == self.current:
+                    fill, ink = look.chosen(self, palette)
+                    quiet = match = ink
             if fill:
-                self.round_rect(0, y + 1, width, y + high - 1, self.px(6), fill=fill)
+                edge = 0 if self.classic else 1
+                self.round_rect(0, y + edge, width, y + high - edge, self.px(6), fill=fill)
             if item.kind:
                 colour = self._colour(item.kind, palette)
-                self.round_rect(pad, middle - box / 2, pad + box, middle + box / 2, self.px(4), fill=look.blend(self, palette["surface"], colour, 0.2))
+                badge = palette["surface"] if self.classic else look.blend(self, palette["surface"], colour, 0.2)
+                self.round_rect(pad, middle - box / 2, pad + box, middle + box / 2, self.px(4), fill=badge, outline=colour if self.classic else "")
                 self.create_text(pad + box / 2, middle, text=item.kind[0].upper(), font=letter, fill=colour)
             left = 2 * pad + box
             text = ctl.fit_text(font, item.text.replace("\n", " "), width - left - pad)
@@ -239,11 +248,11 @@ class SuggestionList(fieldbox.RowList):
             x = left
             for part, face in parts:
                 if part:
-                    self.create_text(x, middle, text=part, anchor="w", font=face, fill=palette["accent"] if face is strong else palette["text"])
+                    self.create_text(x, middle, text=part, anchor="w", font=face, fill=match if face is strong else ink)
                     x += face.measure(part)
             detail = ctl.fit_text(small, item.detail.replace("\n", " "), round(width - pad - x - self.px(16)))
             if len(detail) > 1:
-                self.create_text(width - pad, middle, text=detail, anchor="e", font=small, fill=palette["text_muted"])
+                self.create_text(width - pad, middle, text=detail, anchor="e", font=small, fill=quiet)
 
 
 class SuggestionWindow(fieldbox.Drop):

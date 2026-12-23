@@ -814,7 +814,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
     def _edge(self) -> None:
         palette = self._colours()
         self.backing.paint(palette["field"], *look.field_edge(self, palette, self._focused and self.state != "disabled"))
-        if self.bar is not None and self.bar.cget("background") != palette["field"]:
+        if self.bar is not None and self.bar.cget("background") != self.bar.ground(palette["field"]):
             self.bar.restyle()
 
     def _apply_enabled(self) -> None:
@@ -1860,7 +1860,10 @@ class _ChoiceButton(_BarButton):
             self.menus.open_at(anchor.winfo_rootx(), anchor.winfo_rooty() + anchor.winfo_height())
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
-        if self.enabled and (self._over or self._down):
+        if self.classic:  # flat on the bar; it rises under the pointer and goes in while held
+            if self.enabled and (self._over or self._down):
+                self.round_rect(0, 0, width, height, self.px(8), fill=palette["window"], relief="pressed" if self._down else "raised")
+        elif self.enabled and (self._over or self._down):
             self.round_rect(0, 0, width, height, self.px(8), fill=look.blend(self, self.backdrop(), palette["text"], 0.14 if self._down else 0.07))
         room = width - self.px(10) - self.px(24)
         self.create_text(self.px(10), height / 2, text=ctl.fit_text(self.font(), self.shown, room), anchor="w", font=self.font(), fill=self.ink(palette))
@@ -1926,6 +1929,19 @@ class FormatBar(Toolbar):
 
     ``items`` picks the buttons from ``BAR_ITEMS``, "-" is a separator. ``families`` are the fonts to offer; those that
     are not installed are left out. Buttons without room are in the menu behind the three dots."""
+
+    def ground(self, behind: str) -> str:
+        """The colour of the bar: that of what it stands on, and the grey of the window in a classic style."""
+        return look.colours(self)["window"] if paint.shape_of(self).classic else behind
+
+    def restyle(self) -> None:
+        super().restyle()
+        if paint.shape_of(self).classic:
+            tk.Frame.configure(self, background=self.ground(""))
+            for _kind, widget in self._parts:
+                if isinstance(widget, ctl.Control):
+                    widget.invalidate()
+            self.more.invalidate()
 
     def __init__(self, master: tk.Misc, editor: RichTextEditor | None = None, items: Iterable[str] = BAR_ITEMS,
                  families: Iterable[str] = FAMILIES, **options: Any) -> None:

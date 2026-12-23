@@ -514,6 +514,11 @@ class _Pages(tk.Canvas):
         (wide, high), x, y = self.page_size, self.left(), self.top(index)
         dark = overlay.is_dark(self, str(self.cget("background")))
         reach = look.px(self, 3 if self.numbered else 6)
+        if paint.shape_of(self).classic:  # a dark line around the page and a plain shadow at two sides, no soft one
+            ink, step = colours["text"], look.px(self, 1)
+            self.create_rectangle(x + 2 * step, y + 2 * step, x + wide + 3 * step, y + high + 3 * step, fill=colours["border"], width=0, tags=tag)
+            self.create_rectangle(x - step, y - step, x + wide + step, y + high + step, fill=ink, width=0, tags=tag)
+            reach = 0
         for step in range(reach, 0, -1):  # the shadow: rectangles that get darker towards the page
             shade = look.blend(self, str(self.cget("background")), "#000000", (0.45 if dark else 0.16) * (1 - step / (reach + 1)) ** 2)
             self.create_rectangle(x - step, y - step + reach // 3, x + wide + step, y + high + step + reach // 3, fill=shade, width=0, tags=tag)

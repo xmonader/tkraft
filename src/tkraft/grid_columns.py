@@ -425,7 +425,7 @@ class ColumnTools:
             return
         palette = self._colours
         self.frozen_tree.configure(style=str(self.tree.cget("style")))
-        self.frozen_tree.tag_configure("hover", background=palette["hover"])
+        self.frozen_tree.tag_configure("hover", background=look.lit(self, palette))  # type: ignore[arg-type]
         self.frozen_tree.tag_configure("odd", background=self._zebra_colour)
         self._frozen_edge.configure(background=look.blend(self, palette["border"], palette["text_muted"], 0.35))  # type: ignore[arg-type]
         for frame in (self._frozen_filters, self._frozen_totals):

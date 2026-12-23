@@ -295,7 +295,12 @@ class TileView(look.Watchable, models.ModelClient, cells.Panel):
         if self.shadow:
             back = self._colours_now()["surface"]
             tk.Frame.configure(self, background=back)
-            self._backing.paint(back, "")
+            self._backing.paint("" if self._classic else back, "")  # without a fill: a classic box would lie in
+
+    @property
+    def _classic(self) -> bool:
+        """Whether the style has edges of two tones; see ``paint.Shape``."""
+        return paint.shape_of(self).classic
 
     def _has_focus(self) -> bool:
         try:
@@ -385,6 +390,12 @@ class TileView(look.Watchable, models.ModelClient, cells.Panel):
         """The fill, outline and outline width of a tile."""
         over = index == self._hovered
         ring = look.px(self, 2)
+        if self._classic:  # a chosen tile is filled like a chosen row; a raised one is grey like every raised thing
+            if index in self._selected:
+                return look.chosen(self, palette, focused)[0], "", ring
+            lit = look.lit(self, palette)
+            fill = palette["window"] if self.shadow else lit if over and lit != palette["surface"] else ""
+            return fill, palette["text_muted"] if index == self._cursor and focused else "", look.px(self, 1)
         if index in self._selected:
             return palette["accent_soft"], palette["accent"], ring if index == self._cursor and focused else look.px(self, 3) / 2
         fill = palette["hover"] if over else palette["tile"] if self.shadow else ""
@@ -403,7 +414,8 @@ class TileView(look.Watchable, models.ModelClient, cells.Panel):
         if fill or edge:
             shadow = look.px(self, 6) if self.shadow else 0
             drop = paint.shadow_pad(shadow)
-            box = paint.box(self, width - 2 * gap, height - 2 * gap, look.px(self, 8), fill, edge, thick, shadow, 0.14)
+            box = paint.box(self, width - 2 * gap, height - 2 * gap, look.px(self, 8), fill, edge, thick, shadow, 0.14,
+                            relief=("pressed" if index in self._selected else "raised") if self.shadow else "")
             self._shown.append(box)
             canvas.create_image(x + gap - drop, y + gap - drop, image=box, anchor="nw", tags=tag)
         picture = self._picture(index)
@@ -425,8 +437,9 @@ class TileView(look.Watchable, models.ModelClient, cells.Panel):
             if len(self._captions) > 5000:
                 self._captions.clear()
             caption = self._captions[text, room] = wrap_caption(self._font, text, room)
+        ink = look.chosen(self, palette, focused)[1] if self._classic and index in self._selected else palette["text"]
         canvas.create_text(middle, y + gap + pad + icon + look.px(self, 8), text=caption, anchor="n", justify="center", font=self._font,
-                           fill=palette["text"] if self.enabled else palette["text_disabled"], tags=tag)
+                           fill=ink if self.enabled else palette["text_disabled"], tags=tag)
 
     def _hover(self, index: int | None) -> None:
         """Shade the tile under the pointer; only the two tiles that change are drawn again."""

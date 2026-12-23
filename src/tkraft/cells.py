@@ -78,6 +78,11 @@ def _row_below(tree: ttk.Treeview, iid: str) -> str:
     return ""
 
 
+def cap(widget: tk.Misc) -> int:
+    """The room above and below the rows of a panel, in pixels: a classic style has no round corners to stay clear of."""
+    return look.px(widget, EDGE if paint.shape_of(widget).classic else CAP)
+
+
 class Cuts:
     """Cuts texts with an ellipsis to a width. Most texts are so short that there is nothing to measure, and what
     was measured is remembered."""
@@ -133,18 +138,51 @@ class Panel(tk.Frame):
                     palette[name] = look.blend(self, palette["surface"], palette[other], amount)
         return palette
 
+    _row_look: tuple[int, str, int] | None = None  # what the style of the rows was made with
+    _rows_focused = False
+
+    def _row_style(self, palette: dict[str, str], height: int, rows: str = "ruled", below: int = 0) -> str:
+        """The Treeview style of the rows. A classic style has one more for the view without the keyboard, where a
+        chosen row is grey: ``_paint_panel`` changes between the two."""
+        self._row_look = (height, rows, below)
+        return look.tree_style(self, palette, height, rows, below, self._rows_focused)
+
+    def _row_trees(self) -> list[tk.Misc]:
+        """The Treeviews that show the rows."""
+        return [self.body]
+
+    def chosen(self, palette: dict[str, str]) -> tuple[str, str]:
+        """The background and text colour of a chosen row now; see ``look.chosen``."""
+        return look.chosen(self, palette, self._rows_focused)
+
     def _paint_panel(self, focused: bool = False) -> None:
         palette = self.palette()
+        if bool(focused) != self._rows_focused:
+            self._rows_focused = bool(focused)
+            if self._row_look is not None and paint.shape_of(self).classic:
+                name = look.tree_style(self, palette, *self._row_look, self._rows_focused)
+                for tree in self._row_trees():
+                    tree.configure(style=name)  # type: ignore[call-arg]
+                self._rows_recoloured()
         tk.Frame.configure(self, background=palette["surface"], highlightthickness=0)
-        edge = look.field_edge(self, palette, focused) if self._outlined else ("", 1)
+        # In a classic style the colour of the chosen row says that the view has the keyboard, and the edge stays as it is.
+        edge = look.field_edge(self, palette, focused and not paint.shape_of(self).classic) if self._outlined else ("", 1)
         self._backing.paint(palette["surface"], *edge)
         if self._outlined:
             self._paint_corners(palette["surface"], *edge)
         if self._empty_label is not None:
             self._empty_label.configure(background=palette["surface"], foreground=palette["text_muted"])
 
+    def _rows_recoloured(self) -> None:
+        """The chosen rows changed their colour with the keyboard focus: what is drawn over them follows."""
+
     def _paint_corners(self, fill: str, border: str, width: float) -> None:
         """The rows reach so close to the edge that they would cover part of the round corners: those go on top."""
+        if paint.shape_of(self).classic:  # the corners are square, and the edge of two tones is not covered
+            for label in self._corners:
+                label.place_forget()
+            self._corner_look = ()
+            return
         outside = look.behind(self)
         if self._corner_look == (fill, border, str(width), outside):
             return
@@ -352,7 +390,7 @@ class CellEditor:
         self._message: tk.Label | None = None
         self.palette = look.colours(tree, palette)
         kind = column.editor_kind
-        row = self.palette["accent_soft"]  # the row of the cell is the selected one
+        row = look.chosen(tree, self.palette, False)[0]  # the row of the cell is the selected one, and the keyboard is in the editor
         shown = column.display(value) if value is not None else ""
         if column.type == "text" and value is not None:
             shown = str(value)

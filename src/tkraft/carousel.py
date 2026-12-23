@@ -205,7 +205,11 @@ class _Dots(press.Pressable):
         for part, way, step in (("previous", "left", -1), ("next", "right", 1)):
             left, right = places[part]
             usable = self.enabled and owner.can_go(step)
-            if usable and self.hot == part:
+            if usable and self.hot == part and self.classic:  # a small grey button that goes in while held
+                centre, half = (left + right) / 2, self.px(14)
+                self.round_rect(centre - half, middle - half, centre + half, middle + half, 0, fill=palette["window"],
+                                relief="pressed" if self.held == part else "raised")
+            elif usable and self.hot == part:
                 self.disc((left + right) / 2, middle, self.px(14), fill=look.blend(self, back, palette["text"], 0.16 if self.held == part else 0.08))
             self.chevron((left + right) / 2, middle, palette["text"] if usable else palette["text_disabled"], way, 5)
         if self.counted:

@@ -53,7 +53,7 @@ from .chart_paint import Painter, area_png, wheel_png
 from .chart_plot import Heat, Plane
 from .chart_round import Pie, Radar
 from .chart_scale import Axis, from_seconds, nice_ticks, seconds_in, shown, tick_labels, time_text, to_seconds
-from .chart_scene import Disc, Sheet, Text
+from .chart_scene import Block, Disc, Sheet, Text
 
 KINDS = ("line", "bar", "stacked", "stacked100", "hbar", "area", "scatter", "combo", "candlestick", "histogram", "radar", "heatmap", "pie", "donut")
 ROUND = ("pie", "donut")
@@ -953,7 +953,12 @@ class Chart(ChartInput):
             for name, text, place, own, size in row:
                 colour, off = sheet.shade(place, own), name in self.hidden
                 faded = sheet.colours["text_disabled"]
-                sheet.add("legend", Disc(x + swatch / 2, centre, swatch, sheet.back if off else colour, faded if off else "", sheet.px(3) / 2, tag="swatch"),
+                mark: Any = Disc(x + swatch / 2, centre, swatch, sheet.back if off else colour, faded if off else "", sheet.px(3) / 2, tag="swatch")
+                if sheet.classic:  # a small square with a line around it
+                    top = round(centre - swatch / 2)
+                    mark = Block(round(x), top, round(x) + round(swatch), top + round(swatch), sheet.back if off else colour,
+                                 border=faded if off else sheet.colours["text"], tag="swatch")
+                sheet.add("legend", mark,
                           Text(x + swatch + beside, centre, text, faded if off else sheet.muted, "w", tag="entry"))
                 self._entries.append((name, (x - sheet.px(6), centre - line / 2, x + size - apart + sheet.px(6), centre + line / 2)))
                 x += size

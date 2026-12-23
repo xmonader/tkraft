@@ -159,9 +159,11 @@ class _Rows(cells.Panel):
         enabled = self.enabled  # type: ignore[attr-defined]
         self._repaint_boxes(look.check_images(self, palette, look.px(self, 10), enabled) if boxes else {})
         picture = next(iter(self._images.values())).height() if boxes else 0
-        name = look.tree_style(self, palette, look.row_height(self, picture), rows)
+        name = self._row_style(palette, look.row_height(self, picture), rows)
         self.tree.configure(style=name)
-        self.tree.tag_configure("hover", background=palette["hover"])
+        self.tree.tag_configure("hover", background=look.lit(self, palette))
+        for row in (0, 3):
+            self.rowconfigure(row, minsize=cells.cap(self))
         prefix = name.partition(".")[0]
         self.vbar.configure(style=f"{prefix}.Vertical.TScrollbar")
         if self.hbar is not None:
@@ -284,11 +286,14 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
         """The picture for a cell of a yes-or-no column; "" for one without a value."""
         return {models.CHECKED: "on", models.UNCHECKED: "off"}.get(self.tree.set(iid, key), "")
 
+    def _rows_recoloured(self) -> None:
+        self._checks.tint()
+
     def _row_colour(self, iid: str) -> str:
         if iid in self.tree.selection():
-            return self._colours["accent_soft"]
+            return self.chosen(self._colours)[0]
         focused = iid == self.tree.focus() and self.focus_displayof() is self.tree
-        return self._colours["hover" if focused or iid == self._hover.row else "surface"]
+        return look.lit(self, self._colours) if focused or iid == self._hover.row else self._colours["surface"]
 
     def _wheel(self, event: tk.Event) -> str:
         """The wheel over a check box in a cell scrolls the tree."""

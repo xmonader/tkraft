@@ -353,7 +353,8 @@ class _Stage(ctl.Control):
             return
         failed = bool(owner.error)
         colour = self.ink(palette, "danger" if failed else "text_muted")
-        self.disc(width / 2, middle - self.px(30), size / 2, fill=look.blend(self, self.backdrop(), colour, 0.14))
+        if not self.classic:  # a classic style has no tinted disc behind the sign
+            self.disc(width / 2, middle - self.px(30), size / 2, fill=look.blend(self, self.backdrop(), colour, 0.14))
         glyph = self.px(22)
         self.stamp(icons.image(self, "warning" if failed else "image", glyph, colour), (width - glyph) / 2, middle - self.px(30) - glyph / 2)
         title = "The picture cannot be shown" if failed else "No picture"
@@ -711,7 +712,7 @@ class ImageView(look.StateOption, tk.Frame):
         self._area.configure(background=palette["surface_alt"])
         self._rule.configure(background=palette["border"])
         for part in (self._strip, self._tools):
-            part.configure(background=palette["surface"])
+            part.configure(background=palette["window" if paint.shape_of(self).classic else "surface"])  # a tool bar is grey there
         for bar in self.bars.values():
             fieldbox.paint_bar(bar, palette["surface_alt"])
         for control in (self.stage, *self.tools):

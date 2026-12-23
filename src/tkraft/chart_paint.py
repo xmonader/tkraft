@@ -299,7 +299,8 @@ class Painter:
             canvas.create_rectangle(x0, y0, x1 - 1, y1 - 1, fill=part.fill, outline=part.border, tags=tags)
             return
         if part.ends == "all":
-            self._stamp((part.fill, part.border, wide, high, part.radius, part.thick), lambda: paint.box(canvas, wide, high, part.radius, part.fill, part.border, look.px(canvas, 1) * part.thick),
+            self._stamp((part.fill, part.border, wide, high, part.radius, part.thick, part.relief),
+                        lambda: paint.box(canvas, wide, high, part.radius, part.fill, part.border, look.px(canvas, 1) * part.thick, relief=part.relief),
                         x0, y0, part.tag)
             return
         length = high if part.ends in ("top", "bottom") else wide
