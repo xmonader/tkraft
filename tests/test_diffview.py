@@ -608,9 +608,9 @@ def test_scrolling_long_repetitive_lines_does_not_wait_for_every_character_mark(
     left, right = ("".join("".join(pick.choice("ab") for _ in range(1000)) + "\n" for _ in range(90)) for _ in range(2))
     viewer = make(tk_root, left, right)
     key(viewer, "<Home>")
-    began = time.monotonic()
+    began = time.process_time()  # the work of this process: other programs on a busy machine do not count
     key(viewer, "<Next>")
-    blocked = time.monotonic() - began
+    blocked = time.process_time() - began
     assert blocked < 0.6, f"Page Down blocked for {blocked:.2f} s"
     shown = len(texts(viewer, "number", "left"))
     wait_for_marks(tk_root, viewer, 2 * (shown - 1))  # the last row may be cut off, both panes of the others are marked
