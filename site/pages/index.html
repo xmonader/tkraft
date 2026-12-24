@@ -1,0 +1,57 @@
+<div class="hero">
+<div class="pitch">
+<h1>Your Tkinter program, redrawn</h1>
+<p>TKraft gives Tkinter smooth shapes, light and dark mode, two classic styles, and the components it never had: data grids, spreadsheets, charts, docking, ribbons, editors, diagrams, printing. It is plain Python and needs nothing but the standard library.</p>
+<p class="actions"><a class="relief" href="start.html">Get started</a><a class="relief" href="components.html">See the components</a></p>
+</div>
+<figure class="wipe" id="wipe">
+<div class="stage">
+<div class="after"><img class="light " src="shots/orders-light.webp" width="1520" height="1000" alt="The same order form drawn by TKraft"><img class="dark " src="shots/orders-dark.webp" width="1520" height="1000" alt="The same order form drawn by TKraft, dark"></div>
+<img class="before" src="shots/orders-plain.webp" width="760" height="500" alt="An order form as Tk draws it on Linux: grey, with bevelled edges">
+<input type="range" min="0" max="100" value="50" aria-label="How much of the window plain Tk draws">
+<span class="grip" aria-hidden="true"></span>
+</div>
+<figcaption>One program, drawn twice. Drag the handle: plain Tk is on the left, TKraft on the right.</figcaption>
+</figure>
+</div>
+<main id="main" class="wide">
+<section class="lines">
+<div><h2>Two lines change the look</h2>
+<p>An existing ttk program keeps its widgets and its layout. The form at the top is <a href="__REPOSITORY__/blob/HEAD/examples/before_after.py">an ordinary ttk program</a>, and these are the lines that redraw it.</p></div>
+<pre tabindex="0"><code data-run><b>import</b> tkinter <b>as</b> tk
+<b>from</b> tkinter <b>import</b> ttk
+<ins><b>from</b> tkraft <b>import</b> theme</ins>
+
+root = tk.Tk()
+<ins>theme.attach(root, {<s>"mode"</s>: <s>"system"</s>})</ins>
+
+ttk.Entry(root).pack()
+ttk.Button(root, text=<s>"Save order"</s>).pack()
+root.mainloop()</code></pre>
+</section>
+<section>
+<h2>What it adds to Tkinter</h2>
+<ul class="cards">
+<li><a href="grid.html">{{shot grid | }}<strong>Data grid</strong><small>Sort, filter, group, edit and export</small></a></li>
+<li><a href="charts.html">{{shot charts | }}<strong>Charts</strong><small>Fourteen kinds, with zoom and SVG</small></a></li>
+<li><a href="calendar.html">{{shot calendar | }}<strong>Calendar and Gantt</strong><small>Days, weeks, months and plans</small></a></li>
+<li><a href="sheet.html">{{shot sheet | }}<strong>Spreadsheet</strong><small>Cells with formulas, fill and undo</small></a></li>
+<li><a href="docking.html">{{shot docking | }}<strong>Docking and tabs</strong><small>Panels and tabs that float</small></a></li>
+<li><a href="diagrams.html">{{shot nodes | }}<strong>Diagrams</strong><small>Movable shapes and a node editor</small></a></li>
+</ul>
+<p class="more"><a href="components.html">See all components</a></p>
+</section>
+<section>
+<h2>Three styles, one line apart</h2>
+<ul class="cards">
+<li><a href="styles.html#modern">{{shot style-modern | A page of switches and sliders in the modern style}}<strong>Modern</strong><small>Light and dark</small></a></li>
+<li><a href="styles.html#win95">{{shot style-win95 | The same page in the Windows 95 style}}<strong>Windows 95</strong><small>Square corners and bevels</small></a></li>
+<li><a href="styles.html#beos">{{shot style-beos | The same page in the BeOS style}}<strong>BeOS</strong><small>After the look of Haiku</small></a></li>
+</ul>
+</section>
+<section class="lines">
+<div><h2>Try it</h2>
+<p>Python 3.11 or newer with Tk 8.6 is all it needs. <a href="start.html">Get started</a> shows a first program.</p></div>
+<pre tabindex="0"><code>python3 -m pip install "git+__REPOSITORY__"</code></pre>
+</section>
+</main>

@@ -1,0 +1,35 @@
+<p>Day, week, month and list views. Drag to make an event, move it or stretch it.</p>
+{{shot calendar | The calendar page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> datetime <b>import</b> datetime
+<b>from</b> tkraft <b>import</b> agenda
+
+plan = agenda.Agenda(root, [
+    agenda.Event(
+        1, <s>"Design review"</s>,
+        datetime(2026, 3, 2, 11), datetime(2026, 3, 2, 12, 30),
+        location=<s>"Room 4"</s>,
+    ),
+])
+plan.on_open = <b>lambda</b> event: print(event.title)
+plan.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+<section id="gantt">
+<h2>Gantt</h2>
+<p>Tasks over time with groups, dependencies, progress and milestones. Drag a bar to move a task or drag its end to change its length.</p>
+{{shot gantt | A Gantt chart of building a house: task groups, bars with progress, arrows between dependent tasks, a milestone and a line for today}}
+<pre tabindex="0"><code data-run><b>from</b> datetime <b>import</b> date
+<b>from</b> tkraft.gantt <b>import</b> Gantt, Task
+
+chart = Gantt(root, date=date(2026, 12, 7))
+chart.set_tasks([
+    Task(<s>"found"</s>, <s>"Foundations"</s>, date(2026, 12, 7), date(2026, 12, 9), progress=0.5),
+    Task(<s>"roof"</s>, <s>"Roof on"</s>, date(2026, 12, 17), milestone=<b>True</b>, depends=(<s>"found"</s>,)),
+])
+chart.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+</section>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>gantt.Gantt</code> tasks over time with groups, dependencies and milestones</li>
+<li><code>agenda.Agenda</code> events by day, work week, week, month or as a list</li>
+</ul>
+</section>

@@ -1,0 +1,38 @@
+<p>Containers that arrange what is in them: a row that wraps, a grid of equal cells, split panes, scrolling frames, and anchors to the edges. The sample is a <code>FormLayout</code>: labels in one column with their fields beside them. A narrow window puts each label above its field.</p>
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> fields, layouts
+
+form = layouts.FormLayout(root)
+name = fields.LabeledEntry(form)
+form.add(<s>"Name"</s>, name, required=<b>True</b>)
+form.set_error(name, <s>"Enter a name"</s>)
+form.pack(fill=<s>"x"</s>, padx=12, pady=12)</code></pre>
+<section id="accordion">
+<h2>Accordion</h2>
+<p><code>Accordion</code> is a column of <code>Collapsible</code> panels. Opening one closes the others, unless you pass <code>exclusive=False</code>. A panel also works on its own.</p>
+{{shot accordion | Four panels under each other; the delivery address is open and the other three are closed}}
+<pre tabindex="0"><code data-run><b>from</b> tkinter <b>import</b> ttk
+<b>from</b> tkraft.panes <b>import</b> Accordion, Collapsible
+
+sections = Accordion(root)
+sections.pack(fill=<s>"x"</s>)
+<b>for</b> caption <b>in</b> (<s>"Address"</s>, <s>"Payment"</s>):
+    panel = Collapsible(sections, caption)
+    panel.pack(fill=<s>"x"</s>)
+    ttk.Label(panel.body, text=caption).pack(padx=12, pady=8)</code></pre>
+</section>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>layouts.FlowPanel</code> children side by side that wrap when room runs out</li>
+<li><code>layouts.UniformGrid</code> cells of one size, filled row by row</li>
+<li><code>layouts.FormLayout</code> labels in one column and fields beside them</li>
+<li><code>layouts.anchor</code> keeps a widget at fixed distances from its parent's edges</li>
+<li><code>panes.Panes</code> split panes with draggable splitters</li>
+<li><code>panes.Accordion</code> a column of panels that open and close</li>
+<li><code>panes.Collapsible</code> a panel with a header that collapses it</li>
+<li><code>cards.Card</code> a raised panel with an optional title</li>
+<li><code>scroll.ScrollHost</code> a scrollable widget with scroll bars that appear when needed</li>
+<li><code>scroll.ScrollFrame</code> a frame with a scrollable area</li>
+<li><code>pages.PageStack</code> pages on top of each other with one in view</li>
+</ul>
+</section>

@@ -1,4 +1,4 @@
-.PHONY: build test lint clean verify
+.PHONY: build test lint clean verify site
 
 PYTHON ?= python3
 RUFF ?= ruff
@@ -20,3 +20,6 @@ clean:
 
 verify: build
 	PYTHONPATH=src $(if $(XVFB),$(XVFB) -a,) $(PYTHON) scripts/verify.py
+
+site:
+	$(PYTHON) scripts/build_site.py build/site

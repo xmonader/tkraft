@@ -1,0 +1,38 @@
+<p>Search boxes, numbers, shortcuts, file choosing and groups of fields with labels and messages. A password field has a button that shows the text and an optional strength meter, and an address field takes an IPv4 address in four parts.</p>
+{{shot fields | The text fields page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> entries, search
+
+box = search.SearchBox(root, placeholder=<s>"Search customers"</s>)
+box.pack(fill=<s>"x"</s>, padx=12, pady=12)
+entries.PasswordEntry(root, meter=<b>True</b>).pack(fill=<s>"x"</s>, padx=12)
+entries.IpEntry(root, <s>"192.168.1.20"</s>).pack(anchor=<s>"w"</s>, padx=12, pady=12)</code></pre>
+<section id="property-grid">
+<h2>Property grid</h2>
+<p><code>PropertyGrid</code> shows the values of a dict or an object with an editor that suits each type, and writes changes back to it. Fields with the same category share a heading.</p>
+{{shot propgrid | A property grid for a room: text, numbers, a choice, a colour, a switch and a date under three headings}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft.propgrid <b>import</b> PropertyGrid
+
+room = {<s>"name"</s>: <s>"Kitchen"</s>, <s>"windows"</s>: 2, <s>"heated"</s>: <b>True</b>}
+grid = PropertyGrid(root, target=room)
+grid.on_change = <b>lambda</b> name, value: print(name, value)
+grid.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+</section>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>fields.LabeledEntry</code> an entry with an icon, text before and after, and a clear button</li>
+<li><code>fields.NumberEntry</code> a field that holds an int or a Decimal</li>
+<li><code>fields.ShortcutEntry</code> records the keys you press as a shortcut</li>
+<li><code>fields.PickerField</code> an entry with a button for a file, folder, colour or font dialog</li>
+<li><code>entries.PasswordEntry</code> a password field with a show button and a strength meter</li>
+<li><code>entries.IpEntry</code> an IPv4 address in four parts</li>
+<li><code>search.SearchBox</code> an entry with a magnifier, a clear button and a search event</li>
+<li><code>search.TagInput</code> tags typed into an entry and shown as chips</li>
+<li><code>filedrop.FileDrop</code> an area that collects files from a dialog or pasted paths</li>
+<li><code>propgrid.PropertyGrid</code> the attributes of a dict or object, each with a typed editor</li>
+<li><code>input.attach_placeholder</code> a grey hint over an empty entry</li>
+<li><code>input.attach_mask</code> makes an entry type into a pattern such as (###) ###-####</li>
+<li><code>input.attach_number</code> turns an entry into a number field</li>
+<li><code>input.install</code> Ctrl+A, a right-click menu and the wheel for every text field</li>
+</ul>
+</section>

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import json
 import pkgutil
-import re
 import tkinter as tk
 from html.parser import HTMLParser
 from pathlib import Path
@@ -20,21 +21,35 @@ ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
 
 
+def load_builder() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("build_site", ROOT / "scripts" / "build_site.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+BUILDER = load_builder()
+
+
 class Page(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, text: str) -> None:
         super().__init__()
+        self.text = text
         self.samples: list[str] = []
         self.links: list[str] = []
         self.ids: list[str] = []
         self.pictures: list[dict[str, str | None]] = []
+        self.headings = 0
         self._inside = False
-        self.feed((SITE / "index.html").read_text(encoding="utf-8"))
+        self.feed(text)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         found = dict(attrs)
-        self.links += [str(found[name]) for name in ("src", "href") if name in found]
+        self.links += [str(found[name]) for name in ("src", "href", "action") if name in found]
         self.ids += [str(found["id"])] if "id" in found else []
         self.pictures += [found] if tag == "img" else []
+        self.headings += tag == "h1"
         if tag == "code" and "data-run" in found:
             self._inside = True
             self.samples.append("")
@@ -47,13 +62,16 @@ class Page(HTMLParser):
             self.samples[-1] += data
 
 
-PAGE = Page()
+PAGES = {name: Page(text) for name, text in BUILDER.pages().items()}
+SAMPLES = [pytest.param(sample, id=f"{name}-{number}") for name, page in PAGES.items() for number, sample in enumerate(page.samples)]
 
 
-@pytest.mark.parametrize("sample", PAGE.samples, ids=lambda text: text.strip().splitlines()[-1][:40])
+@pytest.mark.parametrize("sample", SAMPLES)
 def test_a_code_sample_runs(sample: str, tk_root: tk.Tk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     errors: list[Any] = []
     monkeypatch.chdir(tmp_path)
+    for name in ("XDG_CONFIG_HOME", "APPDATA", "HOME"):  # a sample that saves settings must not touch those of the user
+        monkeypatch.setenv(name, str(tmp_path))
     monkeypatch.setattr(tk.Tk, "report_callback_exception", lambda _root, _kind, error, _trace: errors.append(error))
     monkeypatch.setattr(tk.Tk, "mainloop", lambda _root, _n=0: None)
     whole = "tk.Tk()" in sample
@@ -67,49 +85,73 @@ def test_a_code_sample_runs(sample: str, tk_root: tk.Tk, tmp_path: Path, monkeyp
     assert errors == [] and tk_root.winfo_children()
 
 
-def test_every_link_and_picture_is_there() -> None:
-    assert len(PAGE.samples) > 15 and len(PAGE.ids) == len(set(PAGE.ids))
-    for link in PAGE.links:
-        if link.startswith("#"):
-            assert link[1:] in PAGE.ids, link
-        elif link.startswith("__REPOSITORY__"):
+@pytest.mark.parametrize("name", PAGES)
+def test_every_link_and_picture_of_a_page_is_there(name: str) -> None:
+    page = PAGES[name]
+    assert page.headings == 1 and len(page.ids) == len(set(page.ids)) and "{{" not in page.text
+    for link in page.links:
+        file, _, part = link.partition("#")
+        if link.startswith("__REPOSITORY__"):
             assert (ROOT / link.removeprefix("__REPOSITORY__").removeprefix("/blob/HEAD").lstrip("/")).exists(), link
+        elif not file or file in PAGES:
+            assert not part or part in PAGES[file or name].ids, link
         else:
-            assert (SITE / link).is_file(), link
-    assert all(picture.get("alt") and picture.get("width") and picture.get("height") for picture in PAGE.pictures)
+            assert file == "search.js" or (SITE / file).is_file(), link
+    assert all("alt" in picture and picture.get("width") and picture.get("height") for picture in page.pictures)
+
+
+def test_every_page_is_in_a_menu_and_every_component_page_has_a_sample() -> None:
+    menu = set(PAGES["components.html"].links)
+    assert not set(PAGES) - menu
+    assert [page for page in BUILDER.COMPONENTS if not PAGES[f"{page}.html"].samples] == []
+    assert {path.stem for path in (SITE / "pages").glob("*.html")} == set(BUILDER.COMPONENTS) | set(BUILDER.OTHERS), "a page that no menu names"
+
+
+def test_the_search_leads_to_every_component() -> None:
+    found = json.loads(BUILDER.search_data().removeprefix("window.COMPONENTS = ").rstrip().removesuffix(";"))
+    assert [name for name, *_ in found] == index_entries()
+    for name, about, link, _title in found:
+        page, _, part = link.partition("#")
+        assert about and part == name and name in PAGES[page].ids and link in PAGES["components.html"].links
+
+
+def test_the_size_of_a_picture_is_the_one_in_its_file() -> None:
+    image = pytest.importorskip("PIL.Image")
+    for path in sorted((SITE / "shots").glob("*.webp")):
+        with image.open(path) as picture:
+            assert BUILDER.size_of(path) == picture.size, path.name
+
+
+def test_the_website_is_built_again_over_an_old_one_but_never_over_other_files(tmp_path: Path) -> None:
+    out = tmp_path / "site"
+    for _time in range(2):
+        assert BUILDER.build(out, "https://github.com/someone/kit") == len(PAGES)
+    text = (out / "grid.html").read_text(encoding="utf-8")
+    assert "__REPOSITORY__" not in text and "https://github.com/someone/kit/blob/HEAD/src/tkraft/grid.py" in text
+    assert (out / "search.js").is_file() and (out / "style.css").is_file() and not (out / "pages").exists()
+    kept = tmp_path / "work"
+    kept.mkdir()
+    (kept / "notes.txt").write_text("mine", encoding="utf-8")
+    with pytest.raises(SystemExit, match="something that is not this website"):
+        BUILDER.build(kept, "")
+    assert (kept / "notes.txt").read_text(encoding="utf-8") == "mine"
 
 
 def test_the_size_of_the_editor_example_is_the_one_on_the_page() -> None:
     lines = len((ROOT / "examples" / "workbench.py").read_text(encoding="utf-8").splitlines())
-    assert f"A Python editor in {lines} lines" in (SITE / "index.html").read_text(encoding="utf-8")
+    assert f"A Python editor in {lines} lines" in PAGES["examples.html"].text
 
 
-def test_each_style_of_the_library_has_its_picture_in_the_styles_section() -> None:
-    page = (SITE / "index.html").read_text(encoding="utf-8")
-    section = page[page.index('<section id="styles">'):]
-    section = section[:section.index("</section>")]
+def test_each_style_of_the_library_has_its_picture() -> None:
     for style in theme.STYLES:
-        names = [f"style-{style}-light", f"style-{style}-dark"] if style == "modern" else [f"style-{style}"]
-        for name in names:
-            assert f'src="shots/{name}.webp"' in section and (SITE / "shots" / f"{name}.webp").is_file(), name
+        for name in [f"style-{style}-light", f"style-{style}-dark"] if style == "modern" else [f"style-{style}"]:
+            assert f"shots/{name}.webp" in PAGES["styles.html"].links and style in PAGES["styles.html"].ids
 
 
 def test_every_example_program_is_listed() -> None:
     programs = sorted(path.name for path in (ROOT / "examples").glob("*.py") if path.name != "launcher.py")
-    missing = [name for name in programs if f"__REPOSITORY__/blob/HEAD/examples/{name}" not in PAGE.links]
+    missing = [name for name in programs if f"__REPOSITORY__/blob/HEAD/examples/{name}" not in PAGES["examples.html"].links]
     assert programs and not missing
-
-
-SHOWN = {"sheet": ["sheet"], "ribbon": ["ribbon"], "scene": ["scene"], "nodes": ["nodes"], "propgrid": ["propgrid"],
-         "database": ["runtime", "lookup"], "markdown": ["markdown"], "accordion": ["panes"]}  # a picture and the modules it is of
-
-
-@pytest.mark.parametrize("picture", SHOWN)
-def test_a_component_is_shown_in_both_appearances_with_a_sample(picture: str) -> None:
-    for mode in ("light", "dark"):
-        assert f"shots/{picture}-{mode}.webp" in PAGE.links
-    for module in SHOWN[picture]:
-        assert any(re.search(rf"tkraft\.{module} import|from tkraft import [\w, ]*\b{module}\b", sample) for sample in PAGE.samples), module
 
 
 # The index of all components is checked against the code, so that it cannot fall behind.
@@ -158,11 +200,9 @@ PART_OF = {  # a public widget class that is a part of a component in the index
 
 
 def index_entries() -> list[str]:
-    page = (SITE / "index.html").read_text(encoding="utf-8")
-    section = page[page.index('<section id="all">'):]
-    section = section[:section.index("</section>")]
-    names = re.findall(r"<li><code>(\w+\.\w+)</code>", section)
-    assert len(names) == section.count("<li"), "every line of the index starts with <code>module.Name</code>"
+    lines = sum(page.text.count("<li id=") for name, page in PAGES.items() if name != "components.html")
+    names = list(BUILDER.entries())
+    assert len(names) == lines, "every line of a reference list is <li><code>module.Name</code> what it does</li>"
     return names
 
 

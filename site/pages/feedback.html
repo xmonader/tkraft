@@ -1,0 +1,24 @@
+<p>Progress, alerts, chips, placeholders and short messages that go away by themselves. An info bar puts one message with its buttons across the top of a page, and cards hold figures, timelines and empty states.</p>
+{{shot feedback | The feedback page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> bars, feedback, toast
+
+feedback.Alert(root, <s>"Update ready"</s>, <s>"Restart to install it."</s>).pack(fill=<s>"x"</s>)
+messages = toast.Toast(root)
+messages.show(<s>"Saved"</s>, <s>"success"</s>)
+bars.InfoBar(root, <s>"No connection"</s>, kind=<s>"danger"</s>, actions=[<s>"Retry"</s>]).show()</code></pre>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>feedback.ProgressBar</code> a bar with an optional percentage</li>
+<li><code>feedback.ProgressRing</code> a ring with the percentage in it</li>
+<li><code>feedback.Alert</code> a tinted box with a title, a text, an action and a close button</li>
+<li><code>feedback.Chip</code> a small label that can be a filter or be closed</li>
+<li><code>feedback.Skeleton</code> grey shapes while content loads</li>
+<li><code>bars.InfoBar</code> a message with buttons across the top of a page</li>
+<li><code>toast.Toast</code> short messages that stack in a corner and go away</li>
+<li><code>cards.StatCard</code> one number with its change and a small trend</li>
+<li><code>cards.EmptyState</code> what a list shows when it has nothing</li>
+<li><code>cards.Timeline</code> events under each other joined by a line</li>
+<li><code>cursor.busy</code> a busy cursor for the whole window while a block runs</li>
+</ul>
+</section>

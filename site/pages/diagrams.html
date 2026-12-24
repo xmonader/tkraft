@@ -1,0 +1,33 @@
+<p>Rectangles, ellipses, lines, polygons, text, pictures and groups on a surface that zooms and scrolls. The user chooses, moves and resizes them, with a grid to snap to and undo.</p>
+{{shot scene | A floor plan drawn on a zoomable surface with a grid, the kitchen table chosen and surrounded by resize handles}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft.scene <b>import</b> RectItem, Scene, SceneView, TextItem
+
+plan = Scene()
+plan.add(RectItem(40, 40, 160, 90, fill=<s>"accent_soft"</s>, outline=<s>"accent"</s>))
+plan.add(TextItem(<s>"Kitchen"</s>, 52, 52))
+view = SceneView(root, plan, grid_step=20)
+view.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+<section id="node-editor">
+<h2>Node editor</h2>
+<p><code>NodeEditor</code> shows boxes with input and output ports joined by curved links. Dragging from a port makes a link, and a link that would not fit the type of the port is refused with the reason.</p>
+{{shot nodes | A node editor with five steps of an image pipeline joined by curved links, and a small map in the corner}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft.nodes <b>import</b> Node, NodeEditor, NodeGraph, Port
+
+graph = NodeGraph([
+    Node(<s>"photo"</s>, <s>"Photo"</s>, outputs=[Port(<s>"image"</s>, <s>"image"</s>)]),
+    Node(<s>"blur"</s>, <s>"Blur"</s>, inputs=[Port(<s>"image"</s>, <s>"image"</s>)], x=260),
+])
+graph.connect(<s>"photo"</s>, <s>"image"</s>, <s>"blur"</s>, <s>"image"</s>)
+NodeEditor(root, graph).pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+</section>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>scene.SceneView</code> shapes on a zoomable surface that you choose, move and resize</li>
+<li><code>scene.Scene</code> the shapes of a surface, their order, selection and undo</li>
+<li><code>nodes.NodeEditor</code> boxes with ports joined by curved links</li>
+<li><code>nodes.NodeGraph</code> the nodes and links and their rules, without a window</li>
+<li><code>shapes.Shape</code> a rectangle, ellipse, rounded box or line</li>
+<li><code>shapes.Separator</code> a thin horizontal or vertical rule</li>
+</ul>
+</section>

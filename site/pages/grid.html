@@ -1,0 +1,26 @@
+<p>Sort by a heading, filter below it and edit in place. Freeze columns, group rows with subtotals and export to CSV.</p>
+{{shot grid | The data grid page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> grid
+
+table = grid.DataGrid(
+    root,
+    columns=[
+        {<s>"key"</s>: <s>"name"</s>, <s>"heading"</s>: <s>"Name"</s>},
+        {<s>"key"</s>: <s>"city"</s>, <s>"heading"</s>: <s>"City"</s>},
+        {<s>"key"</s>: <s>"orders"</s>, <s>"heading"</s>: <s>"Orders"</s>, <s>"type"</s>: <s>"int"</s>},
+    ],
+    rows=[
+        {<s>"name"</s>: <s>"Alice Moreau"</s>, <s>"city"</s>: <s>"Paris"</s>, <s>"orders"</s>: 3},
+        {<s>"name"</s>: <s>"Bob Keller"</s>, <s>"city"</s>: <s>"Cairo"</s>, <s>"orders"</s>: 40},
+    ],
+    filter_row=<b>True</b>, editable=<b>True</b>, frozen=1,
+)
+table.pack(fill=<s>"both"</s>, expand=<b>True</b>)
+table.group_by([<s>"city"</s>])
+table.to_csv(<s>"customers.csv"</s>)</code></pre>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>grid.DataGrid</code> sorts, filters, edits, groups and exports the rows of a model</li>
+</ul>
+</section>

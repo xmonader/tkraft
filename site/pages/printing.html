@@ -1,0 +1,19 @@
+<p>Lay out a report once, then preview it, print it or save it as PDF. The PDF writer is part of the library.</p>
+{{shot preview | The print preview of a report}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft.print_layout <b>import</b> Document
+
+report = Document(title=<s>"Customers"</s>, footer=<s>"{page} of {pages}"</s>)
+report.heading(<s>"Customers"</s>)
+report.paragraph(<s>"Orders of this year."</s>)
+report.table([<s>"Name"</s>, <s>"Orders"</s>], [[<s>"Alice Moreau"</s>, 3], [<s>"Bob Keller"</s>, 40]])
+report.save(<s>"customers.pdf"</s>)</code></pre>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>print_layout.Document</code> headings, paragraphs, lists and tables that flow over pages</li>
+<li><code>printing.PrintPreview</code> shows a document as it will be printed</li>
+<li><code>printing.PrintDialog</code> asks for printer, copies and pages, and sends the job</li>
+<li><code>printing.print_widget</code> a print preview of a widget</li>
+<li><code>pdf.Pdf</code> writes PDF files without a display</li>
+</ul>
+</section>

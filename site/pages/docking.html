@@ -1,0 +1,47 @@
+<p>Panels that move to another side, share tabs, fold to the edge or float in a window of their own. A document tab can be dragged out of its strip into a window and docked back, and an MDI area holds child windows that can also be shown as tabs.</p>
+{{shot docking | The docking page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> tkinter <b>import</b> ttk
+<b>from</b> tkraft <b>import</b> docking, tree
+
+area = docking.DockArea(root)
+area.pack(fill=<s>"both"</s>, expand=<b>True</b>)
+
+<b>def</b> files(body):
+    view = tree.DataTree(body, outlined=<b>False</b>)
+    view.add(<s>""</s>, <s>"main.py"</s>)
+    view.pack(fill=<s>"both"</s>, expand=<b>True</b>)
+
+area.add(<s>"files"</s>, <s>"Files"</s>, files, side=<s>"left"</s>, icon=<s>"folder"</s>)
+area.add(<s>"log"</s>, <s>"Output"</s>, ttk.Frame, side=<s>"bottom"</s>)</code></pre>
+<section id="mdi-area">
+<h2>MDI area</h2>
+<p><code>MdiArea</code> holds child windows that move, resize, cascade, tile, minimise and maximise, with a menu that lists them.</p>
+{{shot mdi | Three child windows inside one workspace: a Python file, meeting minutes in front and a shopping list}}
+<pre tabindex="0"><code data-run><b>import</b> tkinter <b>as</b> tk
+<b>from</b> tkraft.mdi <b>import</b> MdiArea
+
+area = MdiArea(root)
+area.pack(fill=<s>"both"</s>, expand=<b>True</b>)
+area.add(<s>"Letter"</s>, tk.Text, icon=<s>"file"</s>, size=(420, 300))
+area.add(<s>"Minutes"</s>, tk.Text, icon=<s>"file"</s>, size=(420, 300))</code></pre>
+</section>
+<section id="tear-off-tabs">
+<h2>Tear-off tabs</h2>
+<p>A tab dragged up or down out of its strip becomes a window, if its document is a <code>tk.Frame</code>. Tabs that share a group take documents from each other.</p>
+<pre tabindex="0"><code data-run><b>import</b> tkinter <b>as</b> tk
+<b>from</b> tkraft <b>import</b> pages
+
+tabs = pages.DocumentTabs(root, group=<s>"editors"</s>)
+tabs.pack(fill=<s>"both"</s>, expand=<b>True</b>)
+notes = tabs.open_document(tk.Frame, <s>"notes.txt"</s>)
+tabs.set_modified(notes, <b>True</b>)
+tabs.detach(notes)</code></pre>
+</section>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>pages.DocumentTabs</code> closable document tabs that tear off into windows</li>
+<li><code>docking.DockArea</code> a central area with panels that dock and float</li>
+<li><code>mdi.MdiArea</code> child windows inside a workspace</li>
+</ul>
+</section>

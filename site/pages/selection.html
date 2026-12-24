@@ -1,0 +1,26 @@
+<p>Switches, check boxes, sliders with one or two handles, dials and star ratings. A domain spinner steps through a list of values, and a scroll bar can scroll a widget or hold a value of its own.</p>
+{{shot selection | The selection page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> buttons, sliders, spin
+
+buttons.Switch(root, text=<s>"Wi-Fi"</s>, checked=<b>True</b>).pack(anchor=<s>"w"</s>)
+sliders.RangeSlider(root, low=20, high=70).pack(fill=<s>"x"</s>)
+sliders.Rating(root, value=3.5, allow_half=<b>True</b>).pack(anchor=<s>"w"</s>)
+spin.DomainSpinner(root, [<s>"Low"</s>, <s>"Medium"</s>, <s>"High"</s>], value=<s>"Medium"</s>).pack(anchor=<s>"w"</s>)
+spin.ScrollBar(root, orient=<s>"horizontal"</s>, page=0.25).pack(fill=<s>"x"</s>)</code></pre>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>buttons.Switch</code> an on and off switch with a caption</li>
+<li><code>toggles.Checkbox</code> a check box, with a mixed state if you want it</li>
+<li><code>toggles.Radio</code> one choice of a group that shares a variable</li>
+<li><code>fields.RadioGroup</code> one choice out of a list of items</li>
+<li><code>fields.CheckGroup</code> any number of items out of a list</li>
+<li><code>slider.Slider</code> one number on a track with a handle</li>
+<li><code>slider.NumberStepper</code> a number between a minus and a plus button</li>
+<li><code>sliders.RangeSlider</code> two handles for a low and a high value</li>
+<li><code>sliders.Dial</code> a knob that you drag round</li>
+<li><code>sliders.Rating</code> a row of stars, in halves if you want</li>
+<li><code>spin.DomainSpinner</code> a field that steps through a list of values</li>
+<li><code>spin.ScrollBar</code> a scroll bar that scrolls a widget or holds its own value</li>
+</ul>
+</section>

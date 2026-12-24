@@ -90,8 +90,9 @@ def example(name: str) -> dict[str, Any]:
 
 
 def gallery(root: tk.Tk, page: str, mode: str) -> None:
-    example("showcase")["Gallery"](root, mode, page)
+    shown = example("showcase")["Gallery"](root, mode, page)
     root.geometry(f"{1180 * SCALE}x{780 * SCALE}+0+0")
+    root.shown = shown.stack  # type: ignore[attr-defined]  # without the gallery's own sidebar, which would look like a menu of the website
 
 
 def orders(root: tk.Tk, mode: str) -> None:

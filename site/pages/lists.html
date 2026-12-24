@@ -1,0 +1,50 @@
+<p>Trees with columns and check boxes, tiles, two lists to move things between, a list with four views and a tree you can edit.</p>
+{{shot lists | The trees and lists page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> tree
+
+view = tree.DataTree(root, checkboxes=<b>True</b>)
+folder = view.add(<s>""</s>, <s>"Documents"</s>)
+view.add(folder, <s>"letter.txt"</s>)
+view.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+<section id="list-view">
+<h2>List view</h2>
+<p>One list seen as large icons, small icons, a list or a table with headings. The choice stays when you change the view.</p>
+{{shot listview | The same files twice: as large icons and as a table with name, size and date headings}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft.listview <b>import</b> ListView
+
+view = ListView(
+    root,
+    [{<s>"text"</s>: <s>"budget.csv"</s>, <s>"icon"</s>: <s>"database"</s>, <s>"values"</s>: {<s>"size"</s>: <s>"14 KB"</s>}}],
+    columns=[{<s>"key"</s>: <s>"size"</s>, <s>"heading"</s>: <s>"Size"</s>, <s>"anchor"</s>: <s>"e"</s>}],
+    view=<s>"details"</s>,
+)
+view.pack(fill=<s>"both"</s>, expand=<b>True</b>)
+view.view = <s>"large"</s></code></pre>
+</section>
+<section id="tree-table">
+<h2>Tree table</h2>
+<p>A tree whose rows have columns with cells you can edit: text, numbers, check boxes and choices. Children can be loaded when a node opens.</p>
+{{shot treetable | A budget as a tree with columns for cost, person and a paid check box}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft.treetable <b>import</b> TreeTable
+
+tree = TreeTable(root, columns=[
+    {<s>"key"</s>: <s>"item"</s>, <s>"heading"</s>: <s>"Item"</s>, <s>"editable"</s>: <b>True</b>},
+    {<s>"key"</s>: <s>"cost"</s>, <s>"heading"</s>: <s>"Cost"</s>, <s>"kind"</s>: <s>"number"</s>, <s>"editable"</s>: <b>True</b>},
+])
+kitchen = tree.add(values={<s>"item"</s>: <s>"Kitchen"</s>}, open=<b>True</b>)
+tree.add(kitchen, {<s>"item"</s>: <s>"Oven"</s>, <s>"cost"</s>: 890})
+tree.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+</section>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>tree.DataTree</code> a tree with columns, check boxes and editable cells</li>
+<li><code>tree.CheckedTree</code> a tree whose check boxes are on</li>
+<li><code>tree.CheckedList</code> items with a check box each</li>
+<li><code>tree.MultiCombobox</code> a box whose drop-down list has check boxes</li>
+<li><code>treetable.TreeTable</code> a tree with columns and editable cells</li>
+<li><code>listview.ListView</code> one list as large icons, small icons, a list or a table</li>
+<li><code>tiles.TileView</code> large icons with captions that wrap</li>
+<li><code>duallist.DualList</code> two lists and buttons that move items between them</li>
+</ul>
+</section>

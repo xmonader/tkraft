@@ -1,0 +1,27 @@
+<p>Dates, times, colours and long lists that filter while you type, a field for a day and time together, and one for a span of days.</p>
+{{shot pickers | The pickers page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> pickers
+
+pickers.DateField(root).pack(anchor=<s>"w"</s>, pady=6)
+pickers.AutoCombobox(root, items=[<s>"Paris"</s>, <s>"Berlin"</s>, <s>"Cairo"</s>]).pack(anchor=<s>"w"</s>)</code></pre>
+<section id="date-range">
+<h2>Date range</h2>
+<p><code>DateRangeField</code> takes a first and a last day, typed or picked from two months, with limits and ready made choices such as this month.</p>
+{{shot daterange | A date range field with its panel open: two months side by side with twelve days marked}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> daterange
+
+daterange.DateRangeField(root, quick=(<s>"today"</s>, <s>"this_month"</s>)).pack(anchor=<s>"w"</s>, pady=6)
+daterange.DateTimeField(root).pack(anchor=<s>"w"</s>, pady=6)</code></pre>
+</section>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>pickers.MonthCalendar</code> one month in a grid with a chosen day or range</li>
+<li><code>pickers.DateField</code> a date, a time or both, typed or picked</li>
+<li><code>pickers.TimeField</code> a time of day, typed, stepped or picked from a list</li>
+<li><code>pickers.ColorField</code> a colour as a swatch and hex text, with a panel to choose from</li>
+<li><code>pickers.AutoCombobox</code> a list that keeps only the items that match what you type</li>
+<li><code>daterange.DateRangeField</code> a first and a last day, typed or picked from two months</li>
+<li><code>daterange.DateTimeField</code> a day and a time that make one datetime</li>
+</ul>
+</section>

@@ -3,7 +3,7 @@ name: pages
 on:
   push:
     branches: [main, master]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "scripts/build_site.py", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -23,13 +23,13 @@ jobs:
       url: ${{ steps.publish.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Fill in the address of this repository
+      - name: Build the pages with the address of this repository
         run: |
-          sed -i "s|__REPOSITORY__|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY|g" site/index.html
-          ! grep -n __REPOSITORY__ site/index.html
+          python3 scripts/build_site.py build/site "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          ! grep -rn "__REPOSITORY__\|{{" build/site --include=*.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: build/site
       - id: publish
         uses: actions/deploy-pages@v4

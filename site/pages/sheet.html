@@ -1,0 +1,19 @@
+<p><code>Sheet</code> is a grid of cells addressed as in other spreadsheets, with formulas such as SUM, AVERAGE and IF. Ranges can be copied, filled and undone, and it reads and writes CSV.</p>
+{{shot sheet | A spreadsheet of a household budget for three months, with the formula of a total being edited}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft.sheet <b>import</b> Sheet
+
+sheet = Sheet(root, [
+    [<s>"Item"</s>, <s>"Price"</s>],
+    [<s>"Tea"</s>, 2.5],
+    [<s>"Milk"</s>, 1.2],
+    [<s>"Total"</s>, <s>"=SUM(B2:B3)"</s>],
+], frozen_rows=1)
+sheet.set_format(<s>"B2:B4"</s>, number=<s>"#,##0.00"</s>)
+sheet.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>sheet.Sheet</code> a spreadsheet with cells, formulas, fill and undo</li>
+<li><code>sheet_formula.Engine</code> the cells and formulas of a sheet, without a window</li>
+</ul>
+</section>

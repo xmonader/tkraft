@@ -1,0 +1,28 @@
+<main id="main" class="column">
+<h1>Styles</h1>
+<p>One program, three looks. The pictures show the same page of the gallery: switches, check boxes, sliders and ratings. Choose a style when you attach the theme, or change it while the program runs. Every open window is repainted.</p>
+<pre tabindex="0"><code data-run><b>import</b> tkinter <b>as</b> tk
+<b>from</b> tkraft <b>import</b> press, theme
+
+root = tk.Tk()
+kit = theme.attach(root, {<s>"style"</s>: <s>"win95"</s>})
+press.Button(
+    root, <s>"Switch to BeOS"</s>, <b>lambda</b>: kit.set_style(<s>"beos"</s>)
+).pack(padx=20, pady=20)
+root.mainloop()</code></pre>
+<section id="modern">
+<h2>Modern</h2>
+<p>The default. Rounded shapes and soft shadows, in light and dark.</p>
+{{shot style-modern | The selection page in the modern style: rounded cards, round switches and thin slider tracks}}
+</section>
+<section id="win95">
+<h2>Windows 95</h2>
+<p>Square corners, grey surfaces and two tone bevels. It has one appearance.</p>
+{{shot style-win95 | The same page in the win95 style: grey window, square corners, two tone bevels and navy selection}}
+</section>
+<section id="beos">
+<h2>BeOS</h2>
+<p>Drawn from the colours and bevels of Haiku. It has one appearance.</p>
+{{shot style-beos | The same page in the beos style: grey panels, slightly cut corners and shaded buttons}}
+</section>
+</main>

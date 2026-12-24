@@ -1,0 +1,18 @@
+<p>One accent button for the main action, and quieter kinds for the rest. Icons, groups, split buttons and a loading state are included.</p>
+{{shot buttons | The buttons page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> press
+
+press.Button(
+    root, <s>"Save"</s>, <b>lambda</b>: print(<s>"Saved"</s>), kind=<s>"accent"</s>, icon=<s>"check"</s>
+).pack(pady=6)
+press.Button(root, <s>"Cancel"</s>).pack(pady=6)</code></pre>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>press.Button</code> a push button with text, an icon or both</li>
+<li><code>press.IconButton</code> a square or round button with an icon that can stay down</li>
+<li><code>buttons.SplitButton</code> a main action with a menu of other actions</li>
+<li><code>buttons.ButtonGroup</code> toggle buttons that act as one control</li>
+<li><code>buttons.LinkLabel</code> text that looks and works like a link</li>
+</ul>
+</section>

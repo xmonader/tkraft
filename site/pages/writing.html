@@ -1,0 +1,30 @@
+<p>Headings, lists, links, pictures and checkboxes, with a format bar. It reads and writes Markdown and HTML.</p>
+{{shot writing | The rich text page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> rich_format, richtext
+
+editor = richtext.RichTextEditor(
+    root, rich_format.from_markdown(<s>"# Plan\n\n- [x] Draw the icons"</s>)
+)
+editor.pack(fill=<s>"both"</s>, expand=<b>True</b>)
+print(editor.to_html())</code></pre>
+<section id="markdown-view">
+<h2>Markdown view</h2>
+<p><code>MarkdownView</code> shows Markdown as read-only text: headings, lists, tables, quotations, code, links and pictures. It downloads nothing.</p>
+{{shot markdown | A Markdown file shown with headings, a numbered list, a quotation, a table, code and a link}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft.markdown <b>import</b> MarkdownView
+
+view = MarkdownView(root, <s>"# Plan\n\n- clear the drive\n- order **tiles**"</s>)
+view.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+</section>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>richtext.RichTextEditor</code> text with formats, lists, links and pictures</li>
+<li><code>richtext.FormatBar</code> the format buttons of a rich text editor</li>
+<li><code>rich_format.from_markdown</code> the rich text document of a Markdown text</li>
+<li><code>rich_format.to_markdown</code> a rich text document as Markdown</li>
+<li><code>rich_format.from_html</code> the rich text document of a piece of HTML</li>
+<li><code>rich_format.to_html</code> a rich text document as HTML</li>
+<li><code>markdown.MarkdownView</code> Markdown shown as read-only text</li>
+</ul>
+</section>

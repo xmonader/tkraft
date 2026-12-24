@@ -1,0 +1,31 @@
+<p>Save as, About and Page setup, drawn by the library, next to the dialogs for messages, colours and fonts. The save dialog returns a path and writes nothing.</p>
+{{shot savedialog | A save dialog listing two folders and four text files, with fields for the name and the type}}
+{{shot aboutdialog | An about dialog with tabs for credits and licence, an icon, the name Ledger and its version}}
+{{shot pagesetup | A page setup dialog with paper, direction and margins next to a preview of the page}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> press, sysdialogs
+
+<b>def</b> save():
+    dialog = sysdialogs.SaveDialog(root, filetypes=[<s>"Text|*.txt"</s>])
+    print(dialog.execute())
+
+press.Button(root, <s>"Save as"</s>, save).pack(padx=20, pady=20)</code></pre>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>sysdialogs.SaveDialog</code> asks where to save a file, drawn by the library</li>
+<li><code>sysdialogs.AboutDialog</code> says what a program is</li>
+<li><code>sysdialogs.PageSetupDialog</code> asks for paper, direction and margins</li>
+<li><code>dialogs.MessageDialog</code> a message with buttons</li>
+<li><code>dialogs.InputDialog</code> asks for one typed value or item</li>
+<li><code>dialogs.OpenDialog</code> asks for existing files</li>
+<li><code>dialogs.FolderDialog</code> asks for a folder</li>
+<li><code>dialogs.ProgressDialog</code> a window with a progress bar</li>
+<li><code>choosers.ColorDialog</code> asks for a colour</li>
+<li><code>choosers.FontDialog</code> asks for a font</li>
+<li><code>runtime.OpenDialog</code> asks for a file with the system's file window</li>
+<li><code>runtime.SaveDialog</code> asks for a file name with the system's file window</li>
+<li><code>runtime.ColorDialog</code> the colour dialog as a component with execute()</li>
+<li><code>runtime.FontDialog</code> the font dialog as a component with execute()</li>
+<li><code>runtime.MessageBox</code> a message that returns the name of the pressed button</li>
+</ul>
+</section>

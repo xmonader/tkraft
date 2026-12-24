@@ -1,0 +1,18 @@
+<p>A viewer that zooms at the pointer and turns pictures, and a carousel for slides.</p>
+{{shot pictures | The pictures page of the gallery}}
+<pre tabindex="0"><code data-run><b>import</b> tkinter <b>as</b> tk
+<b>from</b> tkraft <b>import</b> imageview
+
+photo = tk.PhotoImage(width=320, height=200)
+view = imageview.ImageView(root, photo)
+view.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>imageview.ImageView</code> a picture you can zoom, move, turn and mirror</li>
+<li><code>carousel.Carousel</code> slides that move sideways one at a time</li>
+<li><code>lookup.ImageBox</code> a picture from a file path, fitted into its box</li>
+<li><code>imaging.Source</code> one picture file, drawn into a box with a fit mode</li>
+<li><code>icons.image</code> a built-in line icon at any size and colour</li>
+</ul>
+</section>

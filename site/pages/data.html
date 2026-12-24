@@ -1,0 +1,41 @@
+<p><code>DBGrid</code> shows the rows of a SQLite table or query and <code>DBNavigator</code> moves between them, adds, deletes and saves. <code>LookupCombo</code> shows a name from a second table and stores its id in the record.</p>
+{{shot database | Orders from a SQLite table: a bar of record buttons, a table of orders and a box showing the name of the chosen order's customer}}
+<pre tabindex="0"><code data-run><b>import</b> sqlite3
+<b>from</b> tkraft.lookup <b>import</b> LookupCombo
+<b>from</b> tkraft.model <b>import</b> TableModel
+<b>from</b> tkraft.runtime <b>import</b> DataSource, DBGrid, DBNavigator, bind_field
+
+db = sqlite3.connect(<s>"shop.db"</s>)
+db.execute(<s>"CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, customer INTEGER)"</s>)
+db.execute(<s>"INSERT OR IGNORE INTO orders VALUES (1001, 2)"</s>)
+db.commit()
+db.close()
+
+orders = DataSource(root, <s>"shop.db"</s>, <s>"orders"</s>, base_dir=<s>"."</s>, active=<b>True</b>)
+bar = DBNavigator(root)
+bar.pack(anchor=<s>"w"</s>)
+grid = DBGrid(root, height=4)
+grid.pack(fill=<s>"both"</s>, expand=<b>True</b>)
+bar.attach(orders)
+grid.attach(orders)
+people = TableModel([<s>"id"</s>, <s>"name"</s>], [(1, <s>"Alice"</s>), (2, <s>"Bob"</s>)])
+name = LookupCombo(root, people, key=<s>"id"</s>, text=<s>"name"</s>)
+name.pack(anchor=<s>"w"</s>)
+bind_field(name, orders, <s>"customer"</s>)</code></pre>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>lookup.LookupCombo</code> shows a name from a model and holds its id</li>
+<li><code>model.TableModel</code> rows and columns in memory that views keep in step with</li>
+<li><code>model.ModelView</code> a model seen sorted and filtered</li>
+<li><code>records.RecordSet</code> a model with a current row and a pending edit</li>
+<li><code>table.MemoryTable</code> typed rows loaded from and saved to CSV or JSON</li>
+<li><code>runtime.DataSource</code> a SQLite table or query with a current record and editing</li>
+<li><code>runtime.DBGrid</code> a table of a data source's rows</li>
+<li><code>runtime.DBNavigator</code> first, previous, next, last, add, delete, save and cancel buttons</li>
+<li><code>runtime.bind_field</code> shows and edits one field of the current record in a widget</li>
+<li><code>bind.attach</code> two-way binding between controls and Python objects</li>
+<li><code>value.read</code> the value of any form control</li>
+<li><code>validate.Validator</code> checks the fields of a form and shows messages beside them</li>
+</ul>
+</section>

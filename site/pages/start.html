@@ -1,0 +1,38 @@
+<main id="main" class="column">
+<h1>Get started</h1>
+<p>You need Python 3.11 or newer with Tk 8.6. TKraft needs no other package.</p>
+<section id="install">
+<h2>1. Install it</h2>
+<pre tabindex="0"><code>python3 -m pip install "git+__REPOSITORY__"</code></pre>
+</section>
+<section id="first">
+<h2>2. Write a first program</h2>
+<p>One call to <code>theme.attach</code> redraws the ttk widgets you have. The components are ordinary Tk widgets that you pack, grid or place.</p>
+<pre tabindex="0"><code data-run><b>import</b> tkinter <b>as</b> tk
+<b>from</b> tkraft <b>import</b> buttons, cards, pickers, press, theme
+
+root = tk.Tk()
+theme.attach(root, {<s>"mode"</s>: <s>"system"</s>})
+card = cards.Card(root, title=<s>"Reminder"</s>)
+card.pack(fill=<s>"both"</s>, expand=<b>True</b>)
+buttons.Switch(card.body, text=<s>"Every week"</s>).pack(anchor=<s>"w"</s>, pady=6)
+pickers.DateField(card.body).pack(anchor=<s>"w"</s>, pady=6)
+press.Button(card.body, <s>"Save"</s>, kind=<s>"accent"</s>, icon=<s>"check"</s>).pack(anchor=<s>"w"</s>, pady=6)
+root.mainloop()</code></pre>
+</section>
+<section id="gallery">
+<h2>3. Look around</h2>
+<p>Clone the repository and open the gallery, in any of the three styles. It shows most of the components, sorted by kind.</p>
+<pre tabindex="0"><code>python3 examples/showcase.py
+python3 examples/showcase.py win95</code></pre>
+</section>
+<section id="next">
+<h2>Where to go next</h2>
+<ul>
+<li><a href="components.html">Components</a>: what there is, with a picture and a sample for each kind</li>
+<li><a href="examples.html">Examples</a>: whole programs to read and change</li>
+<li><a href="styles.html">Styles</a>: light, dark, Windows 95 and BeOS</li>
+</ul>
+<p>TKraft is tested on Linux with X11. It has code for Windows and macOS, but nobody has tested it there yet.</p>
+</section>
+</main>

@@ -1,0 +1,25 @@
+<p>Menu bars, status bars, pop-ups, guided tours and a splash screen. A flyout opens a small panel by its button, a revealer slides content in and out.</p>
+{{shot windows | The windows page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> window
+
+app = window.AppWindow(root, <s>"Notes"</s>)
+app.menu_bar.add_menu(<s>"&amp;File"</s>, [
+    (<s>"New"</s>, <b>lambda</b>: print(<s>"New"</s>)),
+    <s>"-"</s>,
+    (<s>"Quit"</s>, app.close),
+])
+app.status_bar.add_panel(<s>"Ready"</s>, width=<s>"stretch"</s>)</code></pre>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>window.AppWindow</code> a main window with menu bar, toolbars, body and status bar</li>
+<li><code>window.MenuBar</code> a row of menus</li>
+<li><code>window.StatusBar</code> a row of panels at the bottom of a window</li>
+<li><code>window.SplashScreen</code> a window in the middle of the screen while a program starts</li>
+<li><code>popover.Popover</code> a panel with an arrow that points at a widget</li>
+<li><code>popover.Tour</code> a guided tour, one step after the other</li>
+<li><code>bars.Flyout</code> a small panel above or below its owner</li>
+<li><code>bars.Revealer</code> slides its content in and out of sight</li>
+<li><code>tooltip.Tooltip</code> a label that explains a widget when the pointer rests on it</li>
+</ul>
+</section>

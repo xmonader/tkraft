@@ -1,0 +1,54 @@
+<p>Sidebars, toolbars that fold into a menu, steps, page numbers, drawers and a command palette. A header bar keeps a title between its buttons, and there are closable document tabs and a wizard.</p>
+{{shot navigation | The navigation page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> bars, navigation, press
+
+bar = navigation.Toolbar(root)
+bar.add_button(<s>"save"</s>, <s>"Save"</s>, <b>lambda</b>: print(<s>"Saved"</s>))
+bar.add_toggle(<s>"star"</s>, <s>"Starred"</s>, <b>lambda</b> on: print(on))
+bar.pack(fill=<s>"x"</s>)
+head = bars.HeaderBar(root, <s>"Photos"</s>, <s>"12 albums"</s>)
+back = press.IconButton(head, <s>"arrow_left"</s>, <b>lambda</b>: print(<s>"Back"</s>))
+head.pack_start(back)
+head.pack(fill=<s>"x"</s>)</code></pre>
+<section id="ribbon">
+<h2>Ribbon</h2>
+<p>Tabs across the top of a window, each with named groups of commands, menus and galleries. When the window narrows, groups shrink and then fold into one button. The ribbon can be folded to its tabs and worked from the keyboard.</p>
+{{shot ribbon | A text editor with a ribbon: a row of tabs over groups for the clipboard, the font, the paragraph, styles and editing}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft.ribbon <b>import</b> Ribbon
+
+bar = Ribbon(root)
+bar.pack(fill=<s>"x"</s>)
+clipboard = bar.add_tab(<s>"Home"</s>).add_group(<s>"Clipboard"</s>, icon=<s>"copy"</s>)
+clipboard.add_button(<s>"Copy"</s>, <b>lambda</b>: print(<s>"Copy"</s>), icon=<s>"copy"</s>, large=<b>True</b>)
+bar.quick.add_button(<s>"Save"</s>, <b>lambda</b>: print(<s>"Saved"</s>), icon=<s>"save"</s>)</code></pre>
+</section>
+<section id="coolbar">
+<h2>CoolBar</h2>
+<p>Toolbars, a menu bar and search boxes on bands that the user moves, resizes and hides. The arrangement can be saved and restored.</p>
+{{shot coolbar | A bar of three movable bands with grippers: a menu on the first row, a toolbar and a search box on the second}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> navigation
+<b>from</b> tkraft.rebar <b>import</b> CoolBar
+
+bar = CoolBar(root)
+bar.pack(fill=<s>"x"</s>)
+band = bar.add(<s>"tools"</s>, navigation.Toolbar, title=<s>"Standard"</s>)
+tools = band.content
+tools.add_button(<s>"save"</s>, <s>"Save"</s>, <b>lambda</b>: print(<s>"Saved"</s>))</code></pre>
+</section>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>navigation.Sidebar</code> the navigation at the side of a window</li>
+<li><code>navigation.Toolbar</code> a row of buttons that folds the rest into a menu</li>
+<li><code>navigation.Stepper</code> named steps in a row</li>
+<li><code>navigation.Pagination</code> previous, numbered pages and next</li>
+<li><code>navigation.Drawer</code> a panel that slides in from one side</li>
+<li><code>navigation.CommandPalette</code> finds a command by a few of its letters and runs it</li>
+<li><code>navigation.PopupMenu</code> a menu that opens below a widget or at a point</li>
+<li><code>search.Breadcrumb</code> a path drawn as links</li>
+<li><code>bars.HeaderBar</code> a title and subtitle with controls at both ends</li>
+<li><code>ribbon.Ribbon</code> tabs with named groups of commands</li>
+<li><code>rebar.CoolBar</code> toolbars and search boxes on bands you can move</li>
+<li><code>pages.Wizard</code> numbered steps with Back, Next and Finish</li>
+</ul>
+</section>

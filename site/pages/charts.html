@@ -1,0 +1,38 @@
+<p>Fourteen kinds, from lines to candlesticks. Zoom with the wheel, add a second axis, append live values and save the result as SVG.</p>
+{{shot charts | The charts page of the gallery}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> chart
+
+plot = chart.Chart(root, kind=<s>"combo"</s>, zoom=<b>True</b>)
+plot.set_data(
+    [<s>"Jan"</s>, <s>"Feb"</s>, <s>"Mar"</s>],
+    {
+        <s>"Orders"</s>: [310, 420, 380],
+        <s>"Returned"</s>: chart.Series(
+            [4.1, 3.8, 4.4], kind=<s>"line"</s>, axis=<s>"right"</s>
+        ),
+    },
+)
+plot.add_reference(400, <s>"Goal"</s>)
+plot.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+<section id="treemap">
+<h2>TreeMap</h2>
+<p>Nested items as rectangles whose areas are their values. Double click a group to zoom into it and follow the trail back.</p>
+{{shot treemap | A tree map of the largest files in four folders of this repository, each file a rectangle sized by its kilobytes}}
+<pre tabindex="0"><code data-run><b>from</b> tkraft.treemap <b>import</b> TreeMap
+
+disk = [
+    {<s>"name"</s>: <s>"src"</s>, <s>"children"</s>: [
+        {<s>"name"</s>: <s>"grid.py"</s>, <s>"value"</s>: 67},
+        {<s>"name"</s>: <s>"gantt.py"</s>, <s>"value"</s>: 60},
+    ]},
+    {<s>"name"</s>: <s>"README.md"</s>, <s>"value"</s>: 8},
+]
+TreeMap(root, disk, title=<s>"Project"</s>).pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+</section>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>chart.Chart</code> 14 kinds of chart with tooltips, zoom and SVG export</li>
+<li><code>treemap.TreeMap</code> nested items as rectangles sized by their values</li>
+</ul>
+</section>

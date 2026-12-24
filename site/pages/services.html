@@ -1,0 +1,73 @@
+<p>Actions shared by menus and buttons, undo and redo, settings saved to a file, background tasks and scheduled jobs, drag and drop, context help, translations, error reports and a log viewer come with the library too. Desktop notifications and a tray icon are there as well; the tray icon needs pystray and Pillow. The network module speaks plain TCP and UDP, with no encryption and no login.</p>
+<section id="undo">
+<h2>Undo</h2>
+<p>An <code>UndoManager</code> keeps the steps of a program. Typing in an attached entry becomes steps too, and Ctrl+Z works in the whole window.</p>
+<pre tabindex="0"><code data-run><b>from</b> tkinter <b>import</b> ttk
+<b>from</b> tkraft.undo <b>import</b> UndoManager
+
+history = UndoManager(root)
+name = ttk.Entry(root)
+name.pack(padx=20, pady=20)
+history.attach(name)</code></pre>
+</section>
+<section id="settings">
+<h2>Settings</h2>
+<p>Typed keys with defaults, saved as JSON in the user's own folder. The window can come back where it was.</p>
+<pre tabindex="0"><code data-run><b>from</b> tkinter <b>import</b> ttk
+<b>from</b> tkraft.settings <b>import</b> Settings
+
+saved = Settings(root, app_name=<s>"Notes"</s>, keys=[
+    {<s>"name"</s>: <s>"font_size"</s>, <s>"type"</s>: <s>"int"</s>, <s>"default"</s>: 12},
+])
+ttk.Label(root, text=saved[<s>"font_size"</s>]).pack()
+saved[<s>"font_size"</s>] = 14</code></pre>
+</section>
+<section id="tasks">
+<h2>Background tasks</h2>
+<p>The work runs in a thread, so the window stays alive. What it reports arrives on the Tk thread, where widgets may be touched.</p>
+<pre tabindex="0"><code data-run><b>from</b> tkinter <b>import</b> ttk
+<b>from</b> tkraft.tasks <b>import</b> BackgroundTask
+
+label = ttk.Label(root, text=<s>"Counting"</s>)
+label.pack(padx=20, pady=20)
+
+<b>def</b> count(run):
+    <b>for</b> step <b>in</b> range(3):
+        run.sleep(0.1)
+        run.progress(step, <s>"Counting"</s>)
+    <b>return</b> <s>"Done"</s>
+
+job = BackgroundTask(root)
+job.work = count
+job.done = <b>lambda</b> run, result: label.configure(text=result)
+job.start()</code></pre>
+</section>
+<section id="reference">
+<h2>Reference</h2>
+<ul class="names">
+<li><code>theme.attach</code> colours, styles, light and dark mode and display scale</li>
+<li><code>actions.Action</code> one command shared by menus, buttons and shortcuts</li>
+<li><code>undo.UndoManager</code> undo and redo for your program</li>
+<li><code>settings.Settings</code> typed settings saved to a JSON file, plus the window's place</li>
+<li><code>tasks.BackgroundTask</code> work in a worker thread that reports back on the Tk thread</li>
+<li><code>thread.Dispatcher</code> the queue from worker threads to the Tk thread</li>
+<li><code>schedule.Scheduler</code> calls a handler at a time, daily, every N seconds or when idle</li>
+<li><code>runtime.Timer</code> calls a command at an interval</li>
+<li><code>asyncs.wrap</code> lets an async def function handle a Tk event</li>
+<li><code>events.debounce</code> runs a handler once after the last call</li>
+<li><code>events.throttle</code> runs a handler at most once per interval</li>
+<li><code>dnd.DragSource</code> starts a drag of text or items from a widget</li>
+<li><code>dnd.DropTarget</code> accepts dragged text, items and files</li>
+<li><code>help.ContextHelp</code> F1 help and a mode that explains a clicked control</li>
+<li><code>i18n.Translator</code> gettext catalogs, switching language while running, right to left</li>
+<li><code>errors.install</code> one path for errors: log file and a readable dialog</li>
+<li><code>errors.ErrorDialog</code> the window an error is shown in</li>
+<li><code>logging.Logger</code> a named logger with console and rotating file output</li>
+<li><code>logging.LogViewer</code> a read-only view of the newest log lines</li>
+<li><code>tray.Notifier</code> desktop notifications</li>
+<li><code>tray.TrayIcon</code> a system tray icon; needs pystray and Pillow</li>
+<li><code>net.TcpServer</code> a plain TCP server, with no encryption and no login</li>
+<li><code>net.TcpClient</code> a plain TCP client</li>
+<li><code>net.UdpSocket</code> plain UDP messages</li>
+</ul>
+</section>
