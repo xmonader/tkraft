@@ -562,3 +562,208 @@ def test_insert_mode_from_the_start(tk_root: tk.Tk) -> None:
     key(editor, "<Tab>")
     typed(editor, "z")
     assert editor.value == b"zab"
+
+
+# -- saving, changes made by a handler, and the caret after them ---------------------------------------
+
+
+class Short(io.RawIOBase):
+    """A raw file that takes at most ``most`` bytes a call, ``total`` in all, and then answers ``full``."""
+
+    def __init__(self, most: int, total: int, full: int | None = 0) -> None:
+        self.most, self.total, self.full, self.taken = most, total, full, bytearray()
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, data: Any) -> int | None:
+        count = min(self.most, len(data), self.total - len(self.taken))
+        self.taken += bytes(data[:count])
+        return count if count else self.full
+
+
+def test_save_writes_all_of_it_to_a_file_that_takes_a_part(tk_root: tk.Tk) -> None:
+    data = SAMPLE * 20
+    editor = make(tk_root, data)
+    target = Short(1000, len(data))
+    editor.save(target)
+    assert bytes(target.taken) == data
+
+
+@pytest.mark.parametrize("full", (0, None))
+def test_save_fails_when_the_file_takes_nothing_more(tk_root: tk.Tk, full: int | None) -> None:
+    editor = make(tk_root, bytes(5000))
+    with pytest.raises(OSError, match="3000 of 5000"):
+        editor.save(Short(1000, 3000, full))
+
+
+def test_save_accepts_a_writer_that_reports_no_count(tk_root: tk.Tk) -> None:
+    parts: list[bytes] = []
+
+    class Quiet:
+        def write(self, data: Any) -> None:
+            parts.append(bytes(data))
+
+    editor = make(tk_root, b"abc")
+    editor.save(Quiet())  # type: ignore[arg-type]
+    assert b"".join(parts) == b"abc"
+
+
+def test_set_data_from_on_change_between_two_digits(tk_root: tk.Tk) -> None:
+    editor = make(tk_root, b"12345678")
+    calls: list[int] = []
+
+    def replace(changed: HexEditor) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            changed.set_data(b"WXYZ")
+
+    editor.on_change = replace
+    editor.goto(6)
+    typed(editor, "ab")
+    assert editor.value == b"\xb7XYZ", "the second digit starts a byte of the new data"
+    editor.undo()
+    assert (editor.value, editor.length, editor.modified) == (b"WXYZ", 4, False)
+
+
+def test_goto_from_on_change_between_two_digits_starts_a_new_byte(tk_root: tk.Tk) -> None:
+    editor = make(tk_root, bytes(4))
+    editor.on_change = lambda changed: changed.goto(2) if changed.caret == 0 else None
+    typed(editor, "ab")
+    assert editor.value == b"\xa0\x00\xb0\x00"
+
+
+@pytest.mark.parametrize("how", ("on_change", "<<Changed>>"))
+@pytest.mark.parametrize(("side", "keys"), (("hex", "1"), ("hex", "12"), ("text", "1")))
+@pytest.mark.parametrize("insert", (False, True))
+def test_a_handler_may_destroy_the_editor_while_typing(tk_root: tk.Tk, how: str, side: str, keys: str, insert: bool) -> None:
+    errors: list[BaseException] = []
+    tk_root.report_callback_exception = lambda _kind, error, _trace: errors.append(error)  # type: ignore[assignment]
+    editor = make(tk_root, b"abcd", insert=insert)
+    editor.side = side
+    typed(editor, keys[:-1])
+
+    def destroy(*_args: Any) -> None:
+        editor.destroy()
+
+    if how == "on_change":
+        editor.on_change = destroy
+    else:
+        editor.bind(how, destroy)
+    editor.view.event_generate(f"<KeyPress-{keys[-1]}>", when="now")
+    tk_root.update()
+    assert not editor.winfo_exists() and errors == []
+
+
+def test_undo_and_redo_of_an_inserted_byte_ending_in_0(tk_root: tk.Tk) -> None:
+    editor = make(tk_root, b"zz", insert=True)
+    typed(editor, "a0")
+    editor.undo()
+    editor.redo()
+    assert editor.caret == 1
+    typed(editor, "b1")
+    assert editor.value == b"\xa0\xb1zz"
+
+
+def test_redo_of_an_overwritten_byte_whose_second_digit_stays(tk_root: tk.Tk) -> None:
+    editor = make(tk_root, b"\x00\x00")
+    typed(editor, "a0")
+    editor.undo()
+    editor.redo()
+    assert (editor.value, editor.caret) == (b"\xa0\x00", 1)
+
+
+@pytest.mark.parametrize("insert", (False, True))
+def test_a_save_between_two_digits_keeps_the_byte_whole(tk_root: tk.Tk, insert: bool) -> None:
+    editor = make(tk_root, b"zz", insert=insert)
+    typed(editor, "a")
+    editor.mark_saved()
+    half = editor.value
+    typed(editor, "b")
+    assert editor.value == (b"\xabzz" if insert else b"\xabz") and editor.caret == 1 and editor.modified
+    editor.undo()
+    assert editor.value == half and not editor.modified, "the second digit is not joined to the saved step"
+    editor.redo()
+    assert editor.caret == 1 and editor.modified
+
+
+def test_a_keyboard_selection_in_insert_mode_ends_at_the_caret(tk_root: tk.Tk) -> None:
+    editor = make(tk_root, b"abcd", insert=True)
+    key(editor, "<Shift-Right>")
+    assert (editor.caret, editor.selection) == (1, (0, 1))
+    key(editor, "<Delete>")
+    assert editor.value == b"bcd"
+    editor.goto(2)
+    key(editor, "<Shift-Left>")
+    assert editor.selection == (1, 2)
+    key(editor, "<Shift-Right>")
+    assert editor.selection is None and not editor.view.find_withtag("selection")
+    key(editor, "<Shift-Right>")
+    assert editor.selection == (2, 3)
+    key(editor, "<Control-Shift-End>")
+    assert editor.selection == (2, 3)
+
+
+def test_other_selections_in_insert_mode_keep_the_byte_at_the_caret(tk_root: tk.Tk) -> None:
+    editor = make(tk_root, b"abcdef", insert=True)
+    click(editor, 1)
+    click(editor, 3, state=1)
+    assert editor.selection == (1, 4), "the mouse chooses the bytes it is on"
+    editor.select(1, 3)
+    key(editor, "<Shift-Right>")
+    assert editor.selection == (1, 4)
+    editor.goto(1)
+    key(editor, "<Shift-Right>")
+    click(editor, 3, state=1)
+    assert editor.selection == (1, 4)
+
+
+# -- focus, dragging and the cache of a file -----------------------------------------------------------
+
+
+def test_control_tab_leaves_the_control(tk_root: tk.Tk) -> None:
+    editor = make(tk_root)
+    other = tk.Entry(tk_root)
+    other.pack()
+    editor.focus_force()
+    tk_root.update()
+    key(editor, "<Control-Tab>")
+    assert tk_root.focus_get() is other and editor.side == "hex"
+
+
+def test_dragging_below_the_view_scrolls(tk_root: tk.Tk) -> None:
+    editor = make(tk_root, bytes(16 * 100), rows=8)
+    x, y = centre(editor, 0, "hex")
+    editor.view.event_generate("<ButtonPress-1>", x=x, y=y, when="now")
+    editor.view.event_generate("<B1-Motion>", x=x, y=editor.view.winfo_height() + 40, state=0x100, when="now")
+    first = editor.caret
+    done = tk.BooleanVar(tk_root)
+    tk_root.after(400, done.set, True)
+    tk_root.wait_variable(done)
+    assert editor.caret >= first + 3 * 16
+    editor.view.event_generate("<ButtonRelease-1>", x=x, y=y, when="now")
+
+
+def test_a_file_keeps_a_limited_number_of_blocks(tk_root: tk.Tk) -> None:
+    source = Sparse(100 * 64 * 1024)
+    editor = make(tk_root, source)
+    for number in range(40, 80):
+        editor.read(number * 64 * 1024, 1)
+    before = source.taken
+    editor.read(79 * 64 * 1024, 1)
+    assert source.taken == before, "a block read lately is kept"
+    editor.read(40 * 64 * 1024, 1)
+    assert source.taken == before + 64 * 1024, "an old one is dropped"
+
+
+def test_save_to_an_unbuffered_file_on_a_full_disk_fails(tk_root: tk.Tk, tmp_path: Any) -> None:
+    resource = pytest.importorskip("resource")  # a size limit stands in for the full disk
+    editor = make(tk_root, bytes(5000))
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    with open(tmp_path / "out.bin", "wb", buffering=0) as out:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (3000, hard))
+        try:
+            with pytest.raises(OSError):
+                editor.save(out)
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))

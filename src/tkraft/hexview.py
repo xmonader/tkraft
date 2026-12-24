@@ -13,7 +13,8 @@ in blocks when they are needed and is never written to: edits are kept beside th
 result to another file. A file must stay open and unchanged while it is shown. A bytearray is copied.
 
 Arrows, Home, End (the row), Ctrl+Home, Ctrl+End (the data), Page Up and Page Down move the caret, and Shift with
-them selects. Tab and Shift+Tab switch between the hex and the text side; Ctrl+Tab and Ctrl+Shift+Tab leave the
+them selects; in insert mode, where the caret is a line between two bytes, what is chosen this way ends at that
+line. Tab and Shift+Tab switch between the hex and the text side; Ctrl+Tab and Ctrl+Shift+Tab leave the
 control. Hex digits (two to a byte) or printable ASCII characters overwrite. Insert switches to insert mode, where
 typing adds bytes and Delete and Backspace remove them; when overwriting, Backspace moves left and Delete does
 nothing. Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes, Ctrl+A selects all, Ctrl+C copies in the form of the side
@@ -244,7 +245,10 @@ class HexEditor(look.StateOption, look.Watchable, tk.Frame):
         self._store = store
         self._undo = undo_api.UndoManager(self, limit=UNDO_STEPS, merge_ms=DAY_MS, bind_keys=False)
         self._caret, self._side, self._anchor = 0, "hex", None
-        self._pending: tuple[list[Piece], int, int] | None = None  # set between the two digits of a byte
+        # Set between the two digits of a byte: what the first one replaced and where its redo puts the caret. Both
+        # are None when the second digit is a step of its own.
+        self._pending: tuple[tuple[list[Piece], int, int] | None, list[int] | None] | None = None
+        self._between = False  # the selection was made with keys that move the caret
         self._top, self._left = 0, 0
         self._serial = self._saved_serial = self._next_serial = 0
         self._told: tuple[Any, ...] = (0, None, "hex")
@@ -292,7 +296,8 @@ class HexEditor(look.StateOption, look.Watchable, tk.Frame):
         """What is shown now is what is saved: nothing is marked as changed."""
         self._store.mark_saved()
         self._saved_serial = self._serial
-        self._pending = None
+        if self._pending is not None:
+            self._pending = None, None  # the second digit still belongs to the byte, but not to the saved step
         self.view.invalidate()
 
     def save(self, target: BinaryIO) -> None:
@@ -307,7 +312,16 @@ class HexEditor(look.StateOption, look.Watchable, tk.Frame):
             if same:
                 raise ValueError("target must not be the same file as the one being shown")
         for start in range(0, self.length, CHUNK):
-            target.write(self._store.read(start, CHUNK))
+            data = self._store.read(start, CHUNK)
+            sent = 0
+            while sent < len(data):
+                rest = memoryview(data)[sent:] if sent else data
+                count = target.write(rest)
+                if count is None and not isinstance(target, io.RawIOBase):
+                    count = len(rest)  # a writer of the program's own that reports no count
+                if not count:  # an unbuffered file may take a part, or nothing, without an error
+                    raise OSError(f"could not write all the bytes: {start + sent} of {self.length} were written")
+                sent += count
 
     # -- edits by the program ------------------------------------------------------------------------
 
@@ -339,15 +353,16 @@ class HexEditor(look.StateOption, look.Watchable, tk.Frame):
         return bytes(data)
 
     def _edit(self, offset: int, remove: int, data: bytes, caret: int, name: str, key: Any = None,
-              first: tuple[list[Piece], int, int] | None = None) -> None:
+              first: tuple[list[Piece], int, int] | None = None, half: bool = False) -> None:
         """Replace ``remove`` bytes and record it. ``first`` is what the first digit of a byte replaced, so that
-        redoing the joined step starts from the data before both digits."""
+        redoing the joined step starts from the data before both digits. ``half`` says that this is a first digit."""
         new = self._store.add(data)
         removed = self._store.splice(offset, remove, new)
         old, old_length, before = first or (removed, remove, self._serial)
         old_caret = self._caret
         self._next_serial += 1
         after = self._next_serial
+        end = [caret]  # where redo puts the caret; a second digit that changes no byte still moves it
 
         def undo() -> None:
             self._store.splice(offset, len(data), old)
@@ -355,10 +370,12 @@ class HexEditor(look.StateOption, look.Watchable, tk.Frame):
 
         def redo() -> None:
             self._store.splice(offset, old_length, new)
-            self._serial, self._caret = after, caret
+            self._serial, self._caret = after, end[0]
 
         self._undo.record(name, undo, redo, merge_key=key)
-        self._serial, self._caret, self._anchor, self._pending = after, caret, None, None
+        self._serial, self._caret, self._anchor = after, caret, None
+        # set before the handlers run: what they do, such as set_data or goto, ends the half typed byte
+        self._pending = ((old, old_length, before), end) if half else None
         self._data_changed()
 
     @property
@@ -449,7 +466,9 @@ class HexEditor(look.StateOption, look.Watchable, tk.Frame):
         """The chosen bytes as (first, end), ``end`` not included; None without a selection."""
         if self._anchor is None:
             return None
-        start, end = min(self._anchor, self._caret), min(max(self._anchor, self._caret) + 1, self.length)
+        start, end = sorted((self._anchor, self._caret))
+        if not (self._between and self._insert):  # otherwise the byte after the caret line is not passed
+            end = min(end + 1, self.length)
         return (start, end) if start < end else None
 
     def selected_bytes(self) -> bytes:
@@ -461,7 +480,7 @@ class HexEditor(look.StateOption, look.Watchable, tk.Frame):
         ctl.whole(start, "start", 0, self.length)
         ctl.whole(end, "end", start, self.length)
         self._pending = None
-        self._anchor = start if end > start else None
+        self._anchor, self._between = start if end > start else None, False
         self._caret = end - 1 if end > start else min(start, self._limit)
         self._see()
         self._tell()
@@ -475,18 +494,22 @@ class HexEditor(look.StateOption, look.Watchable, tk.Frame):
         """Put the caret on ``offset`` and show it."""
         self._move(ctl.whole(offset, "offset", 0, self._limit))
 
-    def _move(self, offset: int, extend: bool = False) -> None:
+    def _move(self, offset: int, extend: bool = False, keys: bool = False) -> None:
         offset = max(0, min(offset, self._limit))
         if not extend:
             self._anchor = None
         elif self._anchor is None:
-            self._anchor = self._caret
+            self._anchor, self._between = self._caret, keys
+        elif not keys:
+            self._between = False  # the mouse chooses the bytes it is on
         self._caret, self._pending = offset, None
         self._see()
         self._tell()
 
     def _tell(self) -> None:
         """Send ``<<CaretMoved>>`` when the caret, the selection or the side is not what was last told."""
+        if not look.alive(self):  # a handler of <<Changed>> or on_change may have destroyed the editor
+            return
         now = (self._caret, self.selection, self._side)
         self.view.invalidate()
         if now != self._told:
@@ -585,7 +608,7 @@ class HexEditor(look.StateOption, look.Watchable, tk.Frame):
             "Next": caret + page,
         }
         if key in moves:
-            self._move(moves[key], shift)
+            self._move(moves[key], shift, keys=True)
             return "break"
         if control:
             return self._shortcut(key, state)
@@ -638,41 +661,37 @@ class HexEditor(look.StateOption, look.Watchable, tk.Frame):
                 self._edit(at, replaced, bytes([ord(char)]), at + 1, "Typing")
             else:
                 self._overwrite(at, ord(char), min(at + 1, self._limit), None)
-            self._see()
-            self._tell()
-            return
-        digit, first = int(char, 16), self._pending
-        if first is None:
-            old = 0 if self._insert else self._store.read(at, 1)[0]
-            serial = self._serial
+        elif self._pending is None:
+            digit = int(char, 16)
+            key = ("byte", self._next_serial + 1)
             if self._insert:
-                removed = list(self._store.parts(at, replaced))
-                self._edit(at, replaced, bytes([digit << 4]), at, "Typing", ("byte", self._next_serial + 1))
-                self._pending = removed, replaced, serial
+                self._edit(at, replaced, bytes([digit << 4]), at, "Typing", key, half=True)
             else:
-                removed = list(self._store.parts(at, 1))
-                key = ("byte", self._next_serial + 1)
-                if self._overwrite(at, digit << 4 | old & 0x0F, at, key):
-                    self._pending = removed, 1, serial
-                else:
-                    self._pending = [], 0, serial  # nothing was recorded: the second digit stands by itself
+                old = self._store.read(at, 1)[0]
+                if not self._overwrite(at, digit << 4 | old & 0x0F, at, key, half=True):
+                    self._pending = None, None  # nothing was recorded: the second digit stands by itself
         else:
-            value = self._store.read(at, 1)[0] & 0xF0 | digit
+            first, end = self._pending
+            value = self._store.read(at, 1)[0] & 0xF0 | int(char, 16)
             after = min(at + 1, self._limit)
-            key = ("byte", self._next_serial)
-            joined = first if first[1] or self._insert else None
             if value != self._store.read(at, 1)[0]:
-                self._edit(at, 1, bytes([value]), after, "Typing", key if joined else None, joined)
-            self._caret, self._pending = after, None
+                key = ("byte", self._next_serial) if first else None
+                self._edit(at, 1, bytes([value]), after, "Typing", key, first)
+            else:
+                self._caret, self._pending = after, None
+                if end:
+                    end[0] = after
+        if not look.alive(self):  # a handler of the change may destroy the editor
+            return
         self._see()
         self._tell()
 
-    def _overwrite(self, at: int, value: int, caret: int, key: Any) -> bool:
+    def _overwrite(self, at: int, value: int, caret: int, key: Any, half: bool = False) -> bool:
         """Set one byte; a byte that already has the value is left as it is."""
         if self._store.read(at, 1)[0] == value:
             self._caret = caret
             return False
-        self._edit(at, 1, bytes([value]), caret, "Typing", key)
+        self._edit(at, 1, bytes([value]), caret, "Typing", key, half=half)
         return True
 
     def _erase(self, back: bool) -> None:
