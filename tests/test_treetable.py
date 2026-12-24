@@ -37,9 +37,11 @@ NODES = [
 def root(tk_root: tk.Tk) -> Iterator[tk.Tk]:
     errors: list[BaseException] = []
     tk_root.report_callback_exception = lambda _kind, error, _trace: errors.append(error)  # type: ignore[assignment]
+    tk_root.createcommand("bgerror", lambda message: errors.append(RuntimeError(message)))  # errors of after() jobs
     tk_root.deiconify()
     tk_root.geometry("700x420")
     yield tk_root
+    tk_root.deletecommand("bgerror")
     assert errors == [], "a callback raised"
 
 
@@ -816,8 +818,9 @@ def test_modern_tints_the_chosen_row_and_lights_the_one_under_the_pointer(root: 
 
 
 def test_a_change_of_style_redraws(root: tk.Tk) -> None:
-    attach(root, "modern")
+    theme.attach(root, {"style": "modern", "mode": "dark"})
     tree = make(root)
+    assert str(tree.cget("background")) != "#ffffff"
     theme.get(root).set_style("win95")
     settle(root, 80)
     p = look.colours(root)
@@ -870,3 +873,234 @@ def test_a_callback_may_remove_the_node_it_is_told_about(root: tk.Tk) -> None:
     tree.on_select = lambda ids: tree.remove(ids[0]) if ids else None
     tree.select("z")
     assert not tree.exists("z") and tree.selection == []
+
+
+# -- the editor and the rows under it ---------------------------------------------------------------
+
+
+def lazy_above(root: tk.Tk) -> treetable.TreeTable:
+    tree = make(root, nodes=[{"id": "top", "open": True, "loader": lambda _iid: None}, {"id": "b", "values": {"name": "b"}}])
+    assert tree.edit("b", "name")
+    editor = tree.editor
+    assert editor is not None
+    editor.delete(0, "end")  # type: ignore[attr-defined]
+    editor.insert(0, "typed text")  # type: ignore[attr-defined]
+    return tree
+
+
+def test_rows_loaded_above_the_cell_keep_the_editor_and_its_text(root: tk.Tk) -> None:
+    tree = lazy_above(root)
+    tree.finish_load("top", [{"values": {"name": str(n)}} for n in range(30)])
+    settle(root)
+    assert tree.editing == ("b", "name") and tree.editor is not None
+    assert tree.editor.winfo_ismapped() and tree.editor.get() == "typed text"  # type: ignore[attr-defined]
+    assert tree.cell_box("b", "name") is not None and tree.get("b")["values"]["name"] == "b"
+
+
+def test_a_window_too_small_for_the_cell_hides_the_editor_and_keeps_its_text(root: tk.Tk) -> None:
+    tree = make(root, nodes=[{"id": str(n), "values": {"name": str(n)}} for n in range(10)])
+    assert tree.edit("8", "name")
+    editor = tree.editor
+    assert editor is not None
+    editor.delete(0, "end")  # type: ignore[attr-defined]
+    editor.insert(0, "typed text")  # type: ignore[attr-defined]
+    root.geometry("700x120")
+    settle(root, 120)
+    assert tree.editor is editor and editor.winfo_ismapped() and tree.cell_box("8", "name") is not None
+    root.geometry("700x50")  # not even one row under the headings
+    settle(root, 120)
+    assert tree.editor is editor and editor.get() == "typed text"  # type: ignore[attr-defined]
+    assert not editor.winfo_ismapped() and tree.get("8")["values"]["name"] == "8"
+    root.geometry("700x420")
+    settle(root, 120)
+    assert editor.winfo_ismapped()
+    type_in(tree, "typed text")
+    assert tree.get("8")["values"]["name"] == "typed text"
+
+
+@pytest.mark.parametrize("wheel", ["<Button-4>", "<Button-5>", "<MouseWheel>"])
+def test_the_wheel_over_a_choice_editor_scrolls_and_leaves_the_value(root: tk.Tk, wheel: str) -> None:
+    tree = make(root, nodes=[{"id": str(n), "values": {"level": "mid"}} for n in range(40)])
+    edits: list[tuple[Any, ...]] = []
+    tree.on_edit = lambda *told: edits.append(told)
+    tree.scroll_y("scroll", 3, "units")
+    settle(root)
+    assert tree.edit("5", "level")
+    editor = tree.editor
+    assert editor is not None
+    where = tree.cell_box("20", "name")
+    assert where is None  # row 20 is out of view, so a scroll has somewhere to go
+    top = tree.cell_box("5", "level")
+    editor.update()
+    editor.event_generate(wheel, x=20, y=9, **({"delta": -120} if wheel == "<MouseWheel>" else {}))
+    settle(root)
+    assert edits == [] and tree.get("5")["values"]["level"] == "mid"
+    assert tree.cell_box("5", "level") != top
+
+
+def test_a_click_that_ends_an_edit_in_a_sorted_tree_takes_the_row_clicked(root: tk.Tk) -> None:
+    tree = make(root, nodes=[{"id": n, "values": {"name": n, "done": False}} for n in "abcd"])
+    tree.sort("name")
+    settle(root)
+    assert tree.edit("a", "name")
+    editor = tree.editor
+    assert editor is not None
+    editor.delete(0, "end")  # type: ignore[attr-defined]
+    editor.insert(0, "zz")  # type: ignore[attr-defined]
+    click(tree, centre(tree.cell_box("b", "done")))
+    assert tree.visible_ids() == ["b", "c", "d", "a"]
+    assert tree.selection == ["b"] and tree.cursor == "b"
+    assert [tree.get(n)["values"]["done"] for n in "abcd"] == [False, True, False, False]
+
+
+# -- a callback that destroys the tree --------------------------------------------------------------
+
+
+def press_row(tree: treetable.TreeTable) -> None:
+    x, y = centre(tree.cell_box("doc", "note"))
+    tree.view.event_generate("<ButtonPress-1>", x=x, y=y)
+
+
+def press_check(tree: treetable.TreeTable) -> None:
+    x, y = centre(tree.cell_box("doc", "done"))
+    tree.view.event_generate("<ButtonPress-1>", x=x, y=y)
+
+
+def press_mark(tree: treetable.TreeTable) -> None:
+    x, y = centre(tree.mark_box("doc"))
+    tree.view.event_generate("<ButtonPress-1>", x=x, y=y)
+
+
+def press_return(tree: treetable.TreeTable) -> None:
+    editor = tree.editor
+    assert editor is not None
+    editor.delete(0, "end")  # type: ignore[attr-defined]
+    editor.insert(0, "papers")  # type: ignore[attr-defined]
+    editor.focus_force()
+    editor.update()
+    editor.event_generate("<Return>")
+
+
+def press_elsewhere(tree: treetable.TreeTable) -> None:
+    editor = tree.editor
+    assert editor is not None
+    editor.delete(0, "end")  # type: ignore[attr-defined]
+    editor.insert(0, "papers")  # type: ignore[attr-defined]
+    press_row(tree)
+
+
+def sort_by_size(tree: treetable.TreeTable) -> None:
+    press_elsewhere_text(tree)
+    tree.sort("size")
+
+
+def scroll_down(tree: treetable.TreeTable) -> None:
+    press_elsewhere_text(tree)
+    tree.scroll_y("scroll", 1, "units")
+
+
+def edit_another(tree: treetable.TreeTable) -> None:
+    press_elsewhere_text(tree)
+    assert tree.edit("z", "name") is False
+
+
+def press_elsewhere_text(tree: treetable.TreeTable) -> None:
+    editor = tree.editor
+    assert editor is not None
+    editor.delete(0, "end")  # type: ignore[attr-defined]
+    editor.insert(0, "papers")  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(("callback", "editing", "act"), [
+    ("on_select", False, press_row),
+    ("on_select", False, press_check),
+    ("on_select", False, lambda tree: tree.select("doc")),
+    ("on_select", False, lambda tree: setattr(tree, "value", ["doc"])),
+    ("on_change", False, press_row),
+    ("on_open", False, press_mark),
+    ("on_open", False, lambda tree: tree.see("doc") or tree.expand("doc")),
+    ("on_edit", False, press_check),
+    ("on_edit", True, press_return),
+    ("on_edit", True, press_elsewhere),
+    ("on_edit", True, sort_by_size),
+    ("on_edit", True, scroll_down),
+    ("on_edit", True, edit_another),
+    ("validate", False, press_check),
+    ("validate", True, press_return),
+])
+def test_a_callback_may_destroy_the_tree(root: tk.Tk, callback: str, editing: bool, act: Any) -> None:
+    tree = make(root)
+    if editing:
+        assert tree.edit("doc", "name")
+        settle(root)
+    told: list[bool] = []
+    setattr(tree, callback, lambda *_: (told.append(True), tree.destroy()))
+    act(tree)
+    settle(root)
+    assert told and not look.alive(tree)
+
+
+# -- loads, keys, numbers and style -----------------------------------------------------------------
+
+
+def test_the_answer_to_a_load_from_before_a_reload_is_refused(root: tk.Tk) -> None:
+    tokens: list[int] = []
+    tree = make(root, nodes=[{"id": "lazy", "loader": lambda iid: tokens.append(tree.load_token(iid))}])
+    tree.expand("lazy")
+    settle(root)
+    tree.reload("lazy")
+    settle(root)
+    old, new = tokens
+    assert tree.finish_load("lazy", [{"id": "OLD"}], token=old) is False and not tree.exists("OLD")
+    assert tree.finish_load("lazy", [{"id": "NEW"}], token=new) is True and tree.child_ids("lazy") == ["NEW"]
+
+
+def test_a_token_stays_stale_when_the_node_is_added_again(root: tk.Tk) -> None:
+    tree = make(root, nodes=())
+    tree.add(iid="lazy", loader=lambda _iid: None)
+    tree.expand("lazy")
+    old = tree.load_token("lazy")
+    tree.remove("lazy")
+    tree.add(iid="lazy", loader=lambda _iid: None)
+    tree.expand("lazy")
+    assert tree.finish_load("lazy", [{"id": "OLD"}], token=old) is False
+
+
+def test_enter_activates_from_a_column_that_cannot_be_edited(root: tk.Tk) -> None:
+    tree = make(root)
+    activated: list[str] = []
+    tree.on_activate = activated.append
+    tree.select("z")
+    for _ in range(4):
+        key(tree, "<Control-Right>")
+    assert tree.column == "note"
+    key(tree, "<Return>")
+    assert activated == ["z"] and tree.editing is None
+    key(tree, "<F2>")
+    assert tree.editing == ("z", "name")
+
+
+def test_a_number_too_long_to_show_is_refused(root: tk.Tk) -> None:
+    tree = make(root)
+    with pytest.raises(ValueError, match="too long"):
+        tree.set_value("doc", "size", 10**5000)
+    with pytest.raises(ValueError, match="too long"):
+        tree.add(iid="huge", values={"size": -(10**5000)})
+    assert tree.get("doc")["values"]["size"] == 1 and not tree.exists("huge")
+    tree.set_value("doc", "size", 10**100)
+    assert str(10**100)[:3] in " ".join(texts(tree))
+
+
+@pytest.mark.parametrize("column", ["name", "level"])
+def test_an_open_editor_takes_the_colours_of_a_new_style(root: tk.Tk, column: str) -> None:
+    theme.attach(root, {"style": "modern", "mode": "dark"})
+    tree = make(root)
+    assert tree.edit("doc", column)
+    theme.get(root).set_style("win95")
+    settle(root, 80)
+    editor = tree.editor
+    assert editor is not None
+    p = look.colours(root)
+    style = str(editor.cget("style"))
+    assert ttk.Style(root).lookup(style, "fieldbackground") == p["surface"]
+    assert ttk.Style(root).lookup(style, "foreground") == p["text"]

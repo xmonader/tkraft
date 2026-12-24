@@ -15,7 +15,8 @@ column key, or a list in column order), ``icon``, ``open``, ``loader`` and ``chi
 must come before the nodes under it.
 
 A ``loader`` is called with the node id the first time the node is opened. It returns the children as such dicts, or
-None when it gets them later and hands them to ``finish_load``. While it works the node has a busy row under it; when
+None when it gets them later and hands them to ``finish_load``. Such a loader can note ``load_token(node_id)`` and hand
+it in with the answer, so that the answer to a load from before a ``reload`` is refused. While it works the node has a busy row under it; when
 it raises, a row with the reason, which a click (or closing and opening, or Right) tries again.
 
 Mouse: a click on the mark opens or closes, a click on a row chooses it (Control and Shift choose more in ``extended``
@@ -24,7 +25,8 @@ descending, as added) and dragging the right edge of a heading resizes its colum
 
 Keyboard: Up, Down, Home, End, PageUp and PageDown move; Left closes or goes to the parent; Right opens or goes to the
 first child; ``*`` opens everything below (nodes that are not loaded yet stay closed); Space toggles a check cell or
-the choice of the row; F2 or Enter edits. In ``extended`` mode Shift extends the choice and Control with Up or Down
+the choice of the row; F2 or Enter edits the cell of the picked column, and on a column that cannot be edited Enter
+activates the node while F2 edits the first column that can. In ``extended`` mode Shift extends the choice and Control with Up or Down
 moves without choosing, so that Control and Space can choose rows apart. In the editor Enter takes the value, Escape drops it, Tab and Shift+Tab go to
 the next or previous cell that has an editor. Control with Left and Right picks the column; with Control and Shift, Left or Right resizes it and Up or Down sorts
 by it (the same way again removes the sort).
@@ -39,6 +41,7 @@ Only the rows in view are drawn.
 
 from __future__ import annotations
 
+import itertools
 import math
 import tkinter as tk
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -128,6 +131,10 @@ class TreeColumn:
         if self.kind == "number":
             if isinstance(value, bool) or not isinstance(value, (int, float)) or (isinstance(value, float) and not math.isfinite(value)):
                 raise ValueError(f"column {self.key!r} takes a finite number, not {value!r}")
+            try:
+                str(value)  # Python refuses to write out a whole number of thousands of digits
+            except ValueError:
+                raise ValueError(f"column {self.key!r}: the number is too long to show") from None
         elif self.kind == "check":
             if not isinstance(value, bool):
                 raise ValueError(f"column {self.key!r} takes True or False, not {value!r}")
@@ -265,6 +272,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         self._root_node = _Node("", None, {}, open=True)
         self._nodes: dict[str, _Node] = {}
         self._counter = 0
+        self._tickets = itertools.count(1)  # one series for the tree: a node added again gets no old number
         self._lines: list[Line] | None = None
         self._index: dict[str, int] | None = None
         self._sort: tuple[str, bool] | None = None
@@ -320,14 +328,19 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         for sequence, handler in (
             ("<ButtonPress-1>", self._press), ("<B1-Motion>", self._dragged), ("<ButtonRelease-1>", self._release),
             ("<Double-Button-1>", self._double), ("<Motion>", self._motion), ("<Leave>", self._left_view), ("<Key>", self._key),
-            ("<MouseWheel>", lambda event: self._wheel(-3 if event.delta > 0 else 3, False)),
-            ("<Shift-MouseWheel>", lambda event: self._wheel(-3 if event.delta > 0 else 3, True)),
-            ("<Button-4>", lambda event: self._wheel(-3, bool(event.state & 0x1))),
-            ("<Button-5>", lambda event: self._wheel(3, bool(event.state & 0x1))),
+            *self._wheel_bindings(),
         ):
             self.view.listen(sequence, handler)
         for sequence in ("<FocusIn>", "<FocusOut>"):
             self.view.listen(sequence, lambda _event: self._restyle())
+
+    def _wheel_bindings(self) -> list[tuple[str, Callable[[tk.Event], str | None]]]:
+        return [
+            ("<MouseWheel>", lambda event: self._wheel(-3 if event.delta > 0 else 3, False)),
+            ("<Shift-MouseWheel>", lambda event: self._wheel(-3 if event.delta > 0 else 3, True)),
+            ("<Button-4>", lambda event: self._wheel(-3, bool(event.state & 0x1))),
+            ("<Button-5>", lambda event: self._wheel(3, bool(event.state & 0x1))),
+        ]
 
     # -- look ---------------------------------------------------------------------------------------
 
@@ -347,6 +360,8 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         self._backing.paint(fill, *(look.field_edge(self, palette, focused) if self.outlined else ("", 1)))
         for bar in (self.vbar, self.hbar):
             fieldbox.paint_bar(bar, fill)
+        if self._editor is not None:
+            self._editor.configure(style=self._editor_style("TCombobox" if isinstance(self._editor, ttk.Combobox) else "TEntry"))  # type: ignore[call-arg]
         self.view.invalidate()
 
     def _apply_enabled(self) -> None:
@@ -571,7 +586,8 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         """Sort the children of every node by a column; None shows them as added. Empty cells stay last."""
         if key is not None:
             self._column_of(key)
-        self._close_editor()
+        if not self._close_editor():
+            return
         self._sort = None if key is None else (key, bool(descending))
         self._root_node.order = None
         for node in self._nodes.values():
@@ -667,7 +683,8 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         self.toggled = node.iid
         if callback is not None:
             callback(node.iid)
-        self.event_generate(event)
+        if look.alive(self):
+            self.event_generate(event)
 
     def expand_all(self, iid: str = "") -> None:
         """Open a node and everything below it. Nodes below that are not loaded yet stay closed."""
@@ -692,7 +709,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
 
     def _start_load(self, node: _Node) -> None:
         node.state, node.error = "loading", ""
-        node.ticket += 1
+        node.ticket = next(self._tickets)
         look.later(self, partial(self._run_loader, node, node.ticket), 10)  # after the busy row is drawn
 
     def _waiting_for(self, node: _Node, ticket: int) -> bool:
@@ -715,11 +732,16 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         if children is not None and self._waiting_for(node, ticket):
             self.finish_load(node.iid, children)
 
-    def finish_load(self, iid: str, children: Iterable[Mapping[str, Any]] = (), error: object = None) -> bool:
+    def load_token(self, iid: str) -> int:
+        """A number for the load a node is waiting for, to hand to ``finish_load``."""
+        return self._node(iid).ticket
+
+    def finish_load(self, iid: str, children: Iterable[Mapping[str, Any]] = (), error: object = None,
+                    token: int | None = None) -> bool:
         """Hand in what a loader that returned None was asked for, on the Tk thread. False, and nothing happens, when
-        the node is gone or waits for nothing. A faulty child is an error like one of the loader."""
+        the node is gone, waits for nothing, or ``token`` is that of an earlier load. A faulty child is an error like one of the loader."""
         node = self._nodes.get(iid)
-        if node is None or node.state != "loading":
+        if node is None or node.state != "loading" or (token is not None and token != node.ticket):
             return False
         if error is None:
             try:
@@ -745,7 +767,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         gone = [found for child in node.children for found in self._subtree(child)]
         node.children, node.order = [], None
         node.loaded, node.state, node.error = False, "", ""
-        node.ticket += 1
+        node.ticket = next(self._tickets)
         self._forget(gone, iid)
         if node.open:
             self._start_load(node)
@@ -792,7 +814,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
                 raise ValueError(f"not nodes of this tree: {', '.join(map(repr, unknown))}")
         else:
             self.value = list(ids)
-        if ids and ids[0] in self._nodes:  # a callback may have removed it
+        if ids and ids[0] in self._nodes and look.alive(self):  # a callback may have removed it, or the tree
             self._cursor = self._anchor = ids[0]
             self.see(ids[0])
 
@@ -804,12 +826,13 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         self.view.invalidate()
         if write and self._variable is not None:
             self._variable.set(tuple(chosen) if self.selectmode == "extended" else next(iter(chosen), ""))  # type: ignore[arg-type]
-        if self._silent:
+        if self._silent or not look.alive(self):
             return
         self._changed()
-        if self.on_select is not None:
+        if look.alive(self) and self.on_select is not None:
             self.on_select(self.selection)
-        self.event_generate("<<TreeSelect>>")
+        if look.alive(self):
+            self.event_generate("<<TreeSelect>>")
 
     def _from_variable(self) -> None:
         raw = self.tk.globalgetvar(str(self._variable))
@@ -839,8 +862,9 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
             self._anchor = iid
             if self.selectmode != "none":
                 self._set_chosen([iid])
-        self._scroll_to(iid)
-        self.view.invalidate()
+        if look.alive(self):
+            self._scroll_to(iid)
+            self.view.invalidate()
 
     def _toggle_chosen(self, iid: str) -> None:
         self._cursor = self._anchor = iid
@@ -948,7 +972,8 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
 
     def scroll_y(self, *how: Any) -> None:
         """What a scrollbar calls: ``moveto fraction`` or ``scroll number units|pages``."""
-        self._close_editor()
+        if not self._close_editor():
+            return
         if how[0] == "moveto":
             self._top = round(float(how[1]) * len(self._get_lines()))
         else:
@@ -958,7 +983,8 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         self.view.invalidate()
 
     def scroll_x(self, *how: Any) -> None:
-        self._close_editor()
+        if not self._close_editor():
+            return
         if how[0] == "moveto":
             self._xoff = round(float(how[1]) * self._total_width())
         else:
@@ -978,11 +1004,15 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         number = self._line_of(iid)
         if number < 0:
             return
+        self._bring(number)
+        self.view.invalidate()
+
+    def _bring(self, number: int) -> None:
+        """Scroll so that a line is in view, without asking for a draw."""
         if number < self._top:
             self._top = number
         elif number >= self._top + self._page():
             self._top = number - self._page() + 1
-        self.view.invalidate()
 
     def _show_column(self, key: str) -> None:
         left, width, view = self._left_of(key), self._widths[key], self._size()[0]
@@ -1013,7 +1043,10 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
     def _press(self, event: tk.Event) -> None:
         if not self.enabled:
             return
-        self._close_editor()
+        number = self._line_at(event.y)  # before the edit ends: that may sort another row under the pointer
+        line = self._get_lines()[number] if number >= 0 else None
+        if not self._close_editor():
+            return
         self._clear_message()
         if event.y < self.row_height:
             grip = self._grip_at(event.x)
@@ -1024,10 +1057,9 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
                 self._held = self._columns[number].key if number >= 0 else ""
                 self.view.invalidate()
             return
-        number = self._line_at(event.y)
-        if number < 0:
+        if line is None or self._nodes.get(line[0].iid) is not line[0]:
             return
-        node, level, kind = self._get_lines()[number]
+        node, level, kind = line
         if kind != "node":
             if kind == "error":
                 self.expand(node.iid)
@@ -1040,10 +1072,15 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         if at >= 0:
             self._column = at
         control, shift = bool(event.state & 0x4), bool(event.state & 0x1)
+        number = self._line_of(node.iid)
+        if number < 0:
+            return
         if self.selectmode == "extended" and control:
             self._toggle_chosen(node.iid)
         else:
             self._go(number, extend=shift)
+        if not look.alive(self):
+            return
         column = self._columns[at] if at >= 0 else None
         if column is None or column.kind != "check" or not column.editable or control or shift or node.iid not in self._nodes:
             return
@@ -1067,7 +1104,8 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
             mark = self._mark_left(level)
             on_mark = node.expandable and mark <= event.x < mark + look.px(self, INDENT)
             if kind == "node" and not on_mark and (column is None or column.kind != "check" or not column.editable):
-                self._close_editor()
+                if not self._close_editor():
+                    return
                 if column is not None and column.editable:
                     self.edit(node.iid, column.key)
                 else:
@@ -1180,7 +1218,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
             self._space(node)
         elif key in ("F2", "Return", "KP_Enter"):
             column = self._columns[self._column]
-            if not column.editable:
+            if key == "F2" and not column.editable:
                 column = next((c for c in self._columns if c.editable and c.kind != "check"), column)
             if column.editable:
                 self.edit(node.iid, column.key)
@@ -1238,7 +1276,8 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         column = self._by_key.get(key)
         if not self.enabled or iid not in self._nodes or column is None or not column.editable:
             return False
-        self._close_editor()
+        if not self._close_editor():
+            return False
         self._clear_message()
         self.see(iid)
         if iid not in self._nodes or self._line_of(iid) < 0:
@@ -1250,15 +1289,15 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
             return self._toggle(iid, key)
         value = self._nodes[iid].values[key]
         shown = "" if value is None else str(value)
-        palette = look.colours(self, self._override)
-        row = look.chosen(self, palette, False)[0]
         editor: ttk.Entry
         if column.kind == "choice":
-            editor = ttk.Combobox(self, values=list(column.choices), state="readonly", style=look.entry_style(self, palette, "TCombobox", row))
+            editor = ttk.Combobox(self, values=list(column.choices), state="readonly", style=self._editor_style("TCombobox"))
             editor.set(shown)
             editor.bind("<<ComboboxSelected>>", lambda _event: self._finish(True))
+            for sequence, turn in self._wheel_bindings():  # ttk would step the value; the wheel is for the tree
+                editor.bind(sequence, lambda event, turn=turn: (turn(event), "break")[1])
         else:
-            editor = ttk.Entry(self, style=look.entry_style(self, palette, "TEntry", row), font="TkDefaultFont",
+            editor = ttk.Entry(self, style=self._editor_style("TEntry"), font="TkDefaultFont",
                                justify={"e": "right", "center": "center"}.get(column.anchor, "left"))
             editor.insert(0, shown)
             editor.select_range(0, tk.END)
@@ -1274,13 +1313,17 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         editor.focus_force()
         return True
 
+    def _editor_style(self, kind: str) -> str:
+        palette = look.colours(self, self._override)
+        return look.entry_style(self, palette, kind, look.chosen(self, palette, False)[0])
+
     def _place_editor(self) -> None:
         if self._editor is None or self._editing is None:
             return
         iid, key = self._editing
         box = self.cell_box(iid, key)
-        if box is None:
-            self._drop_editor()
+        if box is None:  # no room for the row: what is typed is kept until there is
+            self._editor.place_forget()
             return
         x, y, width, height = box
         if key == self._columns[0].key:
@@ -1321,7 +1364,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
             reason = self._verdict(iid, key, value)
         finally:
             self._asking = False
-        if self._editor is not editor:  # the program took the node or the editor away while it was asked
+        if not look.alive(self) or self._editor is not editor:  # the program took the tree, node or editor away when asked
             return True
         if reason:
             self._show_message(reason, at)
@@ -1330,10 +1373,11 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         self._store(iid, key, value)
         return True
 
-    def _close_editor(self) -> None:
-        """Keep a good value and drop a bad one: the user went elsewhere."""
+    def _close_editor(self) -> bool:
+        """Keep a good value and drop a bad one: the user went elsewhere. False when a callback destroyed the tree."""
         if self._editor is not None and not self._finish(True):
             self._drop_editor()
+        return look.alive(self)
 
     def _drop_editor(self) -> None:
         editor, self._editor, self._editing = self._editor, None, None
@@ -1369,7 +1413,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
     def _toggle(self, iid: str, key: str) -> bool:
         value = not self._nodes[iid].values[key]
         reason = self._verdict(iid, key, value)
-        if iid not in self._nodes:
+        if not look.alive(self) or iid not in self._nodes:
             return False
         if reason:
             self._show_message(reason, (iid, key))
@@ -1389,7 +1433,8 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         self.last_edit = (iid, key, old, value)
         if self.on_edit is not None:
             self.on_edit(iid, key, old, value)
-        self.event_generate("<<CellEdited>>")
+        if look.alive(self):
+            self.event_generate("<<CellEdited>>")
 
     def _show_message(self, text: str, at: tuple[str, str]) -> None:
         if self._message is None:
@@ -1424,6 +1469,10 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
 
     def _draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         view, high = self.view, self.row_height
+        if self._editing is not None:  # rows loaded above it or a smaller window must not take the editor away
+            number = self._line_of(self._editing[0])
+            if number >= 0:
+                self._bring(number)
         self._clamp()
         lines, total, page = self._get_lines(), self._total_width(), self._page()
         count = len(lines)
