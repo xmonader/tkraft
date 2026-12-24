@@ -662,3 +662,174 @@ def test_a_double_click_on_a_file_saves_over_it_after_asking(tk_root: tk.Tk, fol
         double(w.file_list, 2)
 
     assert run(tk_root, saver(tk_root, folder), script) == folder / "b.txt"
+
+
+# -- review findings -----------------------------------------------------------------------------
+
+
+def press_button(window: tk.Misc, text: str) -> None:
+    next(x for x in widgets(window) if isinstance(x, ttk.Button) and x.cget("text") == text).invoke()
+
+
+def clicks(rows: Any, row: int, count: int) -> None:
+    """``count`` quick clicks at one place, as Tk counts them."""
+    y = middle(rows, row)
+    for number in range(count):
+        rows.event_generate("<ButtonPress-1>", x=10, y=y, time=5000 + 60 * number)
+        rows.event_generate("<ButtonRelease-1>", x=10, y=y, time=5000 + 60 * number)
+
+
+def test_a_listed_file_without_an_extension_is_the_one_returned(tk_root: tk.Tk, tmp_path: Path) -> None:
+    (tmp_path / "Makefile").write_text("m")
+    asked: list[str] = []
+
+    def script(w: Any) -> None:
+        w.update()
+        later(w, lambda over: (asked.extend(texts(over)), press_button(over, "Replace")))
+        double(w.file_list, 0)
+
+    dialog = sysdialogs.SaveDialog(tk_root, initialdir=tmp_path, filetypes=(("Make", ("*.mk", "Makefile")),))
+    assert run(tk_root, dialog, script) == tmp_path / "Makefile"
+    assert any('"Makefile"' in text for text in asked)
+
+
+@pytest.mark.parametrize(("typed", "patterns"), [(".profile", "*.txt"), ("Makefile", "*.mk Makefile")])
+def test_a_dotfile_or_a_name_the_type_matches_gets_no_extension(tk_root: tk.Tk, tmp_path: Path, typed: str, patterns: str) -> None:
+    def script(w: Any) -> None:
+        w.name_field.value = typed
+        button(w, "Save").invoke()
+
+    dialog = sysdialogs.SaveDialog(tk_root, initialdir=tmp_path, filetypes=(("Kind", patterns),))
+    assert run(tk_root, dialog, script) == tmp_path / typed
+
+
+@pytest.mark.parametrize(("names", "chosen"), [([" notes.txt", "notes.txt"], " notes.txt"), (["plan.txt "], "plan.txt ")])
+def test_a_listed_name_keeps_the_spaces_at_its_ends(tk_root: tk.Tk, tmp_path: Path, names: list[str], chosen: str) -> None:
+    for name in names:
+        (tmp_path / name).write_text("x")
+    asked: list[str] = []
+
+    def script(w: Any) -> None:
+        w.update()
+        later(w, lambda over: (asked.extend(texts(over)), press_button(over, "Replace")))
+        double(w.file_list, w.file_list.rows.index(chosen))
+
+    assert run(tk_root, sysdialogs.SaveDialog(tk_root, initialdir=tmp_path), script) == tmp_path / chosen
+    assert any(f'"{chosen}"' in text for text in asked)
+
+
+@pytest.mark.parametrize("count", [3, 4])
+@pytest.mark.parametrize("inside", ["b/c/x", "f.txt"])
+def test_a_triple_click_opens_one_folder_and_leaves_the_next_alone(tk_root: tk.Tk, tmp_path: Path, inside: str, count: int) -> None:
+    (tmp_path / "a" / inside).parent.mkdir(parents=True)
+    (tmp_path / "a" / inside).write_text("x")
+
+    def script(w: Any) -> None:
+        w.update()
+        clicks(w.file_list, 0, count)
+        assert w.folder == tmp_path / "a"
+        assert w.name_field.value == "keep" and not windows(w)
+        w.file_list.event_generate("<ButtonPress-1>", x=10, y=middle(w.file_list, 0), time=90000)
+        w.file_list.event_generate("<ButtonRelease-1>", x=10, y=middle(w.file_list, 0), time=90000)
+        if inside == "f.txt":
+            assert w.name_field.value == "f.txt", "a later single click still picks"
+        button(w, "Cancel").invoke()
+
+    run(tk_root, sysdialogs.SaveDialog(tk_root, initialdir=tmp_path, initialfile="keep"), script)
+
+
+def test_a_long_description_scrolls_and_the_window_stays_on_the_screen(tk_root: tk.Tk) -> None:
+    description = "line of text\n" * 80 + "the end"
+
+    def script(w: Any) -> None:
+        w.update()
+        assert w.winfo_reqheight() < w.winfo_screenheight()
+        close = button(w, "Close")
+        assert close.winfo_rooty() + close.winfo_height() <= w.winfo_screenheight()
+        text = next(x for x in widgets(w) if isinstance(x, tk.Text))
+        assert text.get("1.0", "end-1c") == description
+        key(text, "<End>")
+        w.update()
+        assert text.yview()[1] == 1
+        close.invoke()
+
+    run(tk_root, sysdialogs.AboutDialog(tk_root, "Ledger", description=description), script)
+
+
+def test_a_long_website_does_not_widen_the_window(tk_root: tk.Tk) -> None:
+    address = "https://nile.works/" + "a" * 400
+    opened: list[str] = []
+
+    def script(w: Any) -> None:
+        w.update()
+        assert w.winfo_reqwidth() < 700
+        next(x for x in widgets(w) if isinstance(x, buttons.LinkLabel)).activate()
+        assert opened == [address]
+        button(w, "Close").invoke()
+
+    run(tk_root, sysdialogs.AboutDialog(tk_root, "Ledger", website=address, opener=opened.append), script)
+
+
+def test_a_custom_paper_wider_than_tall_is_refused(tk_root: tk.Tk) -> None:
+    with pytest.raises(ValueError, match="landscape"):
+        sysdialogs.PageSetup("Custom", custom=(300, 200))
+    assert sysdialogs.PageSetup("Custom", custom=(200, 200)).page_size == pytest.approx((200, 200))
+
+    def script(w: Any) -> None:
+        w.paper.current(4)
+        w.width.value, w.height.value = "300", "200"
+        assert not button(w, "OK").enabled and "Landscape" in w.message.cget("text")
+        w.width.value, w.height.value = "200", "300"
+        w.ways[1].choose()
+        assert w.check().page_size == pytest.approx((300, 200))
+        button(w, "Cancel").invoke()
+
+    run(tk_root, sysdialogs.PageSetupDialog(tk_root), script)
+
+
+def test_alt_up_goes_to_the_parent_from_the_name_field(tk_root: tk.Tk, folder: Path) -> None:
+    def script(w: Any) -> None:
+        key(w.name_field, "<Alt-Up>")
+        assert w.folder == folder
+        button(w, "Cancel").invoke()
+
+    run(tk_root, sysdialogs.SaveDialog(tk_root, initialdir=folder / "apps"), script)
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink") or os.name == "nt", reason="needs a symbolic link")
+def test_it_asks_before_replacing_a_link_that_leads_nowhere(tk_root: tk.Tk, folder: Path) -> None:
+    (folder / "gone.txt").symlink_to(folder / "missing" / "file")
+    asked: list[str] = []
+
+    def script(w: Any) -> None:
+        w.name_field.value = "gone.txt"
+        later(w, lambda over: (asked.extend(texts(over)), press_button(over, "Cancel")))
+        button(w, "Save").invoke()
+        assert any("gone.txt" in text for text in asked)
+        button(w, "Cancel").invoke()
+
+    assert run(tk_root, saver(tk_root, folder), script) is None
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root writes anywhere")
+def test_a_read_only_file_is_refused(tk_root: tk.Tk, folder: Path) -> None:
+    (folder / "b.txt").chmod(0o400)
+
+    def script(w: Any) -> None:
+        w.name_field.value = "b.txt"
+        later(w, lambda over: press_button(over, "Cancel"))  # so a missing refusal fails here and does not hang
+        button(w, "Save").invoke()
+        assert "read only" in w.message.cget("text")
+        button(w, "Cancel").invoke()
+
+    assert run(tk_root, saver(tk_root, folder), script) is None
+
+
+def test_the_offered_name_is_selected_without_its_extension(tk_root: tk.Tk, folder: Path) -> None:
+    def script(w: Any) -> None:
+        w.update()
+        entry = w.name_field.entry
+        assert (entry.index("sel.first"), entry.index("sel.last"), entry.index("insert")) == (0, 5, 5)
+        button(w, "Cancel").invoke()
+
+    run(tk_root, saver(tk_root, folder, initialfile="notes.txt"), script)

@@ -11,11 +11,12 @@ button give None.
 
 ``SaveDialog`` returns a ``pathlib.Path`` and writes no file. In the list, Enter or a double click opens a folder or
 saves over a file, and Backspace or Alt+Up goes to the parent folder. A folder typed in the name field is opened.
-The extension of the chosen type is added to a name without one. It asks before it returns a file that exists, and
-it keeps nothing from one run to the next.
+The extension of the chosen type is added to a name without one, unless the name starts with a dot, is already in
+the folder or matches the type as it stands. It asks before it returns a file that exists, and it keeps nothing from
+one run to the next.
 
 ``PageSetup`` holds millimetres. ``margins`` are left, top, right and bottom; ``custom`` is the width and the height
-of a paper of your own, upright, and None for a named paper.
+of a paper of your own, upright (the width is not more than the height), and None for a named paper.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ WINDOWS_FORBIDDEN = '<>:"/\\|?*'
 WINDOWS_DEVICES = frozenset(["CON", "PRN", "AUX", "NUL", *(f"{port}{number}" for port in ("COM", "LPT") for number in range(1, 10))])
 NAME_LIMIT = 255  # bytes, where the system does not say
 PICTURE_SIZE = 128  # design pixels: a larger picture in the About dialog is made smaller
+DESCRIPTION_HEIGHT = 160  # design pixels: a taller description in the About dialog gets a box that scrolls
 
 
 def _millimetres(points: float) -> float:
@@ -192,7 +194,7 @@ class _SaveWindow(dialogs._Modal):
         self.result: Path | None = None
         self.folder = dialog.start_folder()
         self._entries: list[tuple[str, bool]] = []  # the name and whether it is a folder, one for each row
-        self._asking = self._double = False
+        self._asking = self._double = self._repeated = False
         body, px = self.body, self.px
         if dialog.title:
             self.heading(body, dialog.title).pack(anchor="w", pady=(0, px(12)))
@@ -213,6 +215,7 @@ class _SaveWindow(dialogs._Modal):
         self.file_list.on_pick = self._picked
         self.file_list.bind("<ButtonPress-1>", self._clicked, add="+")
         self.file_list.bind("<Double-Button-1>", self._double_clicked, add="+")
+        self.file_list.listen("<Triple-Button-1>", self._clicked_again)  # Tk would take it for another double click
         for sequence in ("<Return>", "<KP_Enter>"):
             self.file_list.listen(sequence, lambda _event: self._activate(self.file_list.current))
         for sequence in ("<BackSpace>", "<Alt-Up>"):
@@ -315,12 +318,18 @@ class _SaveWindow(dialogs._Modal):
         self._offer(row)
 
     def _clicked(self, _event: tk.Event) -> None:
-        self._double = False  # a double click that ended on no row leaves nothing behind
+        self._double = self._repeated = False  # a double click that ended on no row leaves nothing behind
 
     def _double_clicked(self, _event: tk.Event) -> None:
         self._double = True  # acted on at the release, or that release would pick a row of the next folder
 
+    def _clicked_again(self, _event: tk.Event) -> str:
+        self._repeated = True  # the third press and later ones: the list may show another folder by now
+        return "break"
+
     def _picked(self, row: int) -> None:
+        if self._repeated:
+            return
         double, self._double = self._double, False
         if double:
             self._activate(row)
@@ -361,11 +370,20 @@ class _SaveWindow(dialogs._Modal):
         else:
             self.go(self.folder / name)
 
+    def _complete(self, name: str) -> bool:
+        """Whether ``name`` is used as it is, with no extension added."""
+        if os.path.splitext(name)[1] or name.startswith(".") or os.path.lexists(self.folder / name):
+            return True
+        return _matches(name, [pattern for pattern in self.patterns if pattern not in ("*", "*.*")])
+
     def accept(self) -> None:
         """Save under the typed name, open the typed folder, or say what is wrong."""
         if self._asking or self._closed:
             return
-        name = self.name_field.value.strip()
+        typed_text = self.name_field.value
+        name = typed_text.strip()
+        if typed_text != name and os.path.lexists(os.path.join(self.folder, typed_text)):
+            name = typed_text  # a file whose name starts or ends with a space
         if name:
             typed = os.path.expanduser(name) if name.startswith("~") else name
             path = os.path.normpath(os.path.join(self.folder, typed))
@@ -374,10 +392,9 @@ class _SaveWindow(dialogs._Modal):
                 self.go(Path(path))
                 return
         problem = name_problem(name, self.folder)
-        if not problem:
-            if not os.path.splitext(name)[1]:
-                name += _extension(self.patterns)
-                problem = name_problem(name, self.folder)
+        if not problem and not self._complete(name):
+            name += _extension(self.patterns)
+            problem = name_problem(name, self.folder)
         target = self.folder / name
         if not problem:
             if not self.folder.is_dir():
@@ -496,11 +513,21 @@ class _AboutWindow(dialogs._Modal):
         self.heading(page, dialog.name, 360).pack()
         lines = [(f"Version {dialog.version}" if dialog.version else "", "text_muted"), (dialog.description, "text"),
                  (dialog.copyright, "text_muted")]
-        for text, role in lines:
-            if text:
-                self.tint(ttk.Label(page, text=text, wraplength=px(360), justify="center"), role).pack(pady=(px(6), 0))
+        for number, (text, role) in enumerate(lines):
+            if not text:
+                continue
+            label = ttk.Label(page, text=text, wraplength=px(360), justify="center")
+            label.pack(pady=(px(6), 0))
+            if number == 1:  # the description, which may be longer than the screen is high
+                self.update_idletasks()
+                if label.winfo_reqheight() > px(DESCRIPTION_HEIGHT):
+                    label.destroy()
+                    self._build_scrolled(page, "Description", text, width=44, height=8).pack(fill="x", pady=(px(6), 0))
+                    continue
+            self.tint(label, role)
         if dialog.website:
-            link = buttons.LinkLabel(page, dialog.website, dialog.website)
+            wide = look.font(page, "TkDefaultFont").measure(dialog.website) + 2 * look.px(page, 3)  # as LinkLabel does
+            link = buttons.LinkLabel(page, dialog.website, dialog.website, width=min(wide, px(360)))
             link.on_click = self._open
             link.pack(pady=(px(8), 0))
 
@@ -509,12 +536,16 @@ class _AboutWindow(dialogs._Modal):
         px = self.px
         page = ttk.Frame(self.book, padding=(0, px(12), 0, 0))
         self.book.add(page, text=label)
+        self._build_scrolled(page, label, content, width=50, height=12).pack(fill="both", expand=True)
+
+    def _build_scrolled(self, page: ttk.Frame, label: str, content: str, width: int, height: int) -> tk.Frame:
+        """A read-only text with a scroll bar in a field, ``width`` characters by ``height`` lines. The caller packs it."""
+        px = self.px
         holder = tk.Frame(page, borderwidth=0, highlightthickness=0)
-        holder.pack(fill="both", expand=True)
         holder.columnconfigure(0, weight=1)
         holder.rowconfigure(0, weight=1)
         self.boxes[label] = fieldbox.Edge(holder)
-        text = tk.Text(holder, width=50, height=12, wrap="word", relief="flat", borderwidth=0, highlightthickness=0, padx=px(6), pady=px(4))
+        text = tk.Text(holder, width=width, height=height, wrap="word", relief="flat", borderwidth=0, highlightthickness=0, padx=px(6), pady=px(4))
         text.insert("1.0", content)
         text.configure(state="disabled", cursor="arrow")
         bar = ttk.Scrollbar(holder, orient="vertical", command=text.yview, takefocus=0)
@@ -530,6 +561,7 @@ class _AboutWindow(dialogs._Modal):
         for sequence in ("<FocusIn>", "<FocusOut>"):
             text.bind(sequence, lambda _event: self.restyle_text(), add="+")
         self.pages[label], self._bars[label] = text, bar
+        return holder
 
     def restyle_text(self) -> None:
         """Colour the parts that are neither ttk nor drawn controls."""
@@ -597,6 +629,9 @@ class PageSetup:
                 custom = ()
             if len(custom) != 2 or not all(SMALLEST_SIDE <= side <= LARGEST_SIDE for side in custom):
                 raise ValueError(f"custom must be a width and a height from {_shown(SMALLEST_SIDE)} to {LARGEST_SIDE:.0f} mm, not {self.custom!r}")
+            if custom[0] > custom[1]:  # pdf.page_size would keep it wide in both directions
+                raise ValueError(f"custom must be upright, the width not more than the height, not {self.custom!r}; "
+                                 "set landscape=True for a wide page")
         object.__setattr__(self, "custom", custom)  # a named paper has no size of its own
         object.__setattr__(self, "landscape", bool(self.landscape))
         if not isinstance(self.margins, list | tuple) or len(self.margins) != 4:
@@ -771,6 +806,8 @@ class _PageWindow(dialogs._Modal):
             if side < SMALLEST_SIDE:
                 raise ValueError(f"{name}: enter at least {_shown(SMALLEST_SIDE)} mm.")
             sides.append(side)
+        if sides[0] > sides[1]:
+            raise ValueError("Width cannot be more than Height. For a wide page, choose Landscape.")
         return sides[0], sides[1]
 
     def read(self) -> PageSetup:
