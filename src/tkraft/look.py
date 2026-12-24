@@ -506,12 +506,23 @@ def heading_font(widget: tk.Misc) -> Any:
     return font(widget, factor=0.95, weight="bold")
 
 
+def line_height(widget: tk.Misc) -> int:
+    """The height of a line in the default font. It is remembered until the font or the scale changes: while no widget
+    holds the font, Tk opens it for every question, which can take milliseconds, and a list asks for every row it draws."""
+    from tkinter import font as tkfont
+
+    root = widget._root()
+    settings = (root.tk.call("font", "configure", "TkDefaultFont"), root.tk.call("tk", "scaling"))
+    known = root.__dict__.get("_tkraft_line_height")
+    if known is None or known[0] != settings:
+        known = root.__dict__["_tkraft_line_height"] = (settings, tkfont.nametofont("TkDefaultFont", root=root).metrics("linespace"))
+    return known[1]
+
+
 def row_height(widget: tk.Misc, extra: int = 0) -> int:
     """The height of a row in a list or table: 32 design pixels, more when the default font or an ``extra``
     picture needs it."""
-    from tkinter import font as tkfont
-
-    return max(px(widget, 32), tkfont.nametofont("TkDefaultFont", root=widget._root()).metrics("linespace") + px(widget, 12), extra + px(widget, 8))
+    return max(px(widget, 32), line_height(widget) + px(widget, 12), extra + px(widget, 8))
 
 
 def hide_when_not_needed(bar: ttk.Scrollbar) -> Callable[[str, str], None]:
@@ -545,9 +556,7 @@ def entry_style(widget: tk.Misc, palette: dict[str, str], kind: str = "TEntry", 
 def check_images(widget: tk.Misc, palette: dict[str, str], gap: int = 0, enabled: bool = True) -> dict[str, tk.PhotoImage]:
     """Pictures of a check box, ``off``, ``on`` and ``mixed``, as big as the text needs and scaled with the
     theme, with ``gap`` clear pixels at the right."""
-    from tkinter import font as tkfont
-
-    size = max(px(widget, 16), int(tkfont.nametofont("TkDefaultFont", root=widget._root()).metrics("linespace") * 0.95))
+    size = max(px(widget, 16), int(line_height(widget) * 0.95))
     line = 1.4 * px(widget, 100) / 100
     accent, mark = (palette["accent"], palette["accent_text"]) if enabled else (palette["text_disabled"], palette["surface"])
     edge = blend(widget, palette["border"], palette["text_muted"], 0.45) if enabled else palette["border"]

@@ -1,6 +1,7 @@
 """The styles of the theme: the modern one, Windows 95 and BeOS. Boxes get edges of two tones, and the colours go with them."""
 
 import tkinter as tk
+from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Any
 
@@ -197,3 +198,24 @@ def test_a_chosen_row_of_a_ttk_tree_has_the_selection_colours_of_the_style(tk_ro
     assert chosen() == ("#000080", "#ffffff")
     kit.set_style("beos")
     assert chosen() == ("#bebebe", "#000000"), "Haiku: a grey row with black text"
+
+
+def test_the_height_of_a_row_follows_the_font_and_asks_tk_for_it_once(tk_root: tk.Tk) -> None:
+    font = tkfont.nametofont("TkDefaultFont", root=tk_root)
+    size, asked = font.cget("size"), []
+    measure = tkfont.Font.metrics
+
+    def metrics(self: tkfont.Font, *names: Any, **options: Any) -> Any:
+        asked.append(names)
+        return measure(self, *names, **options)
+
+    tkfont.Font.metrics = metrics  # type: ignore[method-assign]
+    try:
+        font.configure(size=30)
+        tall = [look.row_height(tk_root) for _ in range(20)]
+        assert len(asked) == 1, "Tk may open the font from the disk for every question"
+        font.configure(size=60)
+        assert look.row_height(tk_root) > tall[0] == tall[-1] and len(asked) == 2, "another size is another height"
+    finally:
+        tkfont.Font.metrics = measure  # type: ignore[method-assign]
+        font.configure(size=size)

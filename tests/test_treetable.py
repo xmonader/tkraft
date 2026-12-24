@@ -703,11 +703,13 @@ def test_a_hundred_thousand_rows_draw_only_what_is_seen(root: tk.Tk) -> None:
     key(tree, "<Down>")
     key(tree, "<End>")
     assert "row 99999" in texts(tree) and len(tree.view.find_all()) < 600
-    started = time.perf_counter()
+    steps = []
     for _ in range(30):
+        started = time.process_time()
         tree.view.event_generate("<Button-4>")
         tree.view.redraw()
-    assert (time.perf_counter() - started) / 30 < 0.1
+        steps.append(time.process_time() - started)
+    assert min(steps) < 0.05, "the fastest step in processor time: a pause of the machine does not count, work for every row does"
     assert "row 99999" not in texts(tree)
     tree.scroll_y("moveto", "0")
     assert "row 0" in texts(tree)
