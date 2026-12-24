@@ -307,7 +307,8 @@ def test_header_bar_moves_the_title_off_centre_and_then_cuts_it(screen: tk.Tk) -
     bar.pack_start(wide)
     screen.update()
     edge = wide.winfo_x() + wide.winfo_width()
-    screen.geometry(f"{edge + 200}x400")
+    title = bar.font(1.0, "bold").measure(bar.title)  # how wide it is depends on the font
+    screen.geometry(f"{edge + title + 40}x400")  # room for all of it beside the button, but not in the middle
     screen.update()
     text, centre = title_item(bar)
     assert text == "A rather long title here" and centre > bar.winfo_width() / 2

@@ -510,6 +510,7 @@ def test_an_empty_and_a_huge_gallery(window: tk.Tk) -> None:
 def test_groups_shrink_in_the_order_of_the_rule_and_grow_back(window: tk.Tk) -> None:
     bar = build(window)
     home, paste = bar.tab("Home"), command(bar, "Home", "Paste")
+    fill_out(bar)
     wide, seen = [group.winfo_width() for group in home.groups], []
     for width in range(900, 119, -20):
         resize(window, width)
@@ -541,8 +542,20 @@ def test_small_commands_stand_in_columns_of_three_and_become_icons(window: tk.Tk
     assert paste.winfo_height() == cut.winfo_height() and painter.winfo_x() > paste.winfo_x(), "the fourth starts a new column"
 
 
+def fill_out(bar: Ribbon) -> None:
+    """Give the last group of Home a third column of icons. A group is one button only at widths where that saves room, and with
+    two columns the saving depends on the font: a few pixels, which a sweep in steps steps over, or nothing at all."""
+    group = bar.tab("Home").groups[2]
+    for text in ("Bookmark", "Comment", "Protect"):
+        group.add_button(text, icon="star")
+    settle(bar)
+    _full, _small, icons, button = group.widths()
+    assert icons - button >= 20, "no sweep below steps by more than 20"
+
+
 def narrow(window: tk.Tk, bar: Ribbon, level: int = BUTTON) -> Any:
     """Make the window so narrow that the last group is one button."""
+    fill_out(bar)
     group = bar.tab("Home").groups[2]
     for width in range(900, 100, -10):
         resize(window, width)
