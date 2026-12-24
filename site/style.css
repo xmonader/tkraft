@@ -90,12 +90,28 @@ section { padding-top: clamp(4rem, 8vw, 6.5rem); }
 .tabs a { padding: .42rem .8rem; border-radius: 8px; color: var(--ink); text-decoration: none; }
 .tabs a:hover { background: var(--line); }
 .tabs a[aria-selected="true"] { background: var(--soft); color: var(--accent); font-weight: 620; }
+h4 { margin: 0; font-size: 1.2rem; font-weight: 700; line-height: 1.2; font-variation-settings: "CASL" 1; }
+figure { margin: 0; }
+.styles, .trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem; margin-top: 2rem; align-items: start; }
+.styles figcaption { margin-top: 1rem; }
+.styles figcaption p { margin-top: .4rem; font-size: 1rem; }
+.trio { margin-top: 0; }
+.trio figcaption { margin-top: .5rem; color: var(--quiet); }
+.choose { margin-top: 2rem; }
+.part, .services { margin-top: 3.5rem; }
+.launcher { margin-top: 2rem; }
+.programs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr)); gap: 1.5rem 2.5rem; margin: 2rem 0 0; }
+.programs dt { font-weight: 700; }
+.programs dd { margin: .2rem 0 0; }
+.programs span { display: block; color: var(--quiet); font-size: .9375rem; }
+p code, dd code, h4 + p code { overflow-wrap: anywhere; }
 .bench img { margin-top: 2rem; border: 1px solid var(--line); border-radius: 12px; }
 footer { margin-top: 6rem; padding: 1.6rem max(1.25rem, calc((100vw - 78rem) / 2)) 2.4rem; border-top: 1px solid var(--line); color: var(--quiet); font-size: .9375rem; }
 footer p { margin: 0; }
 
 @media (max-width: 60rem) {
   .hero, .lines, .about, .js .browser { grid-template-columns: minmax(0, 1fr); }
+  .styles, .trio { grid-template-columns: minmax(0, 1fr); }
   .js .tabs { flex-direction: row; overflow-x: auto; position: static; margin: 0 -1.25rem; padding: 4px 1.25rem; }
   .tabs a { white-space: nowrap; }
 }

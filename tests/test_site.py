@@ -77,3 +77,19 @@ def test_every_link_and_picture_is_there() -> None:
 def test_the_size_of_the_editor_example_is_the_one_on_the_page() -> None:
     lines = len((ROOT / "examples" / "workbench.py").read_text(encoding="utf-8").splitlines())
     assert f"A Python editor in {lines} lines" in (SITE / "index.html").read_text(encoding="utf-8")
+
+
+def test_each_style_of_the_library_has_its_picture_in_the_styles_section() -> None:
+    page = (SITE / "index.html").read_text(encoding="utf-8")
+    section = page[page.index('<section id="styles">'):]
+    section = section[:section.index("</section>")]
+    for style in theme.STYLES:
+        names = [f"style-{style}-light", f"style-{style}-dark"] if style == "modern" else [f"style-{style}"]
+        for name in names:
+            assert f'src="shots/{name}.webp"' in section and (SITE / "shots" / f"{name}.webp").is_file(), name
+
+
+def test_every_example_program_is_listed() -> None:
+    programs = sorted(path.name for path in (ROOT / "examples").glob("*.py") if path.name != "launcher.py")
+    missing = [name for name in programs if f"__REPOSITORY__/blob/HEAD/examples/{name}" not in PAGE.links]
+    assert programs and not missing
