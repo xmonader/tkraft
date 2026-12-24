@@ -41,11 +41,11 @@ There are three styles: the modern one above, and `win95` and `beos` for program
 - Cards: `cards` (Card, StatCard, EmptyState, Timeline)
 - Status: `feedback` (ProgressBar, ProgressRing, Alert, Chip, Skeleton, Sparkline), `indicators`, `toast`
 - Navigation: `navigation` (Sidebar, Toolbar, Stepper, Pagination, Drawer, CommandPalette, PopupMenu)
-- Windows: `window` (AppWindow, MenuBar, StatusBar, SplashScreen), `docking` (DockArea), `mdi` (MdiArea), `rebar` (CoolBar), `popover` (Popover, Tour), `choosers` (ColorDialog, FontDialog)
-- Data views: `grid` (with frozen columns, groups, totals and CSV), `agenda` (a calendar of events), `tree`, `treetable` (TreeTable), `listview` (ListView), `tiles`, `duallist`, `propgrid`, `table`, `records`, `model`, `bind`, `value`, `validate`, `cells`
+- Windows: `window` (AppWindow, MenuBar, StatusBar, SplashScreen), `docking` (DockArea), `mdi` (MdiArea), `rebar` (CoolBar), `ribbon` (Ribbon), `popover` (Popover, Tour), `choosers` (ColorDialog, FontDialog)
+- Data views: `grid` (with frozen columns, groups, totals and CSV), `agenda` (a calendar of events), `tree`, `treetable` (TreeTable), `sheet` (Sheet, a spreadsheet with formulas), `listview` (ListView), `tiles`, `duallist`, `propgrid`, `table`, `records`, `model`, `bind`, `value`, `validate`, `cells`
 - Containers: `pages` (Wizard, DocumentTabs with tabs that tear off), `panes`, `scroll`, `layouts` (FlowPanel, UniformGrid, FormLayout, anchor), `bars` (InfoBar, HeaderBar, Revealer, Flyout)
-- Display: `shapes`, `chart` (14 kinds, zoom, SVG), `markdown`, `imageview`, `carousel`, `treemap` (TreeMap), `gantt` (Gantt)
-- Editors: `codeview` (CodeEditor), `richtext` (RichTextEditor), `rich_format` (Markdown and HTML), `hexview` (HexEditor), `diffview` (DiffViewer)
+- Display: `shapes`, `chart` (14 kinds, zoom, SVG), `markdown`, `imageview`, `carousel`, `treemap` (TreeMap), `gantt` (Gantt), `scene` (SceneView, movable shapes)
+- Editors: `codeview` (CodeEditor), `richtext` (RichTextEditor), `rich_format` (Markdown and HTML), `hexview` (HexEditor), `diffview` (DiffViewer), `nodes` (NodeEditor)
 - Paper: `print_layout` (Document), `printing` (PrintPreview, PrintDialog), `pdf`
 - Dialogs and runtime: `dialogs`, `sysdialogs` (SaveDialog, AboutDialog, PageSetupDialog), `runtime`, `thread`, `tasks`, `asyncs`, `cursor`
 - Services: `actions`, `undo`, `find`, `settings`, `errors`, `events`, `logging`, `schedule`, `i18n`, `help`, `tray`, `net`, `dnd`
