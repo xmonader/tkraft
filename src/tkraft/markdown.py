@@ -159,8 +159,8 @@ class MarkdownView(tk.Text):
         options.setdefault("wrap", "word")
         options.setdefault("borderwidth", 0)
         options.setdefault("highlightthickness", 0)
-        options.setdefault("padx", 16)
-        options.setdefault("pady", 12)
+        options.setdefault("padx", look.px(master, 16))  # design pixels, scaled by the display scale
+        options.setdefault("pady", look.px(master, 12))
         options.setdefault("cursor", "arrow")
         options.setdefault("takefocus", 1)
         self._yscroll = options.pop("yscrollcommand", None)
@@ -489,7 +489,7 @@ class MarkdownView(tk.Text):
             self.insert("end", f"[image: {alt or source}{' - ' + problem if problem else ''}]", tags)
             return
         self._images.append(picture)
-        self.image_create("end", image=picture, padx=2, pady=2)
+        self.image_create("end", image=picture, padx=look.px(self, 2), pady=look.px(self, 2))
 
     def _local_path(self, source: str) -> tuple[str, str]:
         """(absolute path, "") of an image file below ``base_dir``, else ("", the reason it is not shown)."""
