@@ -581,3 +581,169 @@ def test_a_large_repetitive_text_keeps_what_did_not_change() -> None:
     b[10], b[-10] = "first edit", "last edit"  # no line occurs exactly once on both sides
     changed = [code for code in diffview.opcodes(a, b) if code[0] != "equal"]
     assert [(code[1], code[2], code[3], code[4]) for code in changed] == [(10, 11, 10, 11), (11990, 11991, 11990, 11991)]
+
+
+# -- long lines, wide characters and what stays in place -------------------------------------------
+
+
+def marked_lines(viewer: DiffViewer) -> set[str]:
+    """The rows and sides that have a strong mark."""
+    found = set()
+    for item in items(viewer, "strong"):
+        tags = viewer.view.gettags(item)
+        found.add(" ".join(tag for tag in tags if tag.startswith("row") or tag in ("left", "right")))
+    return found
+
+
+def wait_for_marks(root: tk.Tk, viewer: DiffViewer, count: int) -> None:
+    deadline = time.monotonic() + 30.0
+    while len(marked_lines(viewer)) < count:
+        assert time.monotonic() < deadline, f"only {len(marked_lines(viewer))} of {count} lines got their marks"
+        root.update()
+        time.sleep(0.002)
+
+
+def test_scrolling_long_repetitive_lines_does_not_wait_for_every_character_mark(tk_root: tk.Tk) -> None:
+    pick = random.Random(1)
+    left, right = ("".join("".join(pick.choice("ab") for _ in range(1000)) + "\n" for _ in range(90)) for _ in range(2))
+    viewer = make(tk_root, left, right)
+    key(viewer, "<Home>")
+    began = time.monotonic()
+    key(viewer, "<Next>")
+    blocked = time.monotonic() - began
+    assert blocked < 0.6, f"Page Down blocked for {blocked:.2f} s"
+    shown = len(texts(viewer, "number", "left"))
+    wait_for_marks(tk_root, viewer, 2 * (shown - 1))  # the last row may be cut off, both panes of the others are marked
+
+
+def test_the_end_of_a_line_of_wide_characters_can_be_scrolled_into_view(tk_root: tk.Tk) -> None:
+    line = "".join(chr(0x4E00 + n) for n in range(200))
+    viewer = make(tk_root, line + "\n", line + "!\n")
+    viewer.xview("moveto", "1.0")
+    viewer.update()
+    (item,) = items(viewer, "text", "right")
+    shown = viewer.view.itemcget(item, "text")
+    assert shown.endswith("!")
+    assert viewer.view.coords(item)[0] + viewer.code_font.measure(shown) <= viewer.view.winfo_width(), "the end is past the pane"
+    assert viewer.across.get()[1] == pytest.approx(1.0)
+
+
+def test_the_current_change_keeps_its_place_when_a_large_text_is_compared_again(tk_root: tk.Tk) -> None:
+    base = [f"line {n}" for n in range(3000)]
+    other = list(base)
+    for n in range(100, 3000, 100):
+        other[n] = base[n].upper() if n < 2000 else f"changed {n}"
+    viewer = make(tk_root, "\n".join(base), "\n".join(other))
+    viewer.ignore_case = True
+    assert viewer.busy
+    for _ in range(3):
+        viewer.next_change()  # in the old result, which stays on the screen
+    settle(tk_root, viewer)
+    assert viewer.change_count == 10 and viewer.current_change == -1
+    assert "200 unchanged lines" not in texts(viewer, "text") and "line 0" not in texts(viewer, "text", "left")
+    assert int(texts(viewer, "number", "left")[-1]) < 2200, "the view did not jump far ahead"
+    assert viewer.next_change() is True
+    viewer.update()
+    assert viewer.current_change == 0 and "changed 2000" in texts(viewer, "text", "right")
+
+
+def test_a_current_change_that_survives_a_new_comparison_stays_current(tk_root: tk.Tk) -> None:
+    base = [f"line {n}" for n in range(3000)]
+    other = list(base)
+    other[100] = base[100].upper()
+    other[1500], other[2500] = "changed 1500", "changed 2500"
+    viewer = make(tk_root, "\n".join(base), "\n".join(other))
+    viewer.ignore_case = True
+    viewer.next_change()
+    viewer.next_change()  # to the change at line 1500, while the comparison runs
+    settle(tk_root, viewer)
+    assert viewer.change_count == 2 and viewer.current_change == 0
+    assert "changed 1500" in texts(viewer, "text", "right")
+
+
+@pytest.mark.parametrize("left, right", [("x\ty\n", "x   y\n"), ("a\x01\n", "a\x02\n")])
+def test_tabs_and_control_characters_that_differ_are_marked(tk_root: tk.Tk, left: str, right: str) -> None:
+    viewer = make(tk_root, left, right)
+    canvas, font = viewer.view, viewer.code_font
+    assert viewer.change_count == 1
+    for side in ("left", "right"):
+        strong = items(viewer, "strong", side)
+        assert len(strong) == 1, f"no mark on the {side}"
+        (text,) = items(viewer, "text", side)
+        shown = canvas.itemcget(text, "text")
+        start = canvas.coords(text)[0]
+        first, last = (1, len(shown) - 1) if "\t" in left else (1, 2)  # the gap between x and y, or the second character
+        assert canvas.coords(strong[0])[0] == start + font.measure(shown[:first])
+        assert canvas.coords(strong[0])[2] == start + font.measure(shown[:last])
+
+
+def cursor_numbers(viewer: DiffViewer) -> set[str]:
+    """The line numbers of the row of the cursor."""
+    rows = {tag for item in items(viewer, "cursor") for tag in viewer.view.gettags(item) if tag.startswith("row")}
+    return {text for row in rows for text in texts(viewer, row, "number")}
+
+
+@pytest.mark.parametrize("first, second", [("side", "unified"), ("unified", "side")])
+def test_a_mode_switch_keeps_the_line_of_the_cursor(tk_root: tk.Tk, first: str, second: str) -> None:
+    viewer = make(tk_root, numbered(60), numbered(60, (2, 3)), context=None, mode=first)
+    key(viewer, "<Home>")
+    for _ in range(20):
+        if cursor_numbers(viewer) == {"9"}:
+            break
+        key(viewer, "<Down>")
+    assert cursor_numbers(viewer) == {"9"}
+    assert texts(viewer, "number")[0] == "1"
+    viewer.mode = second
+    settle(tk_root, viewer)
+    assert cursor_numbers(viewer) == {"9"}
+    assert texts(viewer, "number")[0] == "1", "the view stays where it was"
+
+
+def test_a_mode_switch_stays_at_the_same_place(tk_root: tk.Tk) -> None:
+    viewer = make(tk_root, numbered(200), numbered(200, (5, 6, 7, 8, 9, 10)), context=None)
+    viewer.yview("scroll", "99", "units")
+    viewer.update()
+    assert texts(viewer, "number")[0] == "100"
+    viewer.mode = "unified"
+    settle(tk_root, viewer)
+    assert texts(viewer, "number")[0] == "100"
+
+
+def test_sideways_scrolling_stops_at_the_end_of_the_longest_line(tk_root: tk.Tk) -> None:
+    long = "0123456789" * 30
+    viewer = make(tk_root, long + "\n", long + "\n")
+    viewer.xview("moveto", "1.0")
+    viewer.update()
+    end = texts(viewer, "text", "left")
+    assert end[0] and long.endswith(end[0])
+    key(viewer, "<Right>")
+    assert texts(viewer, "text", "left") == end
+
+
+def test_new_texts_fold_again_what_was_opened(tk_root: tk.Tk) -> None:
+    viewer = make(tk_root, numbered(30), numbered(30, (15,)))
+    key(viewer, "<Home>")
+    key(viewer, "<Return>")
+    assert "11 unchanged lines" not in texts(viewer, "text")
+    viewer.set_texts(numbered(30), numbered(30, (15,)))
+    viewer.update()
+    assert "11 unchanged lines" in texts(viewer, "text")
+
+
+def test_a_small_comparison_cancels_the_one_that_is_running(tk_root: tk.Tk) -> None:
+    viewer = make(tk_root, "", "")
+    cancelled: list[bool] = []
+    viewer.task.cancelled = lambda _run: cancelled.append(True)
+    viewer.set_texts(numbered(30_000), numbered(30_000, (3,)))
+    viewer.set_texts("one\n", "two\n")
+    deadline = time.monotonic() + 30.0
+    while viewer.task.running:
+        assert time.monotonic() < deadline, "the worker never stopped"
+        tk_root.update()
+        time.sleep(0.002)
+    assert cancelled == [True]
+
+
+def test_hunks_one_line_apart_share_a_heading(tk_root: tk.Tk) -> None:
+    viewer = make(tk_root, numbered(40), numbered(40, (5, 13)), mode="unified")
+    assert [text for text in texts(viewer, "text") if text.startswith("@@")] == ["@@ -2,15 +2,15 @@"]

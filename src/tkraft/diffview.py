@@ -18,13 +18,16 @@ one; Ctrl+Left and Ctrl+Right choose a side and Ctrl+C copies all of it.
 
 ``ignore_whitespace`` disregards all white space in a line and ``ignore_case`` compares without case. Line endings are
 never compared. Only the rows in view are drawn, and large texts are compared on a ``BackgroundTask``: ``busy`` is True
-until the result is in. Events: ``<<DiffReady>>``, ``<<ModeChanged>>`` and ``<<CurrentChanged>>``.
+until the result is in. Where comparing the characters of the lines in view takes long, their strong marks appear one line
+after another. Events: ``<<DiffReady>>``, ``<<ModeChanged>>`` and ``<<CurrentChanged>>``.
 """
 
 from __future__ import annotations
 
 import bisect
 import difflib
+import heapq
+import time
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
@@ -48,6 +51,9 @@ MIN_FOLD = 2
 SIDEWAYS = 4  # columns that Left and Right scroll
 WHEEL = 3  # rows per notch of the wheel
 SETTLE = 0.1  # seconds the worker waits before it starts
+MARK_TIME = 0.05  # seconds a redraw may spend comparing characters; other lines get their marks one by one afterwards
+MARK_DELAY = 10  # milliseconds between those, so that keys and the pointer are served
+WIDE_LINES = 8  # lines with characters outside ASCII that are measured to find how far sideways to scroll
 _CONTROLS = {code: "\u00b7" for code in (*range(32), 127)}
 
 Opcode = tuple[str, int, int, int, int]
@@ -210,6 +216,24 @@ def _spans(ranges: list[tuple[int, int]], places: list[int]) -> Spans:
     return spans
 
 
+def _display(line: str, tab_width: int) -> str:
+    """``line`` as it is drawn: tabs expanded and control characters shown as a dot."""
+    return line.expandtabs(tab_width).translate(_CONTROLS)
+
+
+def _columns_of(line: str, spans: Spans, tab_width: int) -> Spans:
+    """``spans`` of characters of ``line`` as ranges of columns of the drawn line."""
+    if "\t" not in line:
+        return spans
+    places: dict[int, int] = {}
+    done = column = 0
+    for place in sorted({place for span in spans for place in span}):
+        lead = column % tab_width  # the piece has to start at the same place between two tab stops
+        column += len((" " * lead + line[done:place]).expandtabs(tab_width)) - lead
+        done, places[place] = place, column
+    return [(places[start], places[end]) for start, end in spans]
+
+
 def changed_spans(a: str, b: str, ignore_whitespace: bool = False, ignore_case: bool = False) -> tuple[Spans, Spans]:
     """The ranges of characters of two versions of a line that differ, for each of the two."""
     key_a, places_a = _characters(a, ignore_whitespace, ignore_case)
@@ -247,6 +271,7 @@ class Comparison(NamedTuple):
     added: int
     removed: int
     columns: int  # of the longest line, with tabs expanded
+    wide: tuple[str, ...] = ()  # drawn lines whose characters may be wider than a column
 
 
 class Row(NamedTuple):
@@ -271,7 +296,11 @@ def compare(generation: int, left: list[str], right: list[str], ignore_whitespac
     added = sum(j2 - j1 for tag, _i1, _i2, j1, j2 in codes if tag != "equal")
     removed = sum(i2 - i1 for tag, i1, i2, _j1, _j2 in codes if tag != "equal")
     columns = max((len(line.expandtabs(tab_width)) for side in (left, right) for line in side), default=0)
-    return Comparison(generation, left, right, codes, added, removed, columns)
+    check()
+    # The bytes of UTF-8 are a cheap guess at the width: more for CJK and emoji than for accented letters.
+    wide = heapq.nlargest(WIDE_LINES, (line for side in (left, right) for line in side if not line.isascii()),
+                          key=lambda line: len(line) + len(line.encode("utf-8", "surrogatepass")))
+    return Comparison(generation, left, right, codes, added, removed, columns, tuple(_display(line, tab_width) for line in wide))
 
 
 def _range(first: int, count: int) -> str:
@@ -407,6 +436,10 @@ class DiffViewer(look.StateOption, tk.Frame):
         self._hot = self._held = -1
         self._shown: dict[tuple[int, int], str] = {}
         self._marked: dict[tuple[int, int], tuple[Spans, Spans]] = {}
+        self._late: list[tuple[int, int]] = []  # pairs in view that still wait for their marks
+        self._mark_job: str | None = None
+        self._mark_until = 0.0
+        self._tails: dict[int, int] = {}  # by width of a pane: the columns the wide lines need
 
         self.toolbar = tk.Frame(self)
         self._make_toolbar()
@@ -538,13 +571,18 @@ class DiffViewer(look.StateOption, tk.Frame):
         self._check_mode(mode)
         if mode == self._mode_name:
             return
-        anchor = self._anchor()
+        anchor, cursor = self._anchor(), self._anchor(self._cursor)
+        seen = self._top <= self._cursor < self._top + self._page_size()
         self._mode_name = mode
         self.mode_buttons.value = MODE_NAMES[mode]
         if self._variable is not None and str(self._variable.get()) != mode:
             self._variable.set(mode)
         self._relayout()
         self._return_to(anchor)
+        if cursor != (-1, -1):
+            self._cursor = self._row_of(cursor)
+            if seen:  # the other mode may need more rows between the top and the cursor
+                self._move_to(self._cursor)
         self.event_generate("<<ModeChanged>>")
 
     def _from_variable(self) -> None:
@@ -620,8 +658,22 @@ class DiffViewer(look.StateOption, tk.Frame):
         if result.generation != self._generation:
             return  # a newer request is on its way
         self._pending = False
-        self._show(result)
+        self._replace(result)
         self.event_generate("<<DiffReady>>")
+
+    def _replace(self, result: Comparison) -> None:
+        """Show ``result`` in place of one that was on the screen and could be moved in, keeping the lines in view."""
+        top, cursor = self._anchor(), self._anchor(self._cursor)
+        current = self._anchor(self._changes[self._current][0]) if self._current >= 0 else None
+        self._current = -1
+        self._show(result)
+        if current is not None:
+            left, right = current
+            starts = [(i1, j1) for tag, i1, _i2, j1, _j2 in result.codes if tag != "equal"]
+            self._current = sum(i1 <= left if left >= 0 else j1 <= right for i1, j1 in starts) - 1
+        if top != (-1, -1):
+            self._cursor = self._row_of(cursor)
+            self._scroll_to(self._row_of(top))
 
     def _failed(self, _run: Run, error: BaseException) -> None:
         self._pending = False
@@ -667,6 +719,8 @@ class DiffViewer(look.StateOption, tk.Frame):
         self._result = result
         self._shown.clear()
         self._marked.clear()
+        self._late.clear()
+        self._tails.clear()
         self._relayout()
 
     def _relayout(self) -> None:
@@ -678,9 +732,9 @@ class DiffViewer(look.StateOption, tk.Frame):
         self._say()
         self._scrolled()
 
-    def _anchor(self) -> tuple[int, int]:
-        """The lines at the top of the view, to find the same place after the rows are made again."""
-        for row in self._rows[self._top :]:
+    def _anchor(self, number: int | None = None) -> tuple[int, int]:
+        """The lines at row ``number`` (the top of the view if None), to find the same place after the rows are made again."""
+        for row in self._rows[self._top if number is None else number :]:
             if row.left >= 0 or row.right >= 0:
                 return row.left, row.right
         return -1, -1
@@ -692,6 +746,18 @@ class DiffViewer(look.StateOption, tk.Frame):
                 self._cursor = number
                 self._scroll_to(number)
                 return
+
+    def _row_of(self, lines: tuple[int, int]) -> int:
+        """The row that shows the lines (left, right) of an anchor, or the fold that hides them."""
+        side = 0 if lines[0] >= 0 else 1
+        fold = 0
+        for number, row in enumerate(self._rows):
+            found = (row.left, row.right)[side]
+            if found == lines[side]:
+                return number
+            if row.kind == "fold" and found < lines[side]:
+                fold = number
+        return fold
 
     # -- moving ----------------------------------------------------------------------------------
 
@@ -781,6 +847,25 @@ class DiffViewer(look.StateOption, tk.Frame):
         pane = width - 2 * number - sign if self._mode_name == "unified" else width // 2 - number - sign
         return max(1, pane // max(1, self.code_font.measure("0")))
 
+    def _span(self) -> int:
+        """The columns that sideways scrolling covers: those of the longest line, and more where wide characters need it."""
+        columns = self._columns()
+        pane = columns * max(1, self.code_font.measure("0"))
+        span = self._tails.get(pane)
+        if span is None:
+            span = self._result.columns
+            for line in self._result.wide:
+                low, high = 0, min(len(line), 4 * columns)  # the most characters at the end of the line that fit
+                while low < high:
+                    middle = (low + high + 1) // 2
+                    if self.code_font.measure(line[-middle:]) <= pane:
+                        low = middle
+                    else:
+                        high = middle - 1
+                span = max(span, len(line) - low + columns)
+            self._tails[pane] = span
+        return span
+
     def _scroll_to(self, top: int) -> None:
         self._top = max(0, min(top, len(self._rows) - self._page_size()))
         self._scrolled()
@@ -792,7 +877,7 @@ class DiffViewer(look.StateOption, tk.Frame):
     def _scrolled(self) -> None:
         """Keep the position inside the content, tell the scroll bars and draw again."""
         page, columns = self._page_size(), self._columns()
-        count, widest = len(self._rows), self._result.columns
+        count, widest = len(self._rows), self._span()
         self._top = max(0, min(self._top, count - page))
         self._column = max(0, min(self._column, widest - columns + 1))
         self.bar.set(*((self._top / count, min(1.0, (self._top + page) / count)) if count else (0.0, 1.0)))
@@ -813,7 +898,7 @@ class DiffViewer(look.StateOption, tk.Frame):
         if not self.enabled or not args:
             return
         if args[0] == "moveto":
-            self._column = round(float(args[1]) * self._result.columns)
+            self._column = round(float(args[1]) * self._span())
             self._scrolled()
         else:
             self._scroll_across(int(args[1]) * (self._columns() if args[2] == "pages" else 1))
@@ -871,6 +956,7 @@ class DiffViewer(look.StateOption, tk.Frame):
         return colours
 
     def _restyle(self) -> None:
+        self._tails.clear()  # the font may be another one
         palette = look.colours(self)
         focused = self.view._focused and self.enabled
         self.backing.paint(palette["surface"], *look.field_edge(self, palette, focused))
@@ -895,15 +981,30 @@ class DiffViewer(look.StateOption, tk.Frame):
         found = self._shown.get((side, line))
         if found is None:
             source = self._result.left if side == 0 else self._result.right
-            found = self._shown[side, line] = source[line].expandtabs(self.tab_width).translate(_CONTROLS)
+            found = self._shown[side, line] = _display(source[line], self.tab_width)
         return found
 
     def _marks_of(self, pair: tuple[int, int]) -> tuple[Spans, Spans]:
         found = self._marked.get(pair)
         if found is None:
-            found = self._marked[pair] = changed_spans(self._text_of(0, pair[0]), self._text_of(1, pair[1]),
-                                                       self._ignore_whitespace, self._ignore_case)
+            if time.monotonic() > self._mark_until:
+                self._late.append(pair)
+                return [], []
+            found = self._compare_pair(pair)
         return found
+
+    def _compare_pair(self, pair: tuple[int, int]) -> tuple[Spans, Spans]:
+        a, b = self._result.left[pair[0]], self._result.right[pair[1]]
+        spans_a, spans_b = changed_spans(a, b, self._ignore_whitespace, self._ignore_case)
+        found = self._marked[pair] = _columns_of(a, spans_a, self.tab_width), _columns_of(b, spans_b, self.tab_width)
+        return found
+
+    def _mark_later(self) -> None:
+        """Compare one pair that waits and draw again, which asks for the next one."""
+        self._mark_job = None
+        if self._late:
+            self._compare_pair(self._late[0])
+            self.view.invalidate()
 
     def _draw_view(self, width: int, height: int, palette: dict[str, str]) -> None:
         view, font = self.view, self.code_font
@@ -912,6 +1013,8 @@ class DiffViewer(look.StateOption, tk.Frame):
                 view.create_text(width / 2, height / 2, text="Comparing...", fill=palette["text_muted"], font=view.font(), tags="message")
             return
         row_height, colours = self._row_height(), self.mark_colours()
+        self._late.clear()  # only what is in view now is worth comparing
+        self._mark_until = time.monotonic() + MARK_TIME
         last = min(len(self._rows), self._top + height // row_height + 1)
         for number in range(self._top, last):
             row, y = self._rows[number], (number - self._top) * row_height
@@ -931,6 +1034,8 @@ class DiffViewer(look.StateOption, tk.Frame):
             if self._changes and row.change == self._current and self._current >= 0:
                 view.create_rectangle(0, y, view.px(3), y + row_height, fill=look.style_colour(self, "focus", palette["accent"]), width=0,
                                       tags=(*tags, "current"))
+        if self._late and self._mark_job is None:
+            self._mark_job = look.later(self, self._mark_later, MARK_DELAY)
 
     def _draw_fold(self, number: int, row: Row, y: int, width: int, row_height: int, palette: dict[str, str]) -> None:
         view = self.view
