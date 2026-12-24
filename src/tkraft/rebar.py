@@ -66,6 +66,7 @@ CHECK_MS = 15  # after a change inside a band: a toolbar arranges itself first
 WIDEST = 20000  # a saved width beyond this is damaged
 INSET, GRIP, STEP = 4, 12, 24  # design pixels: the edge of a band, its gripper, one press of Ctrl+arrow
 LEAST = 120  # design pixels: the minimum of a content that says nothing about it
+TITLE = 160  # design pixels: a longer title on a band is cut short
 FOLDED = 48  # design pixels: a toolbar or a menu bar that is only its dots
 _PLAIN = ("Frame", "TFrame", "Label", "TLabel")
 
@@ -190,38 +191,125 @@ class _Grip(ctl.Control):
 
 
 def _controls(widget: tk.Misc) -> Iterator[Any]:
-    """What can be switched off in ``widget``: controls, and the menus of a menu bar."""
+    """What can be switched off in ``widget``: controls, the dots of a toolbar too, and the menus of a menu bar."""
     if isinstance(widget, MenuBar):
         yield from widget.menus
     elif callable(getattr(widget, "set_enabled", None)) or (not isinstance(widget, Toolbar) and "state" in widget.keys()):  # type: ignore[attr-defined]
         yield widget
     else:
         for child in widget.winfo_children():
-            if not isinstance(child, tk.Toplevel) and child is not getattr(widget, "more", None):  # a toolbar looks after its dots
+            if not isinstance(child, tk.Toplevel):
                 yield from _controls(child)
 
 
-def _switch_off(control: Any) -> Callable[[], None] | None:
-    """Disable a control and return what enables it again; None when it is disabled already."""
+def _switch_off(control: Any) -> Callable[[], None]:
+    """Disable a control and return what gives it back. Until then it stays disabled: what the program sets in the
+    meantime, with ``set_enabled``, ``configure`` or the ``enabled`` of a menu, is noted and applied when it is given back."""
     if callable(getattr(control, "set_enabled", None)):
-        if not getattr(control, "enabled", True):
-            return None
-        control.set_enabled(False)
-        return lambda: control.set_enabled(True)
-    if isinstance(control, tk.Misc):
-        state = str(control.cget("state"))  # type: ignore[attr-defined]
-        if state == "disabled":
-            return None
-        control.configure(state="disabled")  # type: ignore[attr-defined]
-        return lambda: control.configure(state=state)  # type: ignore[attr-defined]
-    if not control.enabled:
-        return None
-    control.enabled = False
+        return _hold_control(control)
+    return _hold_widget(control) if isinstance(control, tk.Misc) else _hold_menu(control)
 
-    def back() -> None:
-        control.enabled = True
 
-    return back
+def _names_state(cnf: Any, options: dict[str, Any]) -> dict[str, Any] | None:
+    """The options of a ``configure`` call as one dictionary, when a state is among them."""
+    found = {**(cnf or {}), **options} if cnf is None or isinstance(cnf, dict) else {}
+    return found if "state" in found else None
+
+
+def _hold_control(control: Any) -> Callable[[], None]:
+    """A control with ``set_enabled``. A change is noted and not carried out: a toolbar that is told again and again
+    that its dots are disabled would arrange itself without end."""
+    switch = control.set_enabled
+    enabled, mode = bool(getattr(control, "enabled", True)), ""  # mode: a state given with ``configure``, as readonly
+    replaced: dict[str, Callable[..., Any]] = {}
+
+    def set_enabled(value: bool) -> None:
+        nonlocal enabled
+        enabled = bool(value)
+
+    def configured(original: Callable[..., Any]) -> Callable[..., Any]:
+        def configure(cnf: Any = None, **options: Any) -> Any:
+            nonlocal enabled, mode
+            found = _names_state(cnf, options)
+            if found is None:
+                return original(cnf, **options)
+            state = getattr(control, "_check_state", ctl.check_state)(found.pop("state"))
+            enabled = state != "disabled"
+            if enabled:
+                mode = state
+            return original(**found) if found else None
+
+        return configure
+
+    switch(False)
+    replaced["set_enabled"] = set_enabled
+    for name in ("configure", "config"):
+        if isinstance(control, tk.Misc):
+            replaced[name] = configured(getattr(control, name))
+    for name, held in replaced.items():
+        setattr(control, name, held)
+
+    def release() -> None:
+        for name in replaced:
+            delattr(control, name)
+        if isinstance(control, tk.Misc) and not look.alive(control):
+            return
+        if mode:
+            control.configure(state=mode)
+        if enabled or mode:
+            switch(enabled)
+
+    return release
+
+
+def _hold_widget(widget: Any) -> Callable[[], None]:
+    """A Tk widget with a ``state``. A change is carried out, so that Tk refuses a wrong one at once, and taken back."""
+    own = str(widget.cget("state"))
+    configure = widget.configure
+
+    def configured(original: Callable[..., Any]) -> Callable[..., Any]:
+        def held(cnf: Any = None, **options: Any) -> Any:
+            nonlocal own
+            result = original(cnf, **options)
+            if _names_state(cnf, options) is not None:
+                own = str(widget.cget("state"))
+                configure(state="disabled")
+            return result
+
+        return held
+
+    configure(state="disabled")
+    widget.configure, widget.config = configured(configure), configured(widget.config)
+
+    def release() -> None:
+        del widget.configure, widget.config
+        if look.alive(widget):
+            widget.configure(state=own)
+
+    return release
+
+
+def _hold_menu(menu: Any) -> Callable[[], None]:
+    """A menu of a menu bar. Its ``enabled`` is a property, which cannot be replaced on one object, but it tells the
+    title of the menu about every change."""
+    title, own = menu._title, menu.enabled
+    switch = title.set_enabled
+
+    def set_enabled(value: bool) -> None:
+        nonlocal own
+        own = menu.enabled
+        menu._enabled = False
+        switch(False)
+
+    menu.enabled = False
+    title.set_enabled = set_enabled
+
+    def release() -> None:
+        del title.set_enabled
+        if look.alive(title):
+            menu.enabled = own
+
+    return release
 
 
 class Band(tk.Frame):
@@ -242,7 +330,7 @@ class Band(tk.Frame):
         self._offset = 0  # how far the content is moved to the left to show the part that has the keyboard
         self._room = 0
         self._seen: set[str] = set()  # children of the content that report their size
-        self._off: list[tuple[Any, Callable[[], None]]] = []  # what a disabled bar switched off
+        self._off: dict[Any, Callable[[], None]] = {}  # what a disabled bar switched off, and what gives it back
         self.backing = look.Backing(self)
         self.backing.relief = "raised"
         self.grip = _Grip(self)
@@ -260,8 +348,11 @@ class Band(tk.Frame):
     @title.setter
     def title(self, title: str) -> None:
         self._title = str(title)
-        self.label.configure(text=self._title)
+        self._write_title()
         self.bar._arrange_later()
+
+    def _write_title(self) -> None:
+        self.label.configure(text=ctl.fit_text(look.font(self), self._title, look.px(self, TITLE)))
 
     def _hold(self, content: tk.Widget) -> None:
         """Take the content. The button of a toolbar for what it hides becomes the chevron."""
@@ -398,16 +489,18 @@ class Band(tk.Frame):
         if self.overflow is not None:
             self.chevron.set_enabled(enabled)
         if enabled:
-            for control, back in self._off:
-                if not isinstance(control, tk.Misc) or look.alive(control):
-                    back()
-            self._off = []
-        elif not self._off:
-            for control in list(_controls(self.content)):
-                back = _switch_off(control)
-                if back is not None:
-                    self._off.append((control, back))
+            held, self._off = self._off, {}
+            for release in held.values():
+                release()
+        else:
+            self._switch_off_content()
         self._restyle()
+
+    def _switch_off_content(self) -> None:
+        """Disable what is on the band and is not held yet."""
+        for control in list(_controls(self.content)):
+            if control not in self._off:
+                self._off[control] = _switch_off(control)
 
     def _restyle(self) -> None:
         palette = look.colours(self)
@@ -417,6 +510,7 @@ class Band(tk.Frame):
             part.configure(background=fill)
         self.backing.paint(fill, "" if classic else palette["border"], look.px(self, 1))
         self.label.configure(background=fill, foreground=palette["text" if self.bar.enabled else "text_disabled"], font=look.font(self))
+        self._write_title()
         self.grip.invalidate()
         self.chevron.invalidate()
         self._ground.paint()
@@ -783,6 +877,8 @@ class CoolBar(look.StateOption, tk.Frame):
 
             child.bind("<Configure>", lambda _event: self._check_later(), add="+")
             child.bind("<Destroy>", gone, add="+")
+        if not self.enabled:
+            band._switch_off_content()  # what appears on a disabled bar is disabled too
         self._check_later()
 
     def _focus_came(self, event: tk.Event) -> None:

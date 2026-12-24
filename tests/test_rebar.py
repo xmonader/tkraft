@@ -527,6 +527,139 @@ def test_disabled_stops_the_bar_and_what_is_in_it(window: tk.Tk) -> None:
     assert bar.layout() != before
 
 
+def click(button: tk.Misc) -> None:
+    for sequence in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+        button.event_generate(sequence, **({} if sequence == "<Enter>" else {"x": 5, "y": 5}))
+    button.update()
+
+
+def test_enabling_the_bar_keeps_what_the_program_disabled_meanwhile(window: tk.Tk) -> None:
+    bar = CoolBar(window)
+    bar.pack(fill="x")
+    tool = bar.add("t", tools(3)).content
+    entry = bar.add("e", tk.Entry).content
+    other = bar.add("f", tk.Entry).content
+    menu = bar.add("m", MenuBar).content.add_menu("File", [MenuItem("Entry")])
+    first, second, third = tool.winfo_children()[1:4]
+    third.set_enabled(False)
+    settle(window)
+    bar.configure(state="disabled")
+    first.set_enabled(False)  # already disabled by the bar: still the wish of the program
+    third.set_enabled(True)
+    entry.configure(state="readonly")
+    other["state"] = "disabled"
+    menu.enabled = False
+    assert not third.enabled and str(entry.cget("state")) == "disabled" and not menu.enabled
+    bar.configure(state="normal")
+    settle(window)
+    assert (first.enabled, second.enabled, third.enabled, menu.enabled) == (False, True, True, False)
+    assert (str(entry.cget("state")), str(other.cget("state"))) == ("readonly", "disabled")
+    first.set_enabled(True)  # the controls are their own again
+    entry.config(state="normal")
+    menu.enabled = True
+    assert first.enabled and str(entry.cget("state")) == "normal" and menu.enabled
+
+
+def test_a_disabled_bar_holds_what_is_enabled_or_added_later(window: tk.Tk) -> None:
+    ran: list[str] = []
+    bar = CoolBar(window)
+    bar.pack(fill="x")
+    tool = bar.add("t", tools(2, ran)).content
+    box = bar.add("box", frame(200)).content
+    box.pack_propagate(False)
+    settle(window)
+    bar.configure(state="disabled")
+    first = tool.winfo_children()[1]
+    first.set_enabled(True)
+    settle(window)
+    click(first)
+    assert ran == [] and not first.enabled
+    late = tool.add_button("save", "Save", lambda: ran.append("Save"))
+    entry = tk.Entry(box)
+    entry.pack()
+    settle(window)
+    click(late)
+    assert ran == [] and not late.enabled and str(entry.cget("state")) == "disabled"
+    bar.configure(state="normal")
+    settle(window)
+    click(late)
+    assert ran == ["Save"] and first.enabled and str(entry.cget("state")) == "normal"
+
+
+def test_a_disabled_bar_keeps_the_dots_of_a_toolbar_off(window: tk.Tk) -> None:
+    window.geometry("220x400")
+    bar = CoolBar(window)
+    bar.pack(fill="x")
+    tool = bar.add("t", tools(12)).content
+    settle(window)
+    assert tool.more.winfo_ismapped()
+    bar.configure(state="disabled")
+    tool.add_button("save", "Save")  # it does not fit, so it is never shown on the bar
+    settle(window)
+    click(tool.more)
+    assert not tool.menu.is_open and not tool.more.enabled
+    bar.configure(state="normal")
+    settle(window)
+    assert tool.more.enabled
+
+
+def test_a_very_long_title_leaves_room_for_the_bands(window: tk.Tk) -> None:
+    bar = CoolBar(window)
+    bar.pack(fill="x")
+    bar.add("a", frame(100), title="x" * 400, show_title=True)
+    bar.add("b", frame(100))
+    settle(window)
+    band = bar.band("a")
+    assert band.body.winfo_ismapped() and bar.band("b").body.winfo_ismapped()
+    assert band.content.winfo_width() == 100
+    assert band.label.cget("text").endswith("\u2026") and band.title == "x" * 400
+    assert bar.menu_entries()[0].text == "x" * 400
+
+
+def test_hiding_a_band_takes_the_keyboard_out_of_it(window: tk.Tk) -> None:
+    bar = make(window)
+    entry = tk.Entry(bar.band("a").content)
+    entry.pack()
+    entry.focus_force()
+    window.update()
+    bar.hide("a")
+    settle(window)
+    assert window.focus_get() is window
+
+
+def test_the_overflow_menu_is_asked_with_the_content_at_its_start(window: tk.Tk) -> None:
+    offsets: list[int] = []
+
+    def build(parent: tk.Misc) -> tk.Frame:
+        made = tk.Frame(parent, width=600, height=30)
+        tk.Entry(made).place(x=500, y=0, width=80)
+        return made
+
+    window.geometry("250x400")
+    bar = CoolBar(window)
+    bar.pack(fill="x")
+
+    def cut_off(width: int) -> list[Any]:
+        offsets.append(int(band.content.place_info()["x"]))  # the place is set before Tk moves anything
+        return [MenuItem("More")]
+
+    band = bar.add("a", build, overflow=cut_off)
+    settle(window)
+    band.content.winfo_children()[0].focus_force()
+    settle(window)
+    assert band.content.winfo_rootx() < band.body.winfo_rootx()
+    assert bar.open_overflow("a")
+    settle(window)
+    assert offsets == [0]
+    band.menu.close()
+
+
+def test_a_saved_width_beyond_the_limit_is_left_out(window: tk.Tk) -> None:
+    bar = make(window)
+    bar.restore({"version": 1, "rows": [["a", "b"]], "widths": {"a": rebar.WIDEST, "b": rebar.WIDEST + 1}})
+    assert bar.layout()["widths"] == {"a": rebar.WIDEST, "b": None, "c": None}
+
+
 # -- saving -------------------------------------------------------------------------------------------------------
 
 
