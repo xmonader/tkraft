@@ -290,6 +290,26 @@ def test_a_disabled_command_does_nothing_and_is_passed_over(window: tk.Tk) -> No
     assert int(cut.cget("takefocus")) == 0
 
 
+@pytest.mark.parametrize("style", ["modern", *CLASSIC])
+@pytest.mark.parametrize("kind", ["menu", "split"])
+def test_disabling_a_command_closes_its_open_menu(window: tk.Tk, style: str, kind: str) -> None:
+    theme.attach(window, {"style": style})
+    ran: list[Any] = []
+    bar = build(window)
+    group = bar.tab("Home").groups[0]
+    entries = [("As text", lambda: ran.append("as text"))]
+    made = group.add_menu("More", entries) if kind == "menu" else group.add_split("More", None, entries)
+    settle(window)
+    made.open_menu(first=True)
+    settle(window)
+    assert made.menu.is_open
+    made.configure(state="disabled")
+    settle(window)
+    assert not made.menu.is_open
+    key(window, "Return")
+    assert ran == [] and window.focus_get() is window.page, "the keyboard goes back to the page"  # type: ignore[attr-defined]
+
+
 def test_a_disabled_ribbon_ignores_everything_and_comes_back(window: tk.Tk) -> None:
     ran: list[Any] = []
     bar = build(window, ran, state="disabled")
@@ -427,6 +447,41 @@ def test_a_gallery_works_with_the_keys(window: tk.Tk) -> None:
     key(window, "Down")
     key(window, "Escape")
     assert not made.is_open and window.focus_get() is made and ran == ["s2", "s11"]
+
+
+def test_disabling_a_gallery_closes_its_list(window: tk.Tk) -> None:
+    ran: list[Any] = []
+    _bar, made = gallery(window, ran, value="s0")
+    made.open()
+    settle(window)
+    assert made.is_open
+    made.configure(state="disabled")
+    settle(window)
+    assert not made.is_open
+    key(window, "Return")
+    assert ran == [] and made.value == "s0" and window.focus_get() is window.page  # type: ignore[attr-defined]
+
+
+def test_new_choices_without_the_chosen_value_empty_the_variable(window: tk.Tk) -> None:
+    name = tk.StringVar(window, "s1")
+    _bar, made = gallery(window, [], variable=name)
+    changes: list[Any] = []
+    made.on_change = lambda *_: changes.append((made.value, name.get()))
+    made.choices = ["c", "d"]
+    settle(window)
+    assert made.value is None and name.get() == ""
+    assert changes == [(None, "")], "the variable is already empty when the change is told"
+    name.set("d")
+    assert made.value == "d"
+
+
+def test_new_choices_keep_a_variable_that_already_names_one_of_them(window: tk.Tk) -> None:
+    name = tk.StringVar(window, "s1")
+    _bar, made = gallery(window, [], variable=name)
+    name.set("d")  # no choice yet, so the gallery keeps s1
+    made.choices = ["c", "d"]
+    settle(window)
+    assert name.get() == "d", "what the program set is not thrown away"
 
 
 def test_an_empty_and_a_huge_gallery(window: tk.Tk) -> None:

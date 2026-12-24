@@ -211,6 +211,8 @@ class _Part(press.Pressable):
     def _apply_enabled(self) -> None:
         super()._apply_enabled()
         if self._ready:
+            if not self.enabled:
+                self.put_away()  # an open menu or list would still run its entries
             self.ribbon._rove()
 
     def arrow(self, way: str) -> None:
@@ -734,6 +736,13 @@ class RibbonGallery(RibbonButton):
         if self.home is not None:
             self.home._content_changed()
         if value is not None and self.index < 0:
+            if self._variable is not None:
+                try:
+                    stale = str(self._variable.get()) == str(value)
+                except tk.TclError:  # text in an IntVar
+                    stale = False
+                if stale:  # what the program has put there since stays
+                    self._write()
             self._changed()
 
     @property
