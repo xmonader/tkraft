@@ -1,0 +1,134 @@
+[Switch]
+guide = """
+Use a switch for a setting that takes effect at once. In a form that is saved later, a `toggles.Checkbox` fits better.
+
+A click or the Space key flips it. Read or set the state with `value`, which is `True` or `False`. `on_change` is called with the new value, whether the user or the program changed it.
+
+To keep the switch in step with a Tk variable, pass a `BooleanVar`, `IntVar` or `StringVar` as `variable`. A change on either side reaches the other.
+"""
+sample = """
+from tkraft.buttons import Switch
+
+wifi = Switch(root, text="Wi-Fi", checked=True)
+wifi.on_change = lambda on: print("Wi-Fi is on" if on else "Wi-Fi is off")
+wifi.pack(padx=20, pady=20)
+
+wifi.toggle()
+print(wifi.value)  # False
+"""
+
+[Switch.options]
+checked = "Whether it starts switched on."
+text = "The caption beside the track. Without `width` the control is made wide enough for all of it."
+animated = "Whether the knob slides. With `False` it jumps to the other side."
+variable = "A Tk variable that is kept in step with the switch. Its value wins over `checked`."
+state = "`normal` or `disabled`. A disabled switch cannot be flipped by a click, a key or `toggle()`; setting `value` still works."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Switch.members]
+value = "`True` when it is on. Setting it moves the knob and calls `on_change` if the state is different."
+checked = "The same as `value`."
+toggle = "Flips the switch as a click does. Nothing happens while it is disabled."
+variable = "The bound Tk variable or `None`. Assign another one to bind it instead."
+
+[SplitButton]
+guide = """
+Use a split button when one action is the usual choice and a few related actions sit close to it, such as Save and Save as. The left part runs `on_click`. The right part with the arrow opens a menu of `items`, and choosing an item calls `on_select` with its text. Use `press.Button` when there is no menu, and `toggles.Radio` or `buttons.ButtonGroup` when the user chooses a state rather than an action.
+
+Set `items` to the menu texts, in order. A text of `-` makes a line between two items. Items can also be given as one text with commas between them, such as "As PDF,As CSV".
+
+Space and Enter run the main action. Down, Alt+Down and F4 open the menu. A click on the arrow never runs `on_click`, and a click on the main part never opens the menu. Setting `state` to `disabled` stops both.
+"""
+sample = """
+from tkraft.buttons import SplitButton
+
+last = {"format": "As PDF"}
+
+
+def export() -> None:
+    print("exporting", last["format"])
+
+
+def pick(item: str) -> None:
+    last["format"] = item
+    print("next export:", item)
+
+
+button = SplitButton(root, text="Export", items=["As PDF", "-", "As CSV"])
+button.on_click = export
+button.on_select = pick
+button.pack(padx=20, pady=20)
+
+button.choose("As CSV")
+button.click()
+"""
+
+[SplitButton.options]
+text = "The caption of the main part. Empty for no caption."
+items = "The menu texts, in order. A text of `-` is a line. Empty texts are dropped. A string is split at its commas."
+state = "`normal` or `disabled`. A disabled split button runs no action and opens no menu."
+options = "Other options of a Tk canvas, such as `width`."
+
+[SplitButton.members]
+items = "The menu texts, in order. It is read only; set `items` to change the menu."
+on_click = "Called with no arguments when the main part is clicked, or Space or Enter is pressed."
+on_select = "Called with the text of the menu item that was chosen."
+
+[ButtonGroup]
+guide = """
+Use a button group for a short row of choices that are shown together, such as Day, Week and Month. In `single` mode one button is chosen and `value` is its text. In `multi` mode each button flips on its own, and `value` is the list of chosen texts in the order of `items`. Use `toggles.Radio` for long or many choices, and `buttons.Switch` for one on or off setting.
+
+Give the texts as `items`. They must differ from each other. Set `value` to choose a button from code. In `single` mode an empty value means that none is chosen. A click or a key that changes the choice calls `on_change` with the new value, and a change from code does the same.
+
+The row is one control with several buttons. Tab moves to the row, and the Left and Right keys move between the buttons. Space or Enter chooses the button under the cursor. In `single` mode, a click on the chosen button changes nothing, so `on_change` is not called.
+"""
+sample = """
+from tkraft.buttons import ButtonGroup
+
+period = ButtonGroup(root, items=["Day", "Week", "Month"], mode="single", value="Week")
+period.on_change = lambda value: print("showing sales by", value)
+period.pack(padx=20, pady=20)
+
+period.value = "Month"
+print(period.value)
+"""
+
+[ButtonGroup.options]
+items = "The texts of the buttons, in order. The texts must differ from each other. Empty texts are dropped."
+mode = "`single` lets one button be chosen at a time. `multi` lets each button flip on its own. Other values raise `ValueError`."
+value = "What starts as chosen: a text in `single` mode, or a list of texts in `multi` mode. `None` or empty means none. A text that is not one of the `items` raises `ValueError`."
+state = "`normal` or `disabled`. A disabled group cannot be changed by a click or a key, but setting `value` still works."
+options = "Other options of a Tk canvas, such as `width`."
+
+[ButtonGroup.members]
+items = "The texts of the buttons, in order. It is read only."
+value = "In `single` mode the chosen text, or `\"\"` for none. In `multi` mode the list of chosen texts, in the order of `items`. Setting it calls `on_change` if the choice changes."
+
+[LinkLabel]
+guide = """
+Use a link label for text that opens a web page or an email address, such as "Documentation". Give the address as `url`, and the label opens it in the browser when it is clicked, or when Enter or Space is pressed while the label has the focus. Use `press.Button` for an action that changes something.
+
+If you set `on_click`, the label calls that function with the address instead, and opens nothing. This is useful when the address should open in the application's own window. The function is called even when `url` is empty, and then it receives an empty text.
+
+Only http, https and mailto addresses are accepted. Any other address, such as one that begins with `file:`, raises `ValueError`. The label is underlined while the pointer is over it, and it shows a hand as the cursor.
+"""
+sample = """
+from tkraft.buttons import LinkLabel
+
+link = LinkLabel(root, text="Python docs", url="https://docs.python.org/3/library/tkinter.html")
+link.on_click = lambda address: print("open", address)
+link.pack(padx=20, pady=20)
+
+print(link.url)
+link.activate()
+"""
+
+[LinkLabel.options]
+text = "The caption of the link."
+url = "The address to open: an http, https or mailto address. Empty for none. Any other address raises `ValueError`."
+state = "`normal` or `disabled`. A disabled link opens nothing and is drawn faded."
+options = "Other options of a Tk canvas, such as `width`."
+
+[LinkLabel.members]
+url = "The address that the label opens. Setting it checks the address in the same way as the option does."
+on_click = "Called with the address when the label is followed. With a handler, nothing is opened by the label."

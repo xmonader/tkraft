@@ -1,0 +1,369 @@
+[Timer]
+guide = """
+Use a timer to run a function again and again, for example to update a clock or to look for new files. `command` is called with no arguments, on the Tk thread, every `interval` milliseconds while the timer runs. The first call comes one interval after the timer starts.
+
+Start and stop the timer with `start()` and `stop()`, or by setting `enabled`. Setting `interval` while the timer runs starts the count again. A timer stops by itself when its master window is destroyed. A `command` that calls `stop()` stops the timer.
+
+The handler runs on the window's event loop, so it must not block. Long work goes to a background task, such as `tkraft.tasks.BackgroundTask`, and the handler only reads the result.
+"""
+sample = """
+import time
+from tkinter import ttk
+from tkraft.runtime import Timer
+
+clock = ttk.Label(root, text=time.strftime("%H:%M:%S"))
+clock.pack(padx=20, pady=(20, 10))
+
+def tick():
+    clock.configure(text=time.strftime("%H:%M:%S"))
+
+def toggle():
+    ticker.enabled = not ticker.enabled
+    pause.configure(text="Pause" if ticker.enabled else "Resume")
+
+ticker = Timer(root, interval=1000, enabled=True, command=tick)
+pause = ttk.Button(root, text="Pause", command=toggle)
+pause.pack(padx=20, pady=(0, 20))
+"""
+
+[Timer.options]
+interval = "The milliseconds between two calls, a whole number from 1 up. Any other value raises ValueError."
+enabled = "True starts the timer when it is made. False leaves it stopped until `start()` is called."
+command = "The function called with no arguments at each tick, or None for no call."
+
+[Timer.members]
+interval = "The milliseconds between two calls. Setting it checks the value and starts the count again when the timer runs."
+enabled = "True while the timer runs. Setting it starts or stops the timer."
+
+[OpenDialog]
+guide = """
+Use an open dialog to let the user choose one existing file. Call `execute()` from a button's handler. It returns the path as text, or None when the user cancels. The dialog is the system's own file window.
+
+Each entry of `filetypes` is a text such as `"Invoices|*.pdf *.csv"`. The label comes first, then a bar, then the patterns separated by spaces. The default `("All files|*.*",)` offers every file.
+
+For several files at once, or for a themed window that matches the rest of the program, use `dialogs.OpenDialog`.
+"""
+sample = """
+import os
+from tkinter import ttk
+from tkraft.runtime import OpenDialog
+
+chosen = ttk.Label(root, text="No file chosen.", wraplength=360)
+chosen.pack(padx=20, pady=(20, 10))
+
+def choose_file():
+    path = OpenDialog(
+        root,
+        title="Open invoice",
+        filetypes=("Invoices|*.pdf *.csv", "All files|*.*"),
+        initialdir=".",
+    ).execute()
+    if path is None:
+        chosen.configure(text="No file chosen.")
+    else:
+        chosen.configure(text=f"Chosen: {os.path.basename(path)}")
+
+ttk.Button(root, text="Open invoice", command=choose_file).pack(padx=20, pady=(0, 20))
+"""
+
+[OpenDialog.options]
+title = "The heading of the window. Default `Open`."
+filetypes = "The file types offered, as `\"Label|*.a *.b\"` texts or as pairs of label and patterns. A text without a label, a bar or patterns raises ValueError."
+initialdir = "The folder the window opens in. Empty leaves the choice to the system."
+defaultextension = "The extension added to a typed name that has none, such as `.txt`. Empty adds nothing."
+
+[SaveDialog]
+guide = """
+Use a save dialog to let the user choose the name of a file to write. `execute()` returns the path as text, or None when the user cancels. The dialog writes nothing: write the file yourself, after the path is known.
+
+The options are the same as for `runtime.OpenDialog`. `defaultextension` is the useful one here, since a name typed without an extension gets it. The dialog is the system's own file window. For a themed window that also keeps the list of files in view, use `sysdialogs.SaveDialog`.
+"""
+sample = """
+import tkinter as tk
+from tkinter import ttk
+from tkraft.runtime import SaveDialog
+
+notes = tk.Text(root, width=48, height=6)
+notes.insert("1.0", "Call the printer about the invoice for Lisbon.")
+notes.pack(padx=20, pady=(20, 10))
+status = ttk.Label(root, text="Not saved yet.")
+status.pack(padx=20)
+
+def save_notes():
+    path = SaveDialog(
+        root,
+        title="Save notes",
+        filetypes=("Text|*.txt", "All files|*.*"),
+        initialdir=".",
+        defaultextension=".txt",
+    ).execute()
+    if path is None:
+        status.configure(text="Not saved.")
+        return
+    with open(path, "w", encoding="utf-8") as out:
+        out.write(notes.get("1.0", "end-1c"))
+    status.configure(text=f"Saved to {path}.")
+
+ttk.Button(root, text="Save notes", command=save_notes).pack(padx=20, pady=(10, 20))
+"""
+
+[SaveDialog.options]
+title = "The heading of the window. Default `Save As`."
+filetypes = "The file types offered, as `\"Label|*.a *.b\"` texts or as pairs of label and patterns. A text without a label, a bar or patterns raises ValueError."
+initialdir = "The folder the window opens in. Empty leaves the choice to the system."
+defaultextension = "The extension added to a typed name that has none, such as `.txt`. Empty adds nothing."
+
+[ColorDialog]
+guide = """
+Use a colour dialog to let the user pick a colour from a button. `execute()` returns the colour as `#rrggbb`, or None when the user cancels.
+
+This is a short form of `choosers.ColorDialog`. Use that class when you need the opacity or your own palette, through its `alpha` and `swatches` options.
+"""
+sample = """
+import tkinter as tk
+from tkraft.runtime import ColorDialog
+
+sample = tk.Label(root, text="Invoice total", width=24, height=3, bg="#1d4ed8", fg="white")
+sample.pack(padx=20, pady=(20, 10))
+
+def pick_colour():
+    colour = ColorDialog(root, title="Label colour", initialcolor="#1d4ed8").execute()
+    if colour is not None:
+        sample.configure(bg=colour)
+
+tk.Button(root, text="Choose colour", command=pick_colour).pack(padx=20, pady=(0, 20))
+"""
+
+[ColorDialog.options]
+title = "The title of the window. Default `Choose color`."
+initialcolor = "The colour at the start, as `#rrggbb` or a Tk colour name. Empty starts at black."
+
+[ColorDialog.members]
+execute = "Shows the dialog and waits. Returns the colour as `#rrggbb`, or None when cancelled."
+
+[FontDialog]
+guide = """
+Use a font dialog to let the user pick a font from a button. `execute()` returns a tuple such as `("Helvetica", 12, "bold")` that a widget takes as its `font` option, or None when the user cancels.
+
+This is a short form of `choosers.FontDialog`, which also takes the sample text. Use that class when you need the sample text set.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.runtime import FontDialog
+
+heading = ttk.Label(root, text="Invoice 1042", font=("Helvetica", 14, "bold"))
+heading.pack(padx=20, pady=(20, 10))
+
+def pick_font():
+    chosen = FontDialog(root, title="Heading font", initialfont="Helvetica 14 bold").execute()
+    if chosen is not None:
+        heading.configure(font=chosen)
+
+ttk.Button(root, text="Choose font", command=pick_font).pack(padx=20, pady=(0, 20))
+"""
+
+[FontDialog.options]
+title = "The title of the window. Default `Choose font`."
+initialfont = "The font at the start: any font description Tk reads. Empty starts at the default font."
+
+[FontDialog.members]
+execute = "Shows the dialog and waits. Returns the font as a tuple of family, size and styles, or None when cancelled."
+
+[MessageBox]
+guide = """
+Use a message box for a short question that needs a reply, such as "Close the invoice?". It is the system's own message window, with the button captions that the system uses. For a themed window with your own captions and a detail text, use `dialogs.MessageDialog`.
+
+Make the box with its title, icon and buttons, then call `show(message)` from a button's handler. It returns the button that was pressed as text: `ok`, `cancel`, `yes`, `no` or `retry`. Check the reply against the values that your `type` can give.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.runtime import MessageBox
+
+status = ttk.Label(root, text="Invoice 1042 is open.")
+status.pack(padx=20, pady=(20, 10))
+
+def send_invoice():
+    answer = MessageBox(root, title="Send invoice", icon="question", type="yesno").show(
+        "Send invoice 1042 to the customer now?"
+    )
+    if answer == "yes":
+        status.configure(text="Invoice 1042 was sent.")
+    else:
+        status.configure(text="Invoice 1042 is still open.")
+
+ttk.Button(root, text="Send invoice", command=send_invoice).pack(padx=20, pady=(0, 20))
+"""
+
+[MessageBox.options]
+title = "The title of the box. Default `Message`."
+icon = "`info`, `warning`, `error` or `question`. Any other value raises ValueError."
+type = "`ok`, `okcancel`, `yesno`, `yesnocancel` or `retrycancel`. Any other value raises ValueError."
+
+[MessageBox.members]
+show = "Shows the box and waits. Returns the button pressed, as `ok`, `cancel`, `yes`, `no` or `retry`."
+
+[DataSource]
+guide = """
+Use a data source for the rows of one SQLite table, or of one `SELECT` query. It keeps a current record, which is the row the user is on, and it writes changes back to the file. Connect the controls to it with `DBGrid`, `DBNavigator` and `bind_field`. Use it when the data lives in a database file. For rows kept in memory, use `model.TableModel`.
+
+Create it with the database file and the table, and set `active` to True, or call `open()` later. Then read `record`, which is a dictionary of the current row, or `field(name)` for one value. `current` is the index of the row and `count` is the number of rows. `first()`, `prior()`, `next()` and `last()` move between rows. `change` is a function with no arguments that runs after every change, including a move. `subscribe(callback)` gives the same news with the kind of change as `callback(event)`.
+
+Edits are buffered. `set_field(name, value)` changes the current record, and `post()` writes it. Moving to another row also posts it, and `cancel()` drops it. `insert(values)`, `update(values)` and `delete()` write at once. Every failure raises `DataSourceError`, whose `column` names the column that was refused. With a master window, a failure in `open()` at creation is shown in a message box instead of being raised. Writes need a table with a key. A query without a table is read-only.
+"""
+sample = """
+import sqlite3
+from tkinter import ttk
+from tkraft.runtime import DataSource
+
+db = sqlite3.connect("shop.db")
+db.execute("CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT)")
+db.execute("INSERT OR IGNORE INTO customers VALUES (1, 'Ana Silva', 'Lisbon'), (2, 'Ben Okafor', 'Leeds'), (3, 'Chen Wei', 'Osaka')")
+db.commit()
+db.close()
+
+customers = DataSource(root, "shop.db", "customers", base_dir=".", active=True)
+card = ttk.Label(root, text="")
+card.pack(padx=20, pady=(20, 10))
+
+def show_customer():
+    record = customers.record
+    if record is None:
+        card.configure(text="No customers")
+        return
+    card.configure(text=f"{record['name']}, {record['city']} ({customers.current + 1} of {customers.count})")
+
+customers.change = show_customer
+show_customer()
+ttk.Button(root, text="Next customer", command=customers.next).pack(padx=20, pady=(0, 20))
+"""
+
+[DataSource.options]
+database = "The SQLite file, as a path with `/` between the folders, relative to the application folder. An absolute path, or one with `..`, raises DataSourceError when the source opens."
+table = "The table to show and edit. Its name may use letters, digits and `_` only. Empty shows the rows of a `query` instead."
+query = "A `SELECT` whose rows are shown instead of the whole table. With a `table`, the rows can be edited when `key` is a column of both the table and the query result. Without a table, the rows are read-only."
+params = "The values for the `?` marks of `query`, in order. Only `query` uses them."
+key = "The column that identifies a record. Empty takes the table's single primary key, or the row number when there is no such key. A name that is not a column raises DataSourceError when the source opens."
+active = "True opens the database when the source is made. Without a master window a failure is raised. With one, the failure is shown in a message box once the window is ready, and the source stays closed."
+base_dir = "A folder to look for the database in, before the current folder. None looks only in the current folder, and in the folder of the executable when the program is frozen."
+readonly = "True means nothing can be written. Every edit, insert and delete raises DataSourceError, and the file is opened read-only."
+change = "A function called with no arguments after every change: opening, closing, moving, editing, saving, inserting, deleting and refreshing."
+fields = "A list of dictionaries that describe the columns. Each has a `name`, and may have a `label` (the heading), a `format` (as in the `formats` option of `DBGrid`), `visible` (True or False), `width` in pixels and `readonly` (True or False). A column not in the list keeps its defaults."
+
+[DataSource.members]
+active = "True while the database is open."
+columns = "The column names of the rows, in order, as a list."
+rows = "A copy of the rows as a list of tuples, in the order they are shown."
+count = "The number of rows."
+current = "The index of the current row, or -1 when there are no rows. Setting it moves to that row, as `move_to` does."
+modified = "True while there is an edit that is not posted yet, or a new record that is not inserted yet."
+editable = "True when the rows can be changed: the source has a table and a key, and it is not read-only."
+field_visible = "True when the column `name` is shown. Its field definition decides, and the default is True."
+field_readonly = "True when the column `name` is read-only in its field definition."
+first = "Moves to the first row, posting pending edits first. Returns True when the current row changed."
+prior = "Moves to the previous row, posting pending edits first. Returns True when the current row changed."
+next = "Moves to the next row, posting pending edits first. Returns True when the current row changed."
+last = "Moves to the last row, posting pending edits first. Returns True when the current row changed."
+
+[DBGrid]
+guide = """
+Use a grid to show the rows of a `DataSource` in a table. Call `attach(source)` to connect it. The columns come from the source, and the row that is selected is the current record. A click on a row moves the source to it, and a move of the source selects its row.
+
+With `editable` on, the user double-clicks a cell to change it. Enter stores the change, and Escape drops it. The change is written to the database when the record is posted, unless the record is a new one that `DBNavigator` saves. A refused change is shown in a message box, and the old value comes back.
+
+The grid shows formatted text, but an edit always works on the raw value. Use `on_row_style` to colour a row, for example the late orders, and return the name of a tag defined in `tags`.
+"""
+sample = """
+import sqlite3
+from tkinter import ttk
+from tkraft.runtime import DataSource, DBGrid, DBNavigator
+
+db = sqlite3.connect("shop.db")
+db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, city TEXT, total REAL, paid INTEGER)")
+db.execute("INSERT OR IGNORE INTO orders VALUES (1001, 'Lisbon', 120.5, 1), (1002, 'Leeds', 75, 0), (1003, 'Osaka', 310.25, 0)")
+db.commit()
+db.close()
+
+orders = DataSource(root, "shop.db", "orders", base_dir=".", active=True,
+                    fields=[{"name": "total", "label": "Total", "format": "{:.2f}"},
+                            {"name": "paid", "label": "Paid", "format": "bool(Yes/No)"}])
+bar = DBNavigator(root)
+bar.pack(anchor="w", padx=20, pady=(20, 10))
+grid = DBGrid(root, height=4, editable=True, tags="unpaid:#fde68a")
+grid.pack(fill="both", expand=True, padx=20, pady=(0, 20))
+grid.on_row_style = lambda row: None if row["paid"] else "unpaid"
+bar.attach(orders)
+grid.attach(orders)
+"""
+
+[DBGrid.options]
+editable = "True lets the user change a cell by double-clicking it. Enter stores the text, and Escape cancels."
+columns = "The column names, separated by commas, shown before a source is attached. Empty means the columns of the source."
+formats = "How columns are shown, as `column:format` pairs separated by commas, such as `price:{:.2f}, active:bool`. A `bool` format shows a check mark for a true value, and `bool(Yes/No)` gives other texts."
+tags = "Row tags as `name:background` or `name:background/foreground`, separated by commas or semicolons, such as `low:#ffe0e0`. Name a tag in `on_row_style` to use it."
+options = "Other options of a Tk Treeview, such as `height`."
+
+[DBGrid.members]
+on_row_style = "A function called with a dictionary of the raw values of each row. It returns a tag name from `tags`, or None for no tag. An exception in it is reported, and the row gets no tag."
+
+[DBNavigator]
+guide = """
+Use a navigator as the button bar for a `DataSource`. It has buttons for first, previous, next and last record, a record count, and buttons for insert, delete, save, cancel and refresh. Buttons that do not apply at the moment are disabled. Call `attach(source)` to connect it.
+
+Insert adds a blank record at the end, which the user fills in and saves with the save button. Cancel drops that record. Delete asks Yes or No first, unless `confirm_delete` is False. A database error is shown in a message box.
+"""
+sample = """
+import sqlite3
+from tkinter import ttk
+from tkraft.runtime import DataSource, DBNavigator
+
+db = sqlite3.connect("shop.db")
+db.execute("CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT)")
+db.execute("INSERT OR IGNORE INTO customers VALUES (1, 'Ana Silva', 'Lisbon'), (2, 'Ben Okafor', 'Leeds'), (3, 'Chen Wei', 'Osaka')")
+db.commit()
+db.close()
+
+customers = DataSource(root, "shop.db", "customers", base_dir=".", active=True)
+bar = DBNavigator(root, confirm_delete=True)
+bar.pack(anchor="w", padx=20, pady=20)
+bar.attach(customers)
+"""
+
+[DBNavigator.options]
+confirm_delete = "True asks Yes or No before a record is deleted."
+options = "Other options of a ttk Frame, such as `padding`."
+
+[bind_field]
+guide = """
+Use `bind_field` to show one column of the current record of a `DataSource` in one control, and to write what the user types back to the record. The control shows the value when the record changes, and a change made by the user is an edit of the record. The edit is written when the record is posted, which the `DBNavigator` save button does, and which moving to another record does too.
+
+The kind of control decides what it holds. An Entry, Spinbox or Combobox needs a `tk.StringVar`, and the control must use it through its `textvariable`. A Checkbutton needs a `tk.BooleanVar`. A Text, or a Label that only shows the value, needs no variable. A control with `value`, `watch` and `unwatch` needs no variable either, and a `LookupCombo` or a `DateField` is an example. The function returns the link. It stays alive as long as the control exists.
+"""
+sample = """
+import sqlite3
+import tkinter as tk
+from tkinter import ttk
+from tkraft.runtime import DataSource, DBNavigator, bind_field
+
+db = sqlite3.connect("shop.db")
+db.execute("CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT)")
+db.execute("INSERT OR IGNORE INTO customers VALUES (1, 'Ana Silva', 'Lisbon'), (2, 'Ben Okafor', 'Leeds'), (3, 'Chen Wei', 'Osaka')")
+db.commit()
+db.close()
+
+customers = DataSource(root, "shop.db", "customers", base_dir=".", active=True)
+bar = DBNavigator(root)
+bar.pack(anchor="w", padx=20, pady=(20, 10))
+bar.attach(customers)
+
+name_var = tk.StringVar(root)
+ttk.Label(root, text="Name").pack(anchor="w", padx=20)
+name_entry = ttk.Entry(root, textvariable=name_var, width=30)
+name_entry.pack(anchor="w", padx=20, pady=(0, 20))
+bind_field(name_entry, customers, "name", variable=name_var)
+"""
+
+[bind_field.options]
+widget = "The control that shows the field: an Entry, Spinbox, Combobox, Checkbutton, Text or Label, or another control with `value`, `watch` and `unwatch`, such as a `LookupCombo`. Any other widget raises TypeError."
+source = "The `DataSource` whose current record is shown."
+field = "The column name in the source. A name the source does not have raises DataSourceError when the source is open."
+variable = "The Tk variable of the control: a StringVar for an Entry, Spinbox or Combobox, and a BooleanVar for a Checkbutton. Those controls raise TypeError without one. Other controls do not use it."

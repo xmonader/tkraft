@@ -1,0 +1,40 @@
+[FileDrop]
+guide = """
+Use a file drop area to collect files that the user chooses, such as photos to upload or documents to attach. A click on the area, or Space or Enter while it has the focus, opens the file dialog. Ctrl+V takes file paths from the clipboard, which is what copying files in a file manager puts there. To choose one path for a form, `fields.PickerField` fits better.
+
+Give the accepted kinds of file as `extensions`, such as `["png", "jpg"]`. A file with another ending, a folder or a file that does not exist is left out, and `message` tells why under the title. Read the chosen paths from `files`. `on_files` is called with the whole list after each change, including `clear()` and a new `value`. Tk cannot receive files dragged from a file manager. A program that has a drag-and-drop extension passes the dropped paths to `add()`, which returns the paths it accepted.
+
+Up and Down mark a chosen file, and Delete or Backspace removes the marked one from the list. The file itself stays on disk. With `multiple=False` the area keeps only the last file chosen.
+"""
+sample = """
+import pathlib
+from tkraft.filedrop import FileDrop
+
+pathlib.Path("invoice-042.pdf").write_bytes(b"%PDF-1.4")
+pathlib.Path("invoice-043.pdf").write_bytes(b"%PDF-1.4")
+
+
+def upload(paths: list[str]) -> None:
+    print("to upload:", len(paths))
+
+
+drop = FileDrop(root, "Add the invoices", extensions=["pdf"], on_files=upload)
+drop.pack(padx=20, pady=20)
+
+drop.add(["invoice-042.pdf", "invoice-043.pdf", "notes.txt"])
+print([name.rsplit("/", 1)[-1] for name in drop.files])
+print(drop.message)
+"""
+
+[FileDrop.options]
+text = "The caption shown in the middle of the area."
+extensions = "The kinds of file that are accepted, as a list such as `[\"png\", \"jpg\"]` or a text such as `\"png, jpg\"`. Each one may have a dot or a star in front. Empty accepts any file. A text with a space, a slash, a backslash, or a `*` or `?` after the first character raises `ValueError`."
+multiple = "`True` keeps every file that is chosen. `False` keeps only the last one."
+on_files = "Called with the list of all chosen paths after each change, including `clear()` and a new `value`. Not called when the list stays the same."
+state = "`normal` or `disabled`. A disabled area cannot be clicked, and its files cannot be removed."
+options = "Other options of a Tk canvas, such as `width`."
+
+[FileDrop.members]
+files = "The chosen paths, as absolute paths, in the order they were added. It is read only."
+value = "The chosen paths, as `files` gives them. Setting it replaces the list. A path that is not accepted raises `ValueError`, and the list stays as it was."
+clear = "Removes every chosen file and the message. The files stay on disk. `on_files` is called with an empty list when the list had files."

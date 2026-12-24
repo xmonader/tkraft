@@ -1,0 +1,135 @@
+[SaveDialog]
+guide = """
+Use a save dialog to let the user pick where a file goes and what it is called. The dialog writes nothing. It returns a path object from the pathlib module, and your code writes the file to that path.
+
+Call `execute()`. It returns the path, or None when the user cancels. The file types decide which files the list shows and which extension a typed name gets. The first type is chosen when the window opens. A name without an extension gets the extension of the chosen type. A name that has one keeps it. If the file exists already, the dialog asks before it returns the path.
+
+In the list, Enter or a double click opens a folder, or picks a file as the name and saves it, after asking before a replace. Backspace or Alt+Up goes to the parent folder. A folder typed in the name field is opened. The dialog remembers nothing between runs, so pass `initialdir` when the user should start in the same folder each time.
+
+The dialog is modal, so call it from a button's handler. Check the result for None before you write.
+"""
+sample = """
+import tkinter as tk
+from tkinter import ttk
+from tkraft.sysdialogs import SaveDialog
+
+notes = tk.Text(root, width=48, height=6)
+notes.insert("1.0", "Call the printer about the invoice for Lisbon.")
+notes.pack(padx=20, pady=(20, 10))
+status = ttk.Label(root, text="Not saved yet.")
+status.pack(padx=20)
+
+def save_notes():
+    path = SaveDialog(
+        root,
+        title="Save notes",
+        filetypes=("Text|*.txt", "Markdown|*.md *.markdown"),
+        initialfile="notes",
+    ).execute()
+    if path is None:
+        status.configure(text="Not saved.")
+        return
+    path.write_text(notes.get("1.0", "end-1c"), encoding="utf-8")
+    status.configure(text=f"Saved {path.name}.")
+
+ttk.Button(root, text="Save notes", command=save_notes).pack(padx=20, pady=(10, 20))
+"""
+
+[SaveDialog.options]
+title = "The heading of the window, which is also its title bar. Empty leaves the heading out and the title bar blank."
+filetypes = "The file types offered, as `(label, patterns)` pairs or `\"Label|*.a *.b\"` texts. Each needs a label and at least one pattern. An empty list raises ValueError."
+initialdir = "The folder shown first. Empty means the current folder. A path that is not an existing folder raises ValueError."
+initialfile = "The file name offered, with its extension. The part before the extension is selected, so typing replaces it. Empty leaves the save button disabled until a name is typed."
+
+[SaveDialog.members]
+start_folder = "The folder the window opens in: `initialdir` made absolute, or the current folder. The home folder is used when the current one was deleted."
+execute = "Shows the window and waits. Returns the chosen path as a pathlib `Path`, or None when cancelled. Nothing is written."
+
+[AboutDialog]
+guide = """
+Use an about window to show the name, version, description, copyright, credits and licence of a program. It usually opens from a Help menu. Call `execute()`. The window has no result, so it returns None when closed.
+
+The `website` address is a link. It is opened only when the user follows the link, by `webbrowser.open` or by your `opener` function. Credits and licence each get their own tab, and only when they have text. A long description gets a box with a scroll bar.
+
+A `picture` replaces the icon. It can be a `tk.PhotoImage`, or the path of a PNG or GIF file, and a large picture is made smaller. Without one, the `icon` is drawn. The "Copy name and version" button copies the two to the clipboard.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.sysdialogs import AboutDialog
+
+def show_about():
+    AboutDialog(
+        root,
+        "Ledger",
+        "2.1",
+        description="Keeps invoices and payments for small shops.",
+        copyright="Copyright 2026 Ledger team",
+        credits=["Design: Maria Costa", "Testing: Ben Adeyemi"],
+        licence="Released under the MIT licence.",
+        icon="info",
+    ).execute()
+
+ttk.Button(root, text="About Ledger", command=show_about).pack(padx=20, pady=20)
+"""
+
+[AboutDialog.options]
+name = "The name of the program, shown as the heading. Surrounding spaces are removed. Empty or not text raises ValueError."
+version = "The version, shown as `Version 2.1`. Empty hides the line."
+description = "A text under the version. A long one gets a box that scrolls."
+copyright = "The copyright line under the description. Empty hides it."
+website = "An http, https or mailto address, shown as a link. Any other address raises ValueError. Empty hides the link."
+credits = "The credits: a text, or a list of lines that are joined with new lines. They get a tab of their own. Empty hides the tab."
+licence = "The licence text, on a tab of its own. Empty hides the tab."
+picture = "A `tk.PhotoImage`, or the path of a PNG or GIF file, shown in place of the icon. A file that cannot be read raises ValueError."
+icon = "The icon drawn when there is no picture: a name from `icons.names()`. Empty means `info`. Any other name raises ValueError."
+opener = "A function that takes the address and opens it. It defaults to `webbrowser.open`. When it returns False, the window says that the browser could not be opened."
+title = "The title of the window. Empty means `About` followed by the name."
+
+[AboutDialog.members]
+execute = "Shows the window and waits. Returns None when it is closed."
+
+[PageSetupDialog]
+parts = ["sysdialogs.PageSetup"]
+guide = """
+Use a page setup dialog before printing, so that the user can pick the paper, the direction and the margins. It works with a `sysdialogs.PageSetup`, which holds the values in millimetres. Give the dialog the setup you already have, and it starts from those values.
+
+Call `execute()`. It returns a new `PageSetup`, or None when the user cancels. Give the result to a print layout with `apply`, or read `page_size` to draw a preview yourself. The window shows a preview of the page with dashed margin lines. OK stays disabled while a value is wrong, and the reason is shown under the fields.
+
+The dialog is modal, so call it from a button's handler.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.sysdialogs import PageSetup, PageSetupDialog
+
+status = ttk.Label(root, text="Page: A4, portrait")
+status.pack(padx=20, pady=(20, 10))
+
+def choose_page():
+    setup = PageSetupDialog(root, PageSetup("A4", landscape=True, margins=(15, 15, 15, 15))).execute()
+    if setup is None:
+        return
+    width, height = setup.page_size
+    status.configure(text=f"Page: {setup.paper}, {width:.0f} x {height:.0f} mm")
+
+ttk.Button(root, text="Page setup", command=choose_page).pack(padx=20, pady=(0, 20))
+"""
+
+[PageSetupDialog.options]
+setup = "The values the dialog starts with, as a `sysdialogs.PageSetup`. Empty means A4, portrait, with margins of 20 mm."
+title = "The heading of the window. Empty leaves the heading out."
+
+[PageSetupDialog.members]
+execute = "Shows the window and waits. Returns the new `PageSetup`, or None when cancelled."
+
+[PageSetup]
+about = "Paper, direction and margins for printing, in millimetres. A `PageSetupDialog` starts from one and returns another."
+
+[PageSetup.options]
+paper = "`A4`, `A5`, `Letter`, `Legal` or `Custom`. Any other value raises ValueError."
+landscape = "True for a wide page. The page size is turned when it is True."
+margins = "The left, top, right and bottom margins, as four lengths in millimetres. A negative length raises ValueError, and so do margins that leave no room for the text."
+custom = "The width and the height of a paper of your own, upright, as two lengths in millimetres from 25.4 to 5080. For `Custom`, the width must not be more than the height, and use `landscape` for a wide page. For a named paper it is None."
+
+[PageSetup.members]
+page_size = "The width and the height in millimetres, turned when `landscape` is True."
+apply = "Gives a `print_layout.Document` this paper, direction and margins, and returns that document."

@@ -1,0 +1,54 @@
+[UndoManager]
+guide = """
+Use `UndoManager` when the program makes changes that the user should be able to take back, such as deleting a row, moving an item or editing a text. It does not change the data itself. It keeps two stacks of steps, and each step is a pair of functions: one that takes the change back and one that makes it again.
+
+Create one manager for each window or document. Make the change with `execute`, which runs the function that makes the change and records it. If the change was already made, call `record` with the two functions instead. Use `group` to make several changes one step, for example a paste of three rows. A step that is recorded inside the block of `group` is undone with the others.
+
+Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z work in the whole window, unless a `Text` that has its own undo has the focus. `attach` turns the typing in an `Entry`, a `Spinbox`, a `Combobox` or a `Text` into steps, and the letters typed one after the other become one step. To show the state on a menu or a button, give an `actions.Action` as `undo_action` and `redo_action`: its text reads "Undo Delete Row" and it is disabled when there is nothing to take back.
+
+Surprises: a change made while an undo or a redo runs is not recorded, so a handler that records its changes cannot record its own undo. A step whose undo or redo raises is removed, and the error goes to the normal error handler. A new step clears the redo stack. The attribute `changed` takes a function that is called with the manager after every change of the stacks.
+"""
+sample = """
+import tkinter as tk
+from tkraft import actions, undo
+tasks = ["Buy milk", "Call Maria", "Send the invoice"]
+listing = tk.Listbox(root, height=5, width=30)
+listing.pack(padx=20, pady=(20, 8))
+history = undo.UndoManager(root, limit=50)
+history.undo_action = actions.Action(root, text="Undo")
+def show(manager=None):
+    listing.delete(0, "end")
+    listing.insert("end", *tasks)
+def delete_task():
+    picked = listing.curselection()
+    if picked:
+        index, task = picked[0], tasks[picked[0]]
+        history.execute(f"Delete {task}", do=lambda: tasks.pop(index), undo=lambda: tasks.insert(index, task))
+history.changed = show
+undo_button = tk.Button(root, text="Undo")
+history.undo_action.link_button(undo_button)
+undo_button.pack(padx=20, pady=4)
+tk.Button(root, text="Delete the chosen task", command=delete_task).pack(padx=20, pady=(4, 20))
+show()
+"""
+
+[UndoManager.options]
+name = "A label kept on the manager as `name`. The manager does not use it."
+limit = "The most steps that are kept. The oldest ones are dropped first. It must be a whole number of at least 1."
+merge_ms = "Steps with the same `merge_key` that come within this many milliseconds become one step. `0` merges only steps made at the same moment."
+bind_keys = "Whether Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z are bound on the window of `master`. Set it to `False` when the program calls `undo` and `redo` itself."
+undo_action = "An `actions.Action` whose enabled state and text follow the undo stack. Its `command` is set to `undo` when it has none."
+redo_action = "An `actions.Action` whose enabled state and text follow the redo stack. Its `command` is set to `redo` when it has none."
+attach_to = "A widget whose typing is recorded as steps, as `attach` does. Leave it out and call `attach` later when there is more than one."
+clock = "A function that gives the time in seconds. It decides which steps are close enough to merge. The default is `time.monotonic`."
+
+[UndoManager.members]
+can_undo = "`True` when there is a step to take back."
+can_redo = "`True` when there is a step to make again."
+undo_name = "The name of the step that `undo` takes back, or an empty text when there is none."
+redo_name = "The name of the step that `redo` makes again, or an empty text when there is none."
+clear = "Forgets every step. The changes that were made stay as they are, but nothing can be undone or redone."
+redo = "Makes the last step that was undone again. Returns `False` when there is nothing to redo."
+undo_action = "The `actions.Action` that follows the undo stack, or `None`. Assign an `actions.Action` to set it."
+redo_action = "The `actions.Action` that follows the redo stack, or `None`. Assign an `actions.Action` to set it."
+attach_to = "The first widget whose typing is recorded, or `None`. Assigning a widget does what `attach` does."

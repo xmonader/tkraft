@@ -1,0 +1,33 @@
+[attach]
+guide = """
+Use `theme.attach` once, when the application starts, to give it a look: light or dark colours, the fonts, the spacing and the scale for the display. It works on the window you give. Every window of the same application shares that one theme, and a later call with another window returns the same theme and ignores its `config`.
+
+The `config` dict has these keys. `mode` is `light`, `dark` or `system`, which follows the desktop and is the default. `style` is `modern`, or `win95` and `beos`, which have one look and one appearance each. `colors` maps a token name to `{"light": ..., "dark": ...}`; a token with one colour uses it in both appearances, and a new name adds a token. `fonts` changes the font of `body`, `heading`, `caption` or `mono`, and `spacing` changes `xs`, `sm`, `md`, `lg` or `xl` in pixels. `dpi` set to `False` ignores the scale of the display.
+
+Read a colour with `colour("accent")`, a font with `font("heading")` and a spacing with `space("md")`. Switch the look with `set_mode("dark")` or `toggle()`, and call `on_change(callback)` to repaint what the theme does not reach, such as a plain Tk label. The callback gets `"light"` or `"dark"`.
+
+Surprises: an unknown token name raises `ThemeError`, which is a `ValueError`. In `system` mode the theme checks the desktop every few seconds, so the look follows a change made there. In `win95` and `beos` the mode has no effect.
+"""
+sample = """
+import tkinter as tk
+from tkinter import ttk
+
+from tkraft import theme
+
+app_theme = theme.attach(root, {"mode": "light", "colors": {"accent": {"light": "#0a7d4f", "dark": "#3fd08f"}}})
+title = tk.Label(root, text="Order 1042 is ready", font=app_theme.font("heading"))
+title.pack(padx=20, pady=(20, 8))
+
+
+def paint_title(appearance=None):
+    title.configure(foreground=app_theme.colour("accent"))
+
+
+paint_title()
+app_theme.on_change(paint_title)
+ttk.Button(root, text="Switch light and dark", command=app_theme.toggle).pack(padx=20, pady=(4, 20))
+"""
+
+[attach.options]
+window = "Any widget of the application. The theme belongs to the whole application, so the root window or the first form is the usual choice."
+config = "A dict with the optional keys `mode`, `style`, `colors`, `fonts`, `spacing` and `dpi`, as the guide describes. Leave it out for the built-in look."

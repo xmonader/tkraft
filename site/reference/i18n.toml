@@ -1,0 +1,40 @@
+[Translator]
+guide = """
+Use `Translator` to show a program in more than one language. Write each text your code shows as `tr("Save")`, which returns the text in the language in use, or the original text when no translation exists. A translator edits a plain `.po` file, one `msgid` and `msgstr` pair for each text, with any PO editor or a text editor. A `.po` file is read as it is, so no tool has to compile it. `set_language("de")` switches every open window at once.
+
+Put one catalog for each language in `folder`: `de.po`, `de.mo` (compiled), or `de/LC_MESSAGES/app.mo`. The codes are like `de`, `pt_BR` or `zh-Hant`, and a code never names a path. `available()` lists the languages that have a catalog. Plurals are written with `trn("%d file", "%d files", count) % count`. A text that the program sets later is translated the next time the language changes, so call `tr` where you set it to make it right at once.
+
+Set `language_changed` to a function that takes `(translator, code)`. It is called after each switch, with the code in use. The code is an empty text when no catalog was found and the system language was chosen.
+
+Surprises: the translator relabels window titles, labels, buttons, menus, notebook tabs, tree headings and tooltips. It does not relabel the text of an `Entry` or a `Text`. Each original text is remembered, so going back to a language starts from the original. A catalog that cannot be read is skipped and listed in `problems`, and the program keeps showing the original text. In a right to left language, the windows are mirrored, and a widget with an anchor other than the top left corner is left where it is and listed in `rtl_skipped`. After a window opens in such a language, call `apply(window)`.
+"""
+sample = """
+import os
+import tkinter as tk
+from tkraft.i18n import Translator
+
+os.makedirs("locale", exist_ok=True)
+with open("locale/de.po", "w", encoding="utf-8") as catalog:
+    catalog.write('msgid "Save"\\nmsgstr "Speichern"\\n\\nmsgid "Cancel"\\nmsgstr "Abbrechen"\\n')
+
+save = tk.Button(root, text="Save")
+save.pack(padx=20, pady=(20, 4))
+cancel = tk.Button(root, text="Cancel")
+cancel.pack(padx=20, pady=(4, 20))
+
+lang = Translator(root, folder="locale")
+lang.set_language("de")
+print(lang.language, save.cget("text"))  # de Speichern
+"""
+
+[Translator.options]
+name = "A name for this translator. The translation does not use it."
+folder = "The folder with the catalogs: `<code>.po`, `<code>.mo` or `<code>/LC_MESSAGES/<domain>.mo`. A relative folder is taken from `base_dir`."
+domain = "The name of the catalog in the classic layout, such as `app` for `app.mo`. It may contain letters, digits, `_`, `-` and `.`. Any other value raises `ValueError`."
+language = "The language that `start()` chooses, such as `de` or `pt_BR`. Empty means the language of the system. A value that is not a code raises `ValueError`."
+rtl = "`auto` mirrors the windows for a right to left language such as Arabic or Hebrew, `on` always mirrors them and `off` never does. Any other value raises `ValueError`."
+base_dir = "The folder that a relative `folder` is taken from. Empty means the current folder. An absolute `folder` ignores it."
+
+[Translator.members]
+language = "The code of the language in use, such as `de`. When no catalog matches, it is the code that was asked for, or an empty text when the system language was chosen."
+is_rtl = "`True` when the windows are mirrored for a right to left language."

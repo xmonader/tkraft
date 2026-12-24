@@ -1,0 +1,52 @@
+[Action]
+guide = """
+Use an `Action` when one command appears in several places: a menu item, a toolbar button, a button in the window and a shortcut key. The action keeps the caption, the enabled state and the checked state in one place. Each control that is linked to it follows the action, so a change made once is seen everywhere.
+
+Create the action with the window as `master`, set `command` to a function that takes no arguments, and link the controls with `link_button`, `link_menu` or `link_tool`. A click, a menu choice or the shortcut then runs `command`. A disabled action does not run, from a control or from its shortcut. Setting `enabled`, `checked`, `text`, `image`, `tooltip` or `shortcut` updates every linked control at once.
+
+A `&` in the text marks the letter that is underlined as a mnemonic, and `&&` stands for a real `&`. When the text, the image or the tooltip of the action is empty, the linked control keeps its own.
+
+Set `checkable=True` for a command that is switched on and off. Each run flips `checked` before `command` runs, so `command` reads `action.checked` to see the new state. Surprises: linking replaces the control's own command, and a shortcut is added to the window without removing another binding of that key. Setting `shortcut` to another key stops the old one at once.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft import actions
+
+note = tk.Text(root, height=6, width=40)
+note.pack(padx=20, pady=(20, 8))
+save = actions.Action(root, text="&Save", shortcut="<Control-s>", tooltip="Save the note (Ctrl+S)", enabled=False)
+saved = []
+def save_note():
+    saved.append(note.get("1.0", "end-1c"))
+    save.enabled = False
+save.command = save_note
+note.bind("<KeyRelease>", lambda event: setattr(save, "enabled", True))
+bar = tk.Menu(root)
+file_menu = tk.Menu(bar, tearoff=False)
+bar.add_cascade(label="File", menu=file_menu)
+file_menu.add_command(label="Save")
+save.link_menu(file_menu, 0)
+root.configure(menu=bar)
+button = tk.Button(root, text="Save")
+save.link_button(button)
+button.pack(padx=20, pady=(4, 20))
+"""
+
+[Action.options]
+text = "The caption, with an `&` before the letter that is underlined. Empty leaves the control its own caption."
+shortcut = "A key sequence such as `<Control-s>` that runs the action in the window of `master`. Empty for none."
+image = "A picture, or the name of an icon, that linked controls show. Empty leaves the control its own picture."
+tooltip = "The text that a linked button or tool shows when the pointer rests on it. Empty leaves the control its own."
+enabled = "`True` when the action runs. `False` disables every linked control and stops the action from running."
+checkable = "`True` for a command that is switched on and off. Each run flips `checked` before `command` runs."
+checked = "The starting state. It is shown by check menu items and toggle tools, and by pressed buttons of a checkable action."
+
+[Action.members]
+text = "The caption. Setting it changes every linked control, and `&` marks the underlined letter as in the option."
+image = "The picture or icon name. Setting it changes every linked control. Empty gives each control its own picture back."
+tooltip = "The tooltip text of every linked control. Empty gives each control its own tooltip back."
+enabled = "`True` while the action runs. Setting it enables or disables every linked control."
+checked = "`True` while a checkable action is switched on. Setting it updates the linked controls."
+shortcut = "The key sequence of the action. Setting another one replaces it: the old key does nothing from then on."
+command = "The function that runs with no arguments when the action is invoked, from a control or a shortcut. For a checkable action `checked` has already changed. `None` runs nothing."

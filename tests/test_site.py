@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import gc
 import importlib
 import importlib.util
 import json
 import pkgutil
+import re
+import sys
 import tkinter as tk
 from html.parser import HTMLParser
 from pathlib import Path
@@ -22,6 +25,7 @@ SITE = ROOT / "site"
 
 
 def load_builder() -> ModuleType:
+    sys.path.insert(0, str(ROOT / "scripts"))
     spec = importlib.util.spec_from_file_location("build_site", ROOT / "scripts" / "build_site.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -63,11 +67,12 @@ class Page(HTMLParser):
 
 
 PAGES = {name: Page(text) for name, text in BUILDER.pages().items()}
+gc.freeze()  # the parsed source stays in memory: tk_root collects after each test and need not walk it every time
 SAMPLES = [pytest.param(sample, id=f"{name}-{number}") for name, page in PAGES.items() for number, sample in enumerate(page.samples)]
 
 
 @pytest.mark.parametrize("sample", SAMPLES)
-def test_a_code_sample_runs(sample: str, tk_root: tk.Tk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_code_sample_runs(sample: str, tk_root: tk.Tk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     errors: list[Any] = []
     monkeypatch.chdir(tmp_path)
     for name in ("XDG_CONFIG_HOME", "APPDATA", "HOME"):  # a sample that saves settings must not touch those of the user
@@ -83,6 +88,9 @@ def test_a_code_sample_runs(sample: str, tk_root: tk.Tk, tmp_path: Path, monkeyp
     tk_root.deiconify()
     tk_root.update()
     assert errors == [] and tk_root.winfo_children()
+    printed = capsys.readouterr().out.splitlines()
+    promised = re.findall(r"^\s*print\(.*\)  # (.+)$", sample, re.M)
+    assert [line for line in promised if line not in printed] == [], f"a comment gives another output than {printed}"
 
 
 @pytest.mark.parametrize("name", PAGES)
@@ -103,6 +111,7 @@ def test_every_link_and_picture_of_a_page_is_there(name: str) -> None:
 def test_every_page_is_in_a_menu_and_every_component_page_has_a_sample() -> None:
     menu = set(PAGES["components.html"].links)
     assert not set(PAGES) - menu
+    assert [name for name in index_entries() if f"{name}.html" not in PAGES] == []
     assert [page for page in BUILDER.COMPONENTS if not PAGES[f"{page}.html"].samples] == []
     assert {path.stem for path in (SITE / "pages").glob("*.html")} == set(BUILDER.COMPONENTS) | set(BUILDER.OTHERS), "a page that no menu names"
 
@@ -111,8 +120,24 @@ def test_the_search_leads_to_every_component() -> None:
     found = json.loads(BUILDER.search_data().removeprefix("window.COMPONENTS = ").rstrip().removesuffix(";"))
     assert [name for name, *_ in found] == index_entries()
     for name, about, link, _title in found:
-        page, _, part = link.partition("#")
-        assert about and part == name and name in PAGES[page].ids and link in PAGES["components.html"].links
+        assert about and link == f"{name}.html" and link in PAGES and link in PAGES["components.html"].links
+
+
+def test_every_text_of_the_reference_reaches_a_page() -> None:
+    api, names = BUILDER.api, index_entries()
+    shown = {*names, *(part for name in names for part in api.parts_of(name))}
+    shown |= {item.owner for name in shown for item in api.component(name).members}  # what a component has from a class it is made from
+    written = {f"{path.stem}.{short}" for path in (SITE / "reference").glob("*.toml") for short in api.texts(path.stem)}
+    assert written - shown == set()
+
+
+@pytest.mark.parametrize("module", sorted({name.partition(".")[0] for name in BUILDER.entries()} | {path.stem for path in (SITE / "reference").glob("*.toml")}))
+def test_the_reference_describes_what_the_source_has_and_nothing_else(module: str) -> None:
+    api = BUILDER.api
+    names = [name for name in index_entries() if name.partition(".")[0] == module]
+    assert [line for name in names for line in api.missing(name)] == []
+    assert api.surplus(module) == []
+    assert [name for name in names if not (api.text_for(name).get("guide") and api.text_for(name).get("sample"))] == []
 
 
 def test_the_size_of_a_picture_is_the_one_in_its_file() -> None:
@@ -126,7 +151,7 @@ def test_the_website_is_built_again_over_an_old_one_but_never_over_other_files(t
     out = tmp_path / "site"
     for _time in range(2):
         assert BUILDER.build(out, "https://github.com/someone/kit") == len(PAGES)
-    text = (out / "grid.html").read_text(encoding="utf-8")
+    text = (out / "grid.DataGrid.html").read_text(encoding="utf-8")
     assert "__REPOSITORY__" not in text and "https://github.com/someone/kit/blob/HEAD/src/tkraft/grid.py" in text
     assert (out / "search.js").is_file() and (out / "style.css").is_file() and not (out / "pages").exists()
     kept = tmp_path / "work"

@@ -1,0 +1,94 @@
+[LookupCombo]
+guide = """
+Use a `LookupCombo` when the user picks a name from a list, but the program must store an id: a customer on an order, for example. The box shows the names and `value` holds the id of the name that is shown. `value` is `None` when nothing is chosen.
+
+The list comes from a model, such as a `model.TableModel`, a `table.MemoryTable` or a database query. `key` names the column that holds the id, and `text` names the column that is shown. Without `text` the second column is shown, and without `key` the first column holds the ids. Two rows with the same name are told apart by their id, so the second "John" is shown as "John (7)".
+
+Set `value` to choose an id, such as `customer.value = 2`, and read the name that is shown with `label`. Setting an id that is not in a non-empty list raises `ValueError`. `hold_value(id)` shows an id that the list does not have yet, and its name appears when the list gets it.
+
+When the model changes, the chosen id stays selected while its row is still there. Otherwise the box empties, but the id is remembered, so the name comes back if a later list holds it again. `reloading` is `True` while the box is following its model, which is not a choice of the user. Because `value` is an id or `None`, the control works with `bind` and `validate` like any other value control.
+
+Surprises: `strict` is on by default, so text that is typed and is not in the list is refused when the user leaves the box. Setting `strict=False` keeps such text, but then `value` is `None`, because there is no id for it.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.lookup import LookupCombo
+from tkraft.model import TableModel
+
+customers = TableModel(
+    [{"key": "id"}, {"key": "name", "heading": "Name"}],
+    [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bob"}, {"id": 3, "name": "John"}, {"id": 7, "name": "John"}],
+)
+
+order_for = LookupCombo(root, model=customers, key="id", text="name", width=24)
+order_for.pack(padx=20, pady=(20, 5))
+order_for.value = 2
+
+def ship():
+    print(order_for.label, order_for.value)
+
+tk.Button(root, text="Ship", command=ship).pack(padx=20, pady=(5, 20))
+"""
+
+[LookupCombo.options]
+model = "The model whose rows make the list: a `model.TableModel`, a `table.MemoryTable` or a query. `None` means an empty list."
+key = "The column whose value is the id. The first column when empty."
+text = "The column whose text is shown. The second column when empty, or the id column when the model has only one column."
+options = "Other options of the combo box, such as `width`. `strict=False` lets the user keep text that is not in the list."
+
+[LookupCombo.members]
+value = "The id of the name that is shown, or `None` when nothing is chosen. Setting it shows the name of that id. It raises `ValueError` for an id that is not in a non-empty list."
+
+[ImageBox]
+guide = """
+Use an `ImageBox` to show a picture from a file in a form, such as a photo of a product or a logo. Its `value` is the path of the file. PNG, GIF and PPM files load with Tk alone. JPEG and WebP files need the Pillow package, and without it the box shows the reason in `error`.
+
+A file that cannot be read shows `missing_text`, which is `"(no image)"` by default. Relative paths are looked up in `base_dir`. Set `max_width` and `max_height` to limit the size, and `fit` to decide how the picture fills the box: `contain` keeps the whole picture visible, `cover` fills the box and cuts the edges, and `stretch` changes the proportions.
+
+While there is no picture, the box can show an icon from the `icons` module, given as `icon`, in `icon_color`. Set `on_change` to get the new path after each change, or use `watch` to add a callback that is called without arguments.
+
+Surprises: `value` is the path, not the picture, so a program that wants the picture must open the file itself.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.lookup import ImageBox
+
+green = tk.PhotoImage(master=root, width=120, height=80)
+green.put("#2e7d32", to=(0, 0, 120, 80))
+green.write("green.png", format="png")
+
+blue = tk.PhotoImage(master=root, width=120, height=80)
+blue.put("#1565c0", to=(0, 0, 120, 80))
+blue.write("blue.png", format="png")
+
+photo = ImageBox(root, max_width=120, max_height=80, fit="contain", missing_text="No picture")
+photo.pack(padx=20, pady=(20, 5))
+photo.value = "green.png"
+
+def swap():
+    photo.value = "blue.png" if photo.value == "green.png" else "green.png"
+
+tk.Button(root, text="Swap picture", command=swap).pack(padx=20, pady=(5, 20))
+"""
+
+[ImageBox.options]
+value = "The path of the picture file. An empty text shows nothing."
+max_width = "The largest width of the picture in pixels, at least 1."
+max_height = "The largest height of the picture in pixels, at least 1."
+missing_text = "The text shown when the file cannot be read."
+base_dir = "The folder that a relative path is looked up in. Empty means the working folder."
+fit = "How the picture fills the box: `none`, `stretch`, `contain`, `cover`, `centre` or `tile`. Empty keeps the picture scaled down to `max_width` and `max_height`."
+icon = "The name of an icon from the `icons` module, shown while there is no picture."
+icon_size = "The size of the icon in pixels."
+icon_color = "The colour of the icon. Empty means the foreground colour of the theme."
+options = "Other options of a Tk label. A `background` or `foreground` you set yourself is kept when the theme changes."
+
+[ImageBox.members]
+watch = "Adds a callback that is called without arguments after each change of `value`."
+unwatch = "Removes a callback added with `watch`."
+value = "The path of the picture file. Setting it loads the file and calls the callbacks and `on_change`."
+enabled = "`True` when the box is not disabled."
+set_enabled = "Enables or disables the box. A disabled box is drawn with the disabled background."
+on_change = "The handler, or `None`. It is called with the new path after each change of `value`."

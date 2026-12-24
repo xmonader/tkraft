@@ -1,0 +1,43 @@
+[Settings]
+guide = """
+Use `Settings` to keep values the user chooses, such as a font size or the last files opened, from one run of the program to the next. The values are saved in a JSON file in the user's configuration folder. A table of rows that a user edits and saves later is a job for a database or a file the user picks, not for settings.
+
+Declare each value in `keys` with a name, a type (`text`, `int`, `float`, `bool` or `json`) and a default. A value that has never been changed is the default. Read a value with `store["font_size"]` or `store.get("font_size")`, and write it with `store["font_size"] = 14`. A value of the wrong type raises `SettingsError`, and an unknown name raises `KeyError`.
+
+The class also keeps the position and size of the main window, and puts them back at the next start. Set `remember_window=False` to turn that off. A change to a value is saved about half a second later, and the file is written again when the window closes. Set `changed` to a function that takes `(settings, key, value)` to react to every change, whether the program or the user made it. `loaded` runs once the file has been read.
+
+Surprises: a list or dict returned by `get` is the stored object itself, so an in-place change is not seen as a change. Assign the list or dict back to the key to save it. A file that is not valid JSON is kept as `settings.json.bad`, the defaults are used, and the reason is listed in `problems`. Keys the program does not know are kept in the file, so an older program does not delete the settings of a newer one.
+"""
+sample = """
+import tkinter as tk
+from tkraft.settings import Settings
+
+size_label = tk.Label(root, text="")
+size_label.pack(padx=20, pady=20)
+
+def show(settings, key, value):
+    size_label.config(text=f"{key} is now {value}")
+
+store = Settings(root, app_name="Notes", folder=".", remember_window=False, keys=[
+    {"name": "font_size", "type": "int", "default": 12},
+    {"name": "theme", "type": "text", "default": "light"},
+    {"name": "recent", "type": "json", "default": []},
+])
+store.changed = show
+store["font_size"] = 14
+store["recent"] = ["Lisbon.txt", "orders.csv"]
+print(store["font_size"], store["theme"])  # 14 light
+"""
+
+[Settings.options]
+name = "A name for this object in the program. The settings file does not use it."
+app_name = "The folder name for this program under the configuration folder, such as `Notes`. Empty means the title of the window, or `app` when the title is empty too."
+keys = "The settings the program has: a list of dicts with `name`, `type` (`text`, `int`, `float`, `bool` or `json`) and `default`. A name must be a Python name, and `window` is reserved. A default that does not fit its type raises `SettingsError`."
+remember_window = "Whether the position, size and maximised state of the window are saved and put back at the next start. With `False` the window is not moved by the settings."
+folder = "The folder that holds `settings.json`. Empty means the per-user configuration folder for `app_name`."
+autosave = "Whether a change is written about half a second later, and whether the file is written when the window closes. With `False` the program calls `save()` itself."
+
+[Settings.members]
+get = "Returns the value of a key. An unknown key raises `KeyError`. The same as `settings[key]`."
+set = "Sets a key after checking its type. A value of the wrong type raises `SettingsError`. Setting the same value again does nothing."
+to_dict = "Returns every value, the saved window state and the keys the program does not know, as one dict that can be written as JSON."

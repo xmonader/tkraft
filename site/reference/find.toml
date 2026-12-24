@@ -1,0 +1,42 @@
+[FindReplace]
+guide = """
+Use `FindReplace` to let the user search a `Text` or a `CodeEditor` of your program, with a find window that opens on Ctrl+F or Ctrl+H. Give the widget to search as `attach_to`. The keys Ctrl+F, Ctrl+H, F3 and Shift+F3 work in the window of the program. The same actions are also methods, so that a button or a menu can call them.
+
+Set the text to look for in `query`, and the text that replaces it in `replacement`. `find_next()` and `find_previous()` select the next or the previous match, and return `False` when there is none. `replace()` replaces the selected match, and `replace_all()` replaces every match and returns how many it replaced. Each action writes its result to `status`, for example `Not found.` or `2 replaced.`. `show(replace=True)` opens the window with the replace row.
+
+Options `match_case`, `whole_word`, `regex` and `wrap` change how a match is found. A regular expression uses Python's syntax. A bad expression or an empty query is reported in `status`, and nothing changes. A match of zero length, such as `^`, is skipped. A read-only text is searched, but never changed. Use the methods from the program's thread only, since the component is built for the Tk thread.
+"""
+sample = """
+import tkinter as tk
+from tkraft import find
+
+notes = tk.Text(root, height=6, width=50)
+notes.pack(fill="both", expand=True, padx=16, pady=16)
+notes.insert("1.0", "Colour the header.\\nThe colour of the sky.\\n")
+
+finder = find.FindReplace(root, attach_to=notes)
+finder.query = "colour"
+finder.replacement = "color"
+print(finder.find_next())  # True
+print(finder.replace_all())  # 2
+print(finder.status)  # 2 replaced.
+"""
+parts = []
+
+[FindReplace.options]
+name = "A name for your own use. The component does not read it."
+match_case = "`True` finds only the text with the same capital letters as the query."
+whole_word = "`True` finds the query only as a whole word, and not inside a longer word."
+regex = "`True` reads the query as a Python regular expression. In the replacement, `\\1` and `\\g<name>` stand for a group of the match."
+wrap = "`True` goes on from the start of the text when no match is found after the cursor, and from the end when searching backwards."
+bind_keys = "`True` binds Ctrl+F, Ctrl+H, F3 and Shift+F3 in the window that holds the component, so that they open the find window or find the next match."
+attach_to = "The `Text` or the `CodeEditor` to search. Another kind of object raises `TypeError`. Without it the actions report that there is no text."
+undo = "An `undo.UndoManager` that follows the searched text. Then `replace_all` is recorded as one step that it can take back."
+
+[FindReplace.members]
+attach_to = "The text being searched. Setting it moves the key bindings to the new text."
+undo = "The `undo.UndoManager` that records each `replace_all` as one step, or `None`."
+replacement = "The text that replaces each match. Setting it changes what `replace` and `replace_all` write."
+find_previous = "Selects the previous match, the same as `find_next(False)`. Returns `False` when there is no match."
+replace_all = "Replaces every match in the attached text as one undo step, and returns how many were replaced. A read-only text is not changed."
+close = "Closes the find window. The query and the replacement are kept."

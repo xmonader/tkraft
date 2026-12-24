@@ -1,0 +1,36 @@
+[Dispatcher]
+guide = """
+A `Dispatcher` is the one queue between the threads of a program and the thread that runs the window (the Tk thread). Tk may be used from that thread only. Most programs do not need it: `tasks.BackgroundTask` and `schedule.Scheduler` already use it. Use `Dispatcher` directly when your own thread, such as a socket reader or a file watcher, must update a widget.
+
+Get the dispatcher of a window with `Dispatcher.of(root)`, and call it from the main thread before any worker starts. Then `post(fn, *args)` queues `fn` for the Tk thread and returns at once. It returns False when the application is closing, and the work is dropped. `call(fn, *args)` also queues `fn`, but waits for its result on the worker and returns it. A call made on the Tk thread runs at once. Use `post_latest(key, fn, *args)` when the worker sends many updates: only the newest update under the same key that has not run yet is kept.
+
+Work runs in the order it was posted. An exception in posted work goes to the same error path as an exception in a button handler, so it is shown or logged, not lost. Nothing is called back, so there are no handlers to set.
+
+Surprises: `Dispatcher.of` raises `RuntimeError` when its first call comes from a thread other than the main thread. `call` raises `UiClosed` when the window closes first, and `TimeoutError` when `timeout` runs out, and in both cases the function does not run later. Anything that a worker sends to a widget must go through `post` or `call`, because a widget touched from another thread can crash or freeze Tk.
+"""
+sample = """
+import threading
+import tkinter as tk
+from tkraft.thread import Dispatcher
+
+CITIES = ["Lisbon", "Oslo", "Kyoto", "Nairobi", "Lima", "Hanoi"]
+
+answer = tk.Label(root, text="Counting ...")
+answer.pack(padx=20, pady=20)
+ui = Dispatcher.of(root)
+
+def count_letters():
+    letters = sum(len(name) for name in CITIES)
+    ui.post(answer.config, text=f"{letters} letters in {len(CITIES)} cities")
+
+threading.Thread(target=count_letters, daemon=True).start()
+"""
+
+[Dispatcher.options]
+root = "The root window of the application. The dispatcher runs its queue through the window's `after` timer and reports errors to it."
+tick_ms = "How often, in milliseconds, the Tk thread takes the next batch of queued work. Smaller values answer faster and use more processor time."
+
+[Dispatcher.members]
+closed = "`True` once the application is closing. From then on `post` returns False and `call` raises `UiClosed`."
+on_ui_thread = "`True` when the call is made on the Tk thread. Check it before a widget is touched from code that may run in another thread."
+remove_close_hook = "Removes a hook that `on_close` added. A hook that is not in the list is ignored."

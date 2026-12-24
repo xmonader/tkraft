@@ -1,0 +1,171 @@
+[LabeledEntry]
+guide = """
+Use a labeled entry for a line of text in a form. It can show an icon, a prefix such as a currency sign, a suffix such as a unit, and a cross button that empties it. For a number, use `fields.NumberEntry`. For a password, use `entries.PasswordEntry`.
+
+`value` is the text, and `on_change` receives the text after each change. The field also has `get`, `insert` and `delete`, which work as they do on a `tk.Entry`. `placeholder` shows a grey hint while the field is empty. `input_mask` makes the user type into a fixed shape, such as a telephone number.
+
+Use `state="readonly"` to show a text that the user can select and copy but not change. The field is drawn with its own box, and `width` counts characters, as in a Tk entry.
+"""
+sample = """
+from tkraft.fields import LabeledEntry
+
+city = LabeledEntry(root, placeholder="City", icon="search", width=24)
+city.pack(padx=20, pady=20)
+city.on_change = lambda text: print("typed:", text)
+
+city.value = "Porto"
+print(city.get())
+"""
+
+[LabeledEntry.options]
+text = "The text that the field starts with."
+prefix = "A text shown before the entry, such as a currency sign. Empty for none."
+suffix = "A text shown after the entry, such as a unit. Empty for none."
+placeholder = "The grey hint shown while the field is empty. Empty for none."
+clear_button = "`True` shows the cross button that empties the field. The button shows only when the field has text and is `normal`."
+input_mask = "A mask such as `(###) ###-####`, as `input.attach_mask` reads it. Empty for no mask."
+show = "The character shown in place of each typed character, such as `*`. Empty shows the text."
+justify = "Where the text sits in the entry: `left`, `center` or `right`."
+state = "`normal`, `readonly` (shown, but not changed by the user) or `disabled`."
+icon = "The name of an icon from `icons.names()` shown before the text. Empty for none. Any other name raises `ValueError`."
+options = "Other settings of the field box, such as `width`, which counts characters."
+
+[LabeledEntry.members]
+value = "The text in the field. Setting it replaces the text and calls `on_change`."
+
+[NumberEntry]
+guide = """
+Use a number field for an amount, a count or a measure in a form. `value` is an `int` in `integer` mode, a `Decimal` in the other modes, and `None` when the field is empty or holds text that is not a number. A field with text that is not a number, or a number outside `minimum` and `maximum`, shows a red outline once the focus has left it.
+
+Typing accepts only the characters of a number. When the focus leaves the field, the number is shown with `decimals` places, with thousands separators and the `symbol` in `currency` mode. When the focus returns, the plain number is shown and selected. The typing rules are those of `input.attach_number`, which the field uses.
+
+Set `value` to show a number from code. Read `value` in `on_change` to get the number after each change.
+"""
+sample = """
+from tkraft.fields import NumberEntry
+
+price = NumberEntry(root, mode="currency", value=19.5, minimum=0, maximum=500, width=12)
+price.pack(padx=20, pady=20)
+price.on_change = lambda number: print("price:", number)
+
+price.value = 42
+print(price.value)
+"""
+
+[NumberEntry.options]
+mode = "`integer`, `decimal`, `currency` or `percent`, as in `input.attach_number`. The default is `decimal`."
+value = "The number that the field starts with. Empty for an empty field."
+minimum = "The lowest number allowed. A smaller number is shown with a red outline. Empty for no lower limit."
+maximum = "The highest number allowed. A larger number is shown with a red outline. Empty for no upper limit."
+decimals = "How many decimal places the number is shown with when the focus leaves the field, from 0 to 12."
+thousands = "`True` adds thousands separators to the shown number. `currency` mode always does."
+symbol = "The currency sign shown in `currency` mode. It is `$` by default."
+placeholder = "The grey hint shown while the field is empty. Empty for none."
+justify = "Where the number sits in the entry: `left`, `center` or `right`. The default is `right`."
+state = "`normal`, `readonly` or `disabled`."
+options = "Other settings of the field box, such as `width`, which counts characters."
+
+[ShortcutEntry]
+guide = """
+Use a shortcut entry to let the user choose a keyboard shortcut, such as Ctrl+S, for a setting. The field records the keys that the user presses, and shows them, such as `Ctrl+Shift+S`. Text typed on the keyboard, pasting and the right-click menu are refused, so only key combinations are recorded.
+
+Backspace or Delete alone clears the shortcut, and so does the cross button. A letter or a digit needs Ctrl or Alt, because a plain letter is text and not a shortcut. Tab still moves to the next control.
+
+`value` is the shortcut as text, and `sequence` is the same shortcut as a Tk key sequence, such as `<Control-Shift-S>`, that `bind` takes.
+"""
+sample = """
+from tkraft.fields import ShortcutEntry
+
+save_key = ShortcutEntry(root, value="Ctrl+S", width=20)
+save_key.pack(padx=20, pady=20)
+save_key.on_change = lambda text: print("shortcut:", text)
+print(save_key.sequence)
+
+save_key.value = "<Control-Shift-S>"
+"""
+
+[ShortcutEntry.options]
+value = "The shortcut that the field starts with, such as `Ctrl+S`, or a Tk key sequence such as `<Control-S>`. Other text raises `ValueError`."
+placeholder = "The grey hint shown while no shortcut is set."
+state = "`normal`, `readonly` or `disabled`."
+options = "Other settings of the field box, such as `width`, which counts characters."
+
+[PickerField]
+guide = """
+Use a picker field when the user chooses a file, a folder, a colour or a font in the dialog of the system. The answer is shown in the entry. The button opens the dialog again, and so do F4 and Alt+Down. Set `mode` to the kind of answer: `file` for an existing file, `save` for a new file name, `folder`, `color` or `font`.
+
+`value` is the answer as text: a path, a colour such as `#1f6feb`, or a font such as `Helvetica 12 bold`. Setting `value` changes the field without a dialog. A cancelled dialog leaves the value as it was.
+
+`file_types` sets the choices of the file dialog in the form `Python|*.py;Text|*.txt *.md`. Without it every file can be chosen. A part without patterns raises `ValueError`.
+"""
+sample = """
+from tkraft.fields import PickerField
+
+export_dir = PickerField(root, mode="folder", value="/srv/reports/2026", title="Where to save the reports", width=40)
+export_dir.pack(padx=20, pady=20)
+export_dir.on_change = lambda path: print("folder:", path)
+
+export_dir.value = "/srv/reports/archive"
+print(export_dir.value)
+"""
+
+[PickerField.options]
+mode = "What the dialog asks for: `file`, `save`, `folder`, `color` or `font`. Other values raise `ValueError`."
+value = "The answer that the field starts with, as text."
+placeholder = "The grey hint shown while the field is empty. Empty for none."
+title = "The title of the dialog. Empty uses the title of the system."
+file_types = "The file kinds of the dialog, in the form `Python|*.py;Text|*.txt *.md`. Empty allows every file. Used only for `file` and `save`."
+button_text = "The caption of the button. Empty uses `Browse` for the file and folder modes, and `Choose` for the others."
+state = "`normal`, `readonly` or `disabled`. The button is off in every state except `normal`."
+options = "Other settings of the field box, such as `width`, which counts characters."
+
+[PickerField.members]
+value = "The answer as text. Setting it changes the field without a dialog."
+
+[RadioGroup]
+guide = """
+Use a radio group when the user chooses exactly one item out of a short list, and every item should be visible at once. For a long list, use a combo box instead.
+
+`value` is the chosen item as text, or an empty text when none is chosen. Give the starting choice as `value` and the items as `items`. Setting `value` to a text that is not one of the items raises `ValueError`. `on_change` receives the new text when the user or the program changes the choice.
+
+The group is one stop for the Tab key: Tab goes to the chosen item, or to the last one used. The arrow keys move the choice to the next or the previous item.
+"""
+sample = """
+from tkraft.fields import RadioGroup
+
+shipping = RadioGroup(root, value="Standard", items=["Standard", "Express", "Pickup"])
+shipping.pack(padx=20, pady=20, anchor="w")
+shipping.on_change = lambda choice: print("shipping:", choice)
+
+shipping.value = "Express"
+print(shipping.value)
+"""
+
+[RadioGroup.options]
+value = "The item that starts chosen, as text. Empty for none. It must be one of the `items`."
+options = "The other settings of the group: `items` (the choices, in order, all different), `orientation` (`vertical` or `horizontal`), `columns` (from 1 to 50), `state` (`normal` or `disabled`), and the look options `foreground`, `font`, `background`, `relief` and `borderwidth`."
+
+[CheckGroup]
+guide = """
+Use a check group when the user may choose any number of items from a list, such as the extras of an order. `value` is the list of chosen items, in the order of `items`, and it is empty when nothing is chosen. Give the starting choice as `value` and the items as `items`. A value with an item that is not in the list raises `ValueError`. `on_change` receives the new list after each change.
+
+The group is one stop for the Tab key, at the item that had the focus last. The arrow keys move between the items, and Space checks or unchecks the item with the focus. Use `fields.RadioGroup` when only one item may be chosen.
+"""
+sample = """
+from tkraft.fields import CheckGroup
+
+extras = CheckGroup(root, value=["Gift wrap"], items=["Gift wrap", "Insurance", "Signature"])
+extras.pack(padx=20, pady=20, anchor="w")
+extras.on_change = lambda chosen: print("extras:", chosen)
+
+extras.value = ["Insurance", "Signature"]
+print(extras.value)
+"""
+
+[CheckGroup.options]
+value = "The items that start checked. Each must be one of the `items`."
+options = "The other settings of the group: `items` (the choices, in order, all different), `orientation` (`vertical` or `horizontal`), `columns` (from 1 to 50), `state` (`normal` or `disabled`), and the look options `foreground`, `font`, `background`, `relief` and `borderwidth`."
+
+[_Group.members]
+items = "The choices, in order. Setting it replaces them. A choice that is still one of the new items stays chosen, and `on_change` runs if the value changes. Duplicate items raise `ValueError`."
+focus_set = "Gives the keyboard focus to the item that the Tab key stops at."

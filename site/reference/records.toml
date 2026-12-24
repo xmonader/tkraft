@@ -1,0 +1,60 @@
+[RecordSet]
+guide = """
+A `RecordSet` holds rows and one current row, the one that a form shows. A program uses it through a subclass that stores the rows, such as `table.MemoryTable` for rows in a CSV or JSON file. Use `RecordSet` directly when the form works on rows from somewhere else, such as a database: the subclass then overrides `_write` to store a change in that database.
+
+The current row is `current`, counted from 0, and it changes with `select`, `first`, `last`, `next` and `prior`. `record` is the current row as a dict. A change is made with `set_field(name, value)`. It is not stored yet: `post` stores it, and moving to another row posts it first. `cancel_edit` drops it. `append` starts a new row after the last one, and `delete` removes the current row.
+
+Controls show a field and write back to it with `bind_field(control, source, "column")`, which is in the same module. A text box posts when it loses focus. Check boxes, lists and pickers post at once.
+
+To react to the set, call `subscribe(callback)`. The callback gets the name of the event: `move` when the current row changes, `change` when a field or the list of rows changes, `post` when an edit is stored, and `reload` when a file is read again.
+
+A change that cannot be stored is not lost. The row keeps what the user typed, and the call returns `False`. The reason is in `error`, and it goes to `on_error` when that is set, or to a message box. Use `on_error` in a program that must not show a box.
+
+Surprises: `set_field` refuses a calculated column, and nothing is written until `post` runs. A new row with no values that is left unedited is dropped when the user moves away. A row's index changes when a row before it is removed, so read `current` again after a `delete`.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.records import RecordSet, bind_field
+from tkraft.table import MemoryTable
+
+source: RecordSet = MemoryTable(
+    root,
+    columns=[{"key": "city"}, {"key": "people", "type": "int", "format": ","}],
+    rows=[{"city": "Lyon", "people": 522250}, {"city": "Nantes", "people": 320732}, {"city": "Lille", "people": 236234}],
+)
+
+city = tk.Entry(root, width=20)
+city.pack(padx=20, pady=(20, 5))
+bind_field(city, source, "city")
+
+position = tk.Label(root)
+position.pack()
+
+def show(event: str) -> None:
+    position.config(text=f"City {source.current + 1} of {source.count}, {event}")
+
+source.subscribe(show)
+show("start")
+
+tk.Button(root, text="Next city", command=source.next).pack(padx=20, pady=(5, 20))
+"""
+
+[RecordSet.options]
+name = "The name of the set. Messages use it, such as `records has no current row`."
+
+[RecordSet.members]
+count = "The number of rows."
+current = "The index of the current row, counted from 0, or -1 when there are no rows. Setting it selects that row, as `select` does."
+columns = "The columns, as `Column` objects."
+rows = "A copy of every row as a dict, with the calculated columns worked out. Changing the copy changes nothing."
+modified = "`True` when there is an edit that `post` has not stored yet, or a new row that is not stored."
+inserting = "`True` when the current row is the new row that `append` started and that is not stored yet."
+writable = "`True` when the rows can be changed. The base class is always writable. A subclass for data that cannot be changed returns `False`."
+subscribe = "Calls `callback(event)` after a move, a change, a post or a reload, with the name of the event. Returns the function that stops the calls."
+first = "Makes the first row current. Returns `False` when a pending edit cannot be stored, and then nothing moves."
+last = "Makes the last row current. Returns `False` when a pending edit cannot be stored, and then nothing moves."
+next = "Makes the next row current. Returns `False` when there is no next row or a pending edit cannot be stored."
+prior = "Makes the previous row current. Returns `False` when there is no previous row or a pending edit cannot be stored."
+values_of = "The values of the column `key` in every row, in order."
+on_error = "Called with the set and the error when a change cannot be stored. When it is `None`, a refused change shows a message box."

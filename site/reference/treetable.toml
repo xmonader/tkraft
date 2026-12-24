@@ -1,0 +1,75 @@
+[TreeTable]
+guide = """
+Use a `treetable.TreeTable` for a tree whose rows have several columns of values, such as folders with their sizes and dates, or a chart of accounts with amounts. The first column holds the tree, with its indent and open mark. For a flat table, `grid.DataGrid` fits better. When the check boxes matter, `tree.DataTree` fits better.
+
+Define the columns in `columns`. A column is a key, or a dict with `key`, `heading`, `kind` (`text`, `number`, `check` or `choice`), `width` in design pixels (0 lets the view choose), `align`, `editable`, `choices`, `format` and `sortable`. Add nodes with `add(parent, values, ...)`, which returns the id of the new node, or list them in `nodes` as dicts. A node's `values` is a dict by column key, or a list in the order of `columns`. A `loader` is called with the id the first time the node is opened. It returns the children as dicts, or it returns `None` and the children are handed in later with `finish_load`.
+
+Read the choice with `value`, the list of chosen ids, and `cursor`, the node that the keys act on. `get(iid)` returns a copy of a node's values, icon, parent and open state. `on_select(ids)` is called when the choice changes. `on_edit(iid, key, old, new)` is called after a value is stored, and `last_edit` holds the same four things. `on_open(iid)` and `on_close(iid)` are called when a node opens or closes, and `on_activate(iid)` is called for a double click or Enter on a cell that cannot be edited.
+
+Up, Down and the page keys move the cursor. Left closes an open node, or goes to its parent. Right opens a node, or goes to its first child. The asterisk opens every node below. Space toggles a check cell, or chooses the row. F2 or Enter edits the cell of the chosen column. In an editor, Enter takes the value, Escape drops it, and Tab moves to the next cell that can be edited.
+
+Replacing the nodes is done with `clear` or `remove`, and the columns cannot be changed after the table is made. A value that does not fit its column raises `ValueError`, and a `validate(iid, key, value)` callback can refuse an edit: it returns a text with the reason, or `False`. A node with a `loader` shows a busy row while it loads. When the load fails, the reason is shown, and a click tries the load again.
+"""
+sample = """
+from tkraft.treetable import TreeTable
+
+ledger = TreeTable(
+    root,
+    columns=[
+        {"key": "name", "heading": "Account", "editable": True},
+        {"key": "amount", "heading": "Amount (EUR)", "kind": "number", "format": ",.2f", "editable": True},
+    ],
+    selectmode="extended",
+)
+ledger.pack(padx=20, pady=20, fill="both", expand=True)
+
+assets = ledger.add(values={"name": "Assets"}, open=True)
+bank = ledger.add(assets, {"name": "Bank", "amount": 1250.5})
+cash = ledger.add(assets, {"name": "Cash", "amount": 80})
+ledger.add(values={"name": "Expenses", "amount": 0})
+
+
+def chosen(ids: list[str]) -> None:
+    print("Chosen:", [ledger.get(iid)["values"]["name"] for iid in ids])
+
+
+ledger.on_select = chosen
+ledger.value = [bank, cash]
+ledger.set_value(bank, "amount", 1300)
+print(ledger.get(bank)["values"]["amount"])
+"""
+
+[TreeTable.options]
+columns = "The columns, as `TreeColumn` objects, keys, or dicts with `key`, `heading`, `kind`, `width`, `align`, `editable`, `choices`, `format` and `sortable`. Keys must differ, and there must be at least one."
+nodes = "The nodes at the start, as dicts with `id`, `parent`, `values`, `icon`, `open`, `loader` and `children`. A parent named in a dict must come before the nodes under it, or `ValueError` is raised."
+selectmode = "`browse` chooses one node, `extended` lets Ctrl and Shift choose more, and `none` chooses nothing. Any other value raises `ValueError`."
+variable = "A Tk variable kept in step with the choice: the chosen id, or a tuple of ids in `extended` mode."
+validate = "A function `validate(iid, key, value)` that checks an edit before it is stored. Return a text to refuse the value with that message, `False` to refuse it without one, or nothing to accept it."
+state = "`normal` or `disabled`. A disabled table shows its nodes but cannot be clicked or edited. Any other value raises `ValueError`."
+outlined = "`True` draws an edge around the table."
+width = "The width of the table in pixels. Zero lets the layout choose."
+height = "The height of the table in pixels. Zero lets the layout choose."
+
+[TreeTable.members]
+focus_set = "Gives the keyboard focus to the table."
+columns = "A copy of the columns as `TreeColumn` objects. Read only."
+clear = "Removes every node. The columns stay."
+set_value = "Changes the value of one column of a node. Raises `ValueError` when the value does not fit the column."
+exists = "`True` when a node with this id is in the table."
+parent = "The id of the parent of a node, or an empty text for a top node."
+is_open = "`True` when the node is open."
+expand = "Opens a node to show its children. A node with a `loader` starts loading when it opens for the first time."
+collapse = "Closes a node and hides its children. The cursor moves to the node when it was inside."
+collapse_all = "Closes every node."
+selection = "The ids of the chosen nodes. Read only."
+value = "The ids of the chosen nodes. Setting it chooses exactly these nodes. An id that is not in the table raises `ValueError`. In `browse` mode more than one id raises it, and in `none` mode any id does."
+row_height = "The height of a row in screen pixels. Read only."
+set_column_width = "Sets the width of a column in screen pixels. The width is at least 40 design pixels."
+scroll_x = "Scrolls the table sideways, with the arguments a horizontal scroll bar sends."
+on_select = "Called with the list of chosen ids when the choice changes."
+on_open = "Called with the id of a node when it opens."
+on_close = "Called with the id of a node when it closes."
+on_edit = "Called with the id, the column key, the old value and the new value after a value is stored."
+on_activate = "Called with the id of a node when it is activated: by a double click, or by Enter on a cell that cannot be edited. A node with children also opens or closes."
+"<<TreeSelect>>" = "Sent when the choice changes, after `on_select`."
+"<<CellEdited>>" = "Sent after a value is stored. `last_edit` holds the node id, the column key, the old value and the new value."

@@ -1,0 +1,53 @@
+[MemoryTable]
+guide = """
+Use a `MemoryTable` for a list of rows that the program keeps in memory and that a CSV or JSON file stores, such as a stock list that a user edits in a grid or a form. It is a `records.RecordSet`, so it has a current row, `set_field`, `post` and `subscribe`, and a view such as a `grid.DataGrid` can show its `model`. A table whose rows live in a database uses a `records.RecordSet` subclass instead.
+
+Give the columns as dicts with a `key` and a `type`. The types are `text`, `int`, `float`, `bool`, `date`, `time` and `datetime`. When `columns` is left out, the first row of the file names the columns, and each column takes the narrowest type that fits its values. So `"00501"` stays text, because a leading zero is a code, and `"3"` becomes a whole number.
+
+`load` reads `source` and replaces the rows with those of the file. A cell that does not fit its column raises `TableFileError`, which names the file, the row and the column. Nothing changes when a load fails. A load also drops any edit that was not posted yet. `save` writes every row, but not the calculated columns. It posts a pending edit first, and it writes to a new file and then replaces the old one, so a failed save leaves the old file as it was.
+
+Give a file name with `source`, or pass one to `load` and `save`. A relative name is looked up in `base_dir`, then in the working folder. `format` decides between CSV and JSON. With `auto`, `.json` is JSON, and `.csv`, `.tsv` and `.txt` are CSV. With `autosave=True`, the table is saved after each stored edit once the window is idle.
+
+Surprises: a JSON file that has a key the table does not declare is refused, and so is a CSV file whose header names a column the table does not know. Give `columns` when a file must keep its types, because inference reads only the values in the file.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.table import MemoryTable
+
+cities = MemoryTable(
+    root,
+    name="cities",
+    columns=[{"key": "city", "heading": "City"}, {"key": "people", "heading": "People", "type": "int", "format": ","}],
+    rows=[{"city": "Lyon", "people": 522250}, {"city": "Nantes", "people": 320732}],
+    source="cities.csv",
+)
+
+status = tk.Label(root, text=f"{cities.count} cities")
+status.pack(padx=20, pady=(20, 5))
+
+def add_and_save():
+    cities.append(city="Lille", people=236234)
+    written = cities.save()
+    status.config(text=f"{cities.count} cities saved to {written}")
+
+tk.Button(root, text="Add Lille and save", command=add_and_save).pack(padx=20, pady=(5, 20))
+"""
+
+[MemoryTable.options]
+name = "The name of the table. Messages use it, such as `cities has no file`."
+columns = "The columns, as dicts of column fields (`key` and `type`, and optionally `heading` and `format`) or as `Column` objects. Left out, the first row of the file names the columns and their types are read from the values."
+rows = "The rows to start with, as dicts keyed by column key. Text in a typed column is read as that type."
+source = "The file that `load` reads and `save` writes when no name is given. A relative name is looked up in `base_dir`, then in the working folder."
+format = "`auto`, `csv` or `json`. With `auto`, a `.json` file is JSON, and `.csv`, `.tsv` and `.txt` files are CSV."
+delimiter = "The character between the cells of a CSV file. It is one character, and not a quote or a line break."
+encoding = "The text encoding of the files, such as `utf-8`. A file in another encoding raises `TableFileError`."
+autosave = "`True` saves the table after a change, when there is a `source`. The save waits until the window is idle, and it does not start while an edit is pending."
+base_dir = "The folder that relative file names are looked up in first. `None` means the working folder."
+
+[MemoryTable.members]
+path = "The full path of a file name, or of `source` when no name is given. A relative name is looked up in `base_dir`, then in the working folder. `TableFileError` when there is no name."
+load_csv = "Replaces the rows with those of a CSV file. Returns the number of rows, as `load` does."
+load_json = "Replaces the rows with those of a JSON file. Returns the number of rows, as `load` does."
+save_csv = "Writes every row to a CSV file, as `save` does. Returns the path written."
+save_json = "Writes every row to a JSON file, as `save` does. Returns the path written."

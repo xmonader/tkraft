@@ -1,0 +1,66 @@
+[Sheet]
+guide = """
+Use a `Sheet` when people need a grid of cells that hold numbers, text and formulas, such as a budget or a price list. When the rows have a fixed set of typed fields, a `grid.DataGrid` on a model or a `table.MemoryTable` fits better. The sheet is the one that computes: it reads `=SUM(B2:B3)` and keeps the result up to date.
+
+Give it the starting cells as rows of values, such as `[["Item", "Price"], ["Tea", 2.5]]`, or as a dict from a cell name to a value. Each value is typed as if the user had typed it: `"=B3*2"` is a formula, `"12"` a number and `"'12"` text. Use `set` for one cell and `set_many` for several. Both are one step for `undo`.
+
+Read the result with `get`, which returns the value as a number, text, `True`, `False`, a `sheet_formula.CellError` or `None` for an empty cell. `text` returns what the cell shows, in its number format, and `source` returns what was typed.
+
+To react to a change, set `on_change`. It is called with the names of the cells that changed, including the formulas that were computed again, after every change, whether the user or the program made it. `<<SelectionChanged>>` is sent when the selection or the active cell moves. `<<Refused>>` is sent when the user asks for something that cannot be done, and `problem` says why.
+
+The keys are the usual ones of a spreadsheet: the arrows move, Enter and Tab take the typed text, F2 or a double click edits, Ctrl+Z and Ctrl+Y undo and redo, and Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste. The user can type in any cell unless `read_only` is set or `state` is `disabled`.
+
+Surprises: `value` replaces every cell and forgets the undo history. `resize` cannot remove a row or column that holds something. Widths and heights are in design pixels, not in characters. `read_only` stops only the user, so the methods still change the sheet.
+"""
+sample = """
+from tkraft.sheet import Sheet
+
+prices = Sheet(root, [["Item", "Price"], ["Tea", 2.5], ["Milk", 1.2], ["Total", "=SUM(B2:B3)"]], frozen_rows=1)
+prices.set_format("B2:B4", number="0.00")
+prices.on_change = lambda cells: print("changed:", cells)
+prices.pack(padx=20, pady=20)
+
+prices.set("B3", 3)
+print(prices.get("B4"), prices.text("B4"))
+"""
+
+[Sheet.options]
+data = "The starting cells: rows of values, or a dict from a cell name to a value. Each value is typed as if the user had typed it. `None` makes an empty sheet."
+rows = "How many rows the sheet has at the start, from 1 to 1,048,576. Change it later with `resize`."
+columns = "How many columns the sheet has at the start, from 1 to 16,384. Change it later with `resize`."
+frozen_rows = "How many rows at the top stay in view while the rest scrolls. Zero means none."
+frozen_columns = "How many columns at the left stay in view while the rest scrolls. Zero means none."
+column_width = "The width of a column that has no width of its own, in design pixels, from 16 to 2000."
+visible_rows = "How many rows the widget asks for when it is laid out. It is never more than the rows the sheet has. At least 1."
+visible_columns = "How many columns the widget asks for when it is laid out. It is never more than the columns the sheet has. At least 1."
+read_only = "`True` refuses the user's changes and sends `<<Refused>>`. The methods such as `set` still work."
+state = "`normal` or `disabled`. A disabled sheet cannot be edited or selected by the user."
+on_change = "Called with the list of changed cell names, such as `[\"B2\", \"B4\"]`, after each change."
+undo_limit = "How many steps the undo history keeps. The oldest step goes first. At least 1."
+options = "Other options of a Tk frame."
+
+[Sheet.members]
+rows = "The number of rows the sheet has."
+columns = "The number of columns the sheet has."
+can_undo = "`True` when `undo` has a step to take back."
+can_redo = "`True` when `redo` has a step to take again."
+undo_count = "The number of steps in the undo history."
+undo = "Takes back the last step and returns `True`. Returns `False` when there is nothing to take back."
+redo = "Does again the step that was taken back and returns `True`. Returns `False` when there is nothing to do again."
+insert_columns = "Puts empty columns before column `at`, counted from 0. Formulas follow the cells they read."
+delete_columns = "Takes out `count` columns from column `at`. A formula that reads one of them shows `#REF!`."
+column_width = "The width of a column in design pixels: the one set for it, or `column_width` when none was set."
+row_height = "The height of a row in design pixels: the one set for it, or the usual height when none was set."
+set_column_width = "Sets the width of a column in design pixels, from 16 to 2000, as one step for `undo`."
+set_row_height = "Sets the height of a row in design pixels, from 16 to 2000, as one step for `undo`."
+frozen_columns = "How many columns at the left stay in view."
+select_all = "Selects every cell of the sheet."
+editing = "`True` while the editor is open over a cell."
+first_column = "The number of the first column that scrolls, counted from 0."
+xview = "Scrolls the columns, as the `xview` of a Tk widget does: `moveto` a fraction, or `scroll` by columns or pages. Called without arguments it returns the visible part as two fractions."
+focus_set = "Gives the keyboard focus to the sheet."
+focus_force = "Gives the keyboard focus to the sheet even when another window has it."
+on_change = "The handler, or `None`. It is called with the list of changed cell names."
+"<<Changed>>" = "Sent after cells changed, before `on_change` is called."
+"<<Refused>>" = "Sent when the user asks for something that cannot be done. `problem` says why."
+"<<SelectionChanged>>" = "Sent when the selected range or the active cell moves."

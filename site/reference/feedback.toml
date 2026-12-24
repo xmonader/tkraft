@@ -1,0 +1,217 @@
+[ProgressBar]
+guide = """
+Use a progress bar to show how far a task has got, as a share of a whole. When the length of the work is not known, set `indeterminate` to `True`. The bar then moves back and forth. For a round indicator in a small space, use `feedback.ProgressRing`.
+
+`value` runs from 0 to `maximum`, which is 100 by default. When you set `value`, the bar glides to the new place over about 0.3 seconds. `value` changes at once, but the drawn part `shown` follows the glide. Numbers outside the range are cut to the nearest end. Text is refused with `ValueError`.
+
+Use `kind` to pick the colour: `accent`, `success`, `warning` or `danger`. With `show_text` set, the percentage is written beside the bar. A bar stops moving while its window is hidden.
+"""
+sample = """
+from tkraft.feedback import ProgressBar
+
+upload = ProgressBar(root, value=0, maximum=200, kind="success", show_text=True)
+upload.pack(padx=20, pady=(20, 8), fill="x")
+
+def sent(done):
+    print(f"sent {done:.0f} of 200")
+
+upload.on_change = sent
+for chunk in (50, 120, 200):
+    upload.value = chunk
+print(upload.value)
+"""
+
+[ProgressBar.options]
+value = "The amount done, from 0 to `maximum`. Numbers outside the range are cut to the nearest end. Text and `True` or `False` raise `ValueError`."
+maximum = "The amount that means done. It must be above 0."
+kind = "`accent` (the default), `success`, `warning` or `danger`: the colour of the part that is done."
+show_text = "`True` writes the percentage beside the bar. It is not written while `indeterminate` is set."
+indeterminate = "`True` makes a bar that moves back and forth, for work whose length is not known. `value` is not drawn then."
+height = "The thickness of the bar in design pixels, from 2 to 64."
+state = "`normal` or `disabled`. A disabled bar is drawn grey, and an indeterminate one stops moving. Setting `value` still works."
+options = "Other options of a Tk canvas, such as `width`."
+
+[ProgressBar.members]
+
+[ProgressRing]
+guide = """
+Use a progress ring for a share of a whole in a small space, such as the disk space used or the step of a short process. For a long, flat bar, use `feedback.ProgressBar`.
+
+`value` runs from 0 to `maximum`, as in the bar. It glides to a new value, and numbers outside the range are cut to the nearest end. With `show_text` set, which is the default, the percentage is written in the middle when it fits inside the ring. With `indeterminate` set, a short arc turns round the ring for work whose length is not known.
+
+`size` is the diameter in design pixels, from 12 to 400. `thickness` is the width of the ring. Leave it at 0 to get a width that suits the size.
+"""
+sample = """
+from tkraft.feedback import ProgressRing
+
+ring = ProgressRing(root, value=72, kind="warning", size=96)
+ring.pack(padx=20, pady=20)
+
+def disk_used(percent):
+    ring.kind = "danger" if percent >= 90 else "warning"
+    print(f"disk {percent:.0f} % full")
+
+ring.on_change = disk_used
+ring.value = 91
+print(ring.kind)
+"""
+
+[ProgressRing.options]
+value = "The amount done, from 0 to `maximum`. Numbers outside the range are cut to the nearest end."
+maximum = "The amount that means done. It must be above 0."
+kind = "`accent` (the default), `success`, `warning` or `danger`: the colour of the arc."
+show_text = "`True` (the default) writes the percentage in the middle, when it fits. It is not written while `indeterminate` is set."
+indeterminate = "`True` turns a short arc round the ring, for work whose length is not known. `value` is not drawn then."
+size = "The diameter in design pixels, from 12 to 400."
+thickness = "The width of the ring in design pixels, from 0 to half the size. `0` (the default) picks a width that suits the size."
+state = "`normal` or `disabled`. A disabled ring is drawn grey, and an indeterminate one stops turning. Setting `value` still works."
+options = "Other options of a Tk canvas, such as `width`."
+
+[ProgressRing.members]
+
+[_Progress.members]
+value = "The amount done, clamped to the range. Setting it starts the glide to the new place and calls `on_change`."
+percent = "The drawn percentage as text, such as `42%`. It follows the glide, so during a move it shows the part on the way to the value."
+
+[Alert]
+guide = """
+Use an alert for a message that stays on the page until the user deals with it, such as a failed connection or a note that a save worked. For a short message that goes away by itself, use `toast.Toast`.
+
+`title` and `text` are both optional, and the text wraps to the width of the alert. `kind` picks the colour and the icon: `info` (the default), `success`, `warning` or `danger`. `action` adds a button with that text at the right. A click on the button calls `on_action()`. With `closable` set, a cross at the top right closes the alert. A click on the cross calls `on_close()` and then removes the alert from the page. Your own code can do the same with `close()`.
+
+Set the handlers as attributes, such as `alert.on_action = retry`. Both handlers take no arguments.
+"""
+sample = """
+from tkraft.feedback import Alert
+
+def retry():
+    print("retrying the connection")
+
+def forget():
+    print("banner closed")
+
+banner = Alert(root, "No connection", "Changes are saved on this computer and will be sent later.",
+               kind="danger", closable=True, action="Retry")
+banner.pack(padx=20, pady=20, fill="x")
+banner.on_action = retry
+banner.on_close = forget
+banner.action_button.invoke()
+banner.close()
+"""
+
+[Alert.options]
+title = "A short heading in bold. Empty (the default) for none."
+text = "The message. It wraps to the width of the alert. Empty for none."
+kind = "`info` (the default, drawn in the accent colour), `success`, `warning` or `danger`."
+closable = "`True` adds a cross at the top right that closes the alert."
+action = "The text of a button at the right of the alert. Empty (the default) gives no button."
+state = "`normal` or `disabled`. A disabled alert greys its text and disables its buttons."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Alert.members]
+on_action = "A function with no arguments. The action button calls it when it is clicked. `None` (the default) does nothing."
+on_close = "A function with no arguments. The cross, or `close()`, calls it immediately before the alert is destroyed. `None` (the default) does nothing."
+
+[Chip]
+guide = """
+Use a chip for a short label that marks something: a tag on an item, a filter that the user switches on and off, or an item that the user can remove. A plain chip only shows its text. It takes no clicks.
+
+Give the text as the first argument, and an icon name from `icons.names()` with `icon` if you want one. `kind` gives the chip a status colour. With `selectable` set, a click or Space toggles the chip, and `value` says whether it is on. With `closable` set, a cross at the right removes it. Delete and Backspace also remove a closable chip.
+
+A selectable chip calls `on_change(value)` when the user toggles it. A closable chip calls `on_close()` when it is removed, and then destroys itself. `close()` does the same from your own code. Set `on_close` as an attribute, such as `chip.on_close = remove_tag`.
+"""
+sample = """
+from tkraft.feedback import Chip
+
+chips = []
+for name in ("design", "urgent", "billing"):
+    chip = Chip(root, name, closable=True, kind="accent")
+    chip.on_close = lambda name=name: print("removed", name)
+    chip.pack(side="left", padx=6, pady=20)
+    chips.append(chip)
+chips[1].close()
+
+only_mine = Chip(root, "Only mine", selectable=True)
+only_mine.pack(padx=20, pady=(0, 20), anchor="w")
+only_mine.on_change = lambda on: print("only mine:", on)
+only_mine.value = True
+print(only_mine.value)
+"""
+
+[Chip.options]
+text = "The label. Empty (the default) gives a chip with an icon only."
+icon = "The name of an icon from `icons.names()`, shown before the text. Empty for none."
+kind = "`default` (the default, grey), `accent`, `success`, `warning` or `danger`. A chosen selectable chip is drawn in the accent colour."
+closable = "`True` adds a cross at the right. Delete and Backspace also close the chip."
+selectable = "`True` lets a click or Space toggle the chip. `value` then says whether it is on."
+state = "`normal` or `disabled`. A disabled chip is drawn grey and ignores clicks and keys."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Chip.members]
+value = "Whether a selectable chip is chosen. Setting it changes the look and calls `on_change` when the value changes. Setting it on a chip made without `selectable` raises `ValueError`."
+on_close = "A function with no arguments. The cross, Delete or Backspace, or `close()`, calls it immediately before the chip is destroyed. `None` (the default) does nothing."
+
+[Skeleton]
+guide = """
+Use a skeleton in place of content that is still loading, such as a line of text, a picture or an avatar. It shows grey shapes with a light that passes over them, so the user sees where the content will appear.
+
+`shape` picks the form: `line` for rows of text, with `lines` rows whose last row is shorter, `box` for a picture or a card, and `circle` for an avatar. When the content arrives, destroy the skeleton and place the real widget where it stood. A skeleton has no value to read or set.
+
+While it is shown and enabled, the light keeps moving. A disabled skeleton stands still.
+"""
+sample = """
+from tkraft.feedback import Skeleton
+from tkraft.press import Button
+
+title = Skeleton(root, "line", lines=1)
+title.pack(padx=20, pady=(20, 8), fill="x")
+body = Skeleton(root, "line", lines=3)
+body.pack(padx=20, pady=8, fill="x")
+photo = Skeleton(root, "box")
+photo.pack(padx=20, pady=8)
+
+def content_arrived():
+    for part in (title, body, photo):
+        part.destroy()
+    print("content is in place")
+
+Button(root, "Load", command=content_arrived).pack(padx=20, pady=(8, 20))
+content_arrived()
+"""
+
+[Skeleton.options]
+shape = "`line` (the default), `circle` or `box`."
+lines = "The number of rows for a `line`, from 1 to 50. Other shapes do not use it."
+state = "`normal` or `disabled`. A disabled skeleton is drawn still, without the moving light."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Skeleton.members]
+
+[Sparkline]
+guide = """
+Use a sparkline for the shape of a trend in a few numbers, placed beside a figure, in a table cell or in a card. It has no axes and no labels, so it shows the shape only. For a chart with axes, use the chart module.
+
+`values` is a list of numbers, drawn from left to right. `kind` picks the drawing: `line` (the default), `area` (the line with the space under it filled), or `bar`, one column for each value, where a negative value hangs below the base. `colour` is a colour of the theme, such as `accent`, `success`, `warning` or `danger`, or a colour name that Tk knows.
+
+When there are more values than the width can show, each group of values keeps the one furthest from its average, so the peaks stay. Setting `values` again draws the new numbers.
+"""
+sample = """
+from tkraft.feedback import Sparkline
+
+sales = [3, 5, 4, 8, 7, 11, 9, 14]
+trend = Sparkline(root, sales, kind="area", colour="success")
+trend.pack(padx=20, pady=20)
+daily = Sparkline(root, [2, -1, 3, -4, 5], kind="bar", colour="danger")
+daily.pack(padx=20, pady=(0, 20))
+trend.values = sales + [16]
+print(len(trend.values))
+"""
+
+[Sparkline.options]
+values = "A list of numbers. Text or a value that is not a number raises `ValueError`. An empty list draws nothing."
+kind = "`line` (the default), `area` or `bar`."
+colour = "A colour of the theme, such as `accent` or `success`, or a colour name that Tk knows. Any other text raises `ValueError`."
+state = "`normal` or `disabled`. A disabled sparkline is drawn grey."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Sparkline.members]

@@ -1,0 +1,135 @@
+[Card]
+guide = """
+Use a card to group related content on a page under a title, such as a form, a list or a summary. For one number with its change, use `cards.StatCard`. For a place where a list would be but nothing is there yet, use `cards.EmptyState`.
+
+Put the content in `body`, which is a frame. Pack or grid the widgets into it. Buttons for the card go into `actions`. They sit at the right of the title, or, with `footer` set, at the bottom under a line. `title` and `subtitle` are shown only when they are set, so an empty one takes no room.
+
+With `clickable` set, the whole card works as a button. A click on the card, on a label in it, or Space and Enter, runs `on_click()`. A click on a button or a field inside the card does not count. Use `card.state(["disabled"])` to grey the card and stop its clicks.
+"""
+sample = """
+import tkinter as tk
+from tkraft.cards import Card
+from tkraft.press import Button
+
+team = Card(root, "Team", "People who can edit this project", footer=True)
+team.pack(padx=20, pady=(20, 8), fill="x")
+tk.Label(team.body, text="Ada Lovelace, Grace Hopper").pack(anchor="w")
+Button(team.actions, "Invite", command=lambda: print("invite sent")).pack(side="right")
+
+report = Card(root, "Report", "Updated today", clickable=True)
+report.pack(padx=20, pady=(8, 20), fill="x")
+
+def open_report():
+    print("opening report")
+
+report.on_click = open_report
+report.invoke()
+"""
+
+[Card.options]
+title = "The heading. Empty (the default) for none."
+subtitle = "A line under the heading, in a muted colour. It wraps to the width of the card. Empty for none."
+footer = "`True` puts `actions` at the bottom under a line. `False` (the default) puts `actions` at the right of the title."
+padding = "The space between the edge of the card and its content, in design pixels, from 0 to 200."
+shadow = "`True` (the default) draws a raised card with a soft shadow. `False` draws a flat panel with an edge."
+clickable = "`True` makes the card react to clicks and keys. It is lit when the pointer is over it and pressed while the button is held."
+options = "Other options of a ttk frame, such as `width` or `height`."
+
+[Card.members]
+title = "The heading text. Setting it shows the heading, or hides the heading line when the text is empty."
+subtitle = "The line under the heading. Setting it shows that line, or hides it when the text is empty."
+on_click = "A function with no arguments. A click on a clickable card, or Space or Enter while it has the focus, calls it. `None` (the default) does nothing."
+
+[StatCard]
+guide = """
+Use a stat card for one headline number with its label, the change since the last time, and a small trend line. Revenue, open tickets and response time are typical uses. For a group of text or controls, use `cards.Card`.
+
+`value` is the number as text. Any other object is turned into text. `delta` is the change. A number is a percentage: `delta=12.4` shows `12.4%` with a green arrow up. A negative number shows a red arrow down, and zero shows a grey text with no arrow. Text is shown as it is. `"-3 users"` is red with an arrow down. `"+5 users"` loses its plus sign and shows `5 users` with an arrow up. Other text is green with an arrow up.
+
+`trend` is a list of numbers drawn as a small area chart at the bottom right. `icon` is an icon name from `icons.names()` on a tile at the top right. With `lower_is_better` set, a rise is red and a fall is green. This is for numbers such as errors or refunds. The arrow still shows the real direction.
+"""
+sample = """
+from tkraft.cards import StatCard
+
+revenue = StatCard(root, "Revenue", "$48,200", delta=12.4, trend=[3, 5, 4, 8, 11], icon="chart")
+revenue.pack(padx=20, pady=(20, 8), fill="x")
+refunds = StatCard(root, "Refund requests", "17", delta="+5 this week", lower_is_better=True)
+refunds.pack(padx=20, pady=(8, 20), fill="x")
+refunds.delta = "-3 this week"
+print(refunds.delta)
+"""
+
+[StatCard.options]
+label = "The caption above the number. Empty (the default) for none."
+value = "The number as text. Any other object is turned into text."
+delta = "The change. A number is a percentage. Text is shown as it is, and a leading minus sign makes it red. `None` (the default) shows no change."
+trend = "A list of numbers for the small chart. Empty (the default) for none. Values that are not numbers raise `ValueError`."
+icon = "The name of an icon from `icons.names()`, on a tile at the top right. Empty (the default) for none."
+lower_is_better = "`True` makes a rise red and a fall green. It suits numbers such as errors or refunds."
+options = "Other options of a ttk frame, such as `width` or `height`."
+
+[StatCard.members]
+label = "The caption above the number. Setting it redraws the card."
+delta = "The change: a number, which is shown as a percentage, or text, or `None`. Setting it redraws the card. Any other type raises `ValueError`."
+lower_is_better = "`True` when a rise is bad. Setting it redraws the card."
+trend = "The numbers of the trend chart, as a tuple. Setting it redraws the card."
+
+[EmptyState]
+guide = """
+Use an empty state where a list or a table would be when it has nothing to show yet. Say what the user can do next. It shows an icon, a title, a text and an optional button, centred in the room it has.
+
+`action` is the text of the button. The button calls `command` with no arguments. Without `action`, there is no button, and `command` is not used. Put the empty state where the list is, and remove it when the content arrives.
+"""
+sample = """
+from tkraft.cards import EmptyState
+
+projects = []
+
+def create():
+    projects.append("Website redesign")
+    print("created, projects now:", len(projects))
+
+empty = EmptyState(root, "folder", "No projects yet", "Create one to get started.",
+                   action="New project", command=create)
+empty.pack(padx=20, pady=20, fill="both", expand=True)
+empty.button.invoke()
+"""
+
+[EmptyState.options]
+icon = "The name of an icon from `icons.names()`, shown above the title. Empty for none."
+title = "A short heading, in bold. Empty for none."
+text = "A sentence that tells the user what to do next. It wraps. Empty for none."
+action = "The text of a button under the text. Empty (the default) gives no button."
+command = "A function with no arguments, called by the button. `None` (the default) makes the button do nothing. Any other value raises `ValueError`."
+state = "`normal` or `disabled`. A disabled empty state greys its parts and disables its button."
+options = "Other options of a Tk canvas, such as `width`."
+
+[EmptyState.members]
+
+[Timeline]
+guide = """
+Use a timeline for a list of events in order, where the time matters, such as deployments, orders or log entries. Each event has a `title`, a `time`, a `text` and a `status`. `status` is `default` (the default), `accent`, `success`, `warning` or `danger`, and it sets the colour of the dot beside the event.
+
+Give the events as a list of dicts with these keys. A tuple of `(title, time, text, status)` also works, with the same order. Only `title` is required. Any other key raises `ValueError`. Reading `items` gives the events back as dicts, with every key filled in.
+
+The time stands at the right of the title. When one of the titles does not fit beside its time, all the times move under their titles, so that they line up.
+"""
+sample = """
+from tkraft.cards import Timeline
+
+events = Timeline(root, [
+    {"title": "Deployed", "time": "14:02", "text": "Version 2.1 is live.", "status": "success"},
+    {"title": "Tests failed", "time": "13:59", "text": "Two billing tests failed.", "status": "danger"},
+    ("Build started", "13:58"),
+])
+events.pack(padx=20, pady=20, fill="x")
+events.items = events.items + ({"title": "Rolled back", "time": "14:10", "status": "warning"},)
+print(len(events.items), events.items[2]["status"])
+"""
+
+[Timeline.options]
+items = "The events, in order. Each is a dict with `title` (required), `time`, `text` and `status`, or a tuple in that order. Other keys and a missing `title` raise `ValueError`."
+state = "`normal` or `disabled`. A disabled timeline greys its dots and its text."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Timeline.members]

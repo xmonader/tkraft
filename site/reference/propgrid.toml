@@ -1,0 +1,52 @@
+[PropertyGrid]
+guide = """
+Use a property grid to show and edit the settings of a dict or an object, with one row for each value and an editor that suits its type. For a form whose fields you lay out yourself, use `fields.LabeledEntry` and its siblings instead.
+
+Give the dict or object as `target`. Without `fields`, the grid makes one row for each simple value of the target: text, whole numbers, decimals, bools and dates. A `Field` sets the type, label, category, limits and choices of one row. `Field("id", readonly=True)` shows a value that the user cannot change. The types are `text`, `int`, `float`, `bool`, `choice` (which needs `choices`), `colour`, `font` and `date`.
+
+Each edit is checked and written to the target, and then `on_change(name, value)` is called. A value that is refused, such as a number above `maximum`, is put back, and `on_invalid(name, message)` is called instead. Read all the current values as a dict from `value`. Change one field from code with `set_value(name, value)`, which works as an edit does.
+"""
+sample = """
+from tkraft.propgrid import Field, PropertyGrid
+
+settings = {"name": "Lisbon office", "rooms": 12, "open": True, "opened": "2026-03-01"}
+grid = PropertyGrid(root, target=settings, fields=[
+    Field("name", label="Office"),
+    Field("rooms", "int", minimum=1, maximum=500, category="Size"),
+    Field("open", "bool", category="Status"),
+    Field("opened", "date", category="Status", readonly=True),
+])
+grid.on_change = lambda name, value: print("changed", name, value)
+grid.pack(padx=20, pady=20, fill="both", expand=True)
+
+grid.set_value("rooms", 14)
+print(settings["rooms"])
+"""
+parts = ["propgrid.Field"]
+
+[PropertyGrid.options]
+fields = "The rows, as `Field` objects or as dicts with the same keys. Empty works the rows out from `target`."
+target = "The dict or object whose values are shown and edited. `None` shows only the values of the fields, and nothing is written."
+label_width = "The width of the label column in pixels, from 40 to 1000."
+state = "`normal` or `disabled`. A disabled grid shows its values and cannot be edited."
+options = "Other options of a Tk frame, such as `width`."
+
+[PropertyGrid.members]
+fields = "The rows as a list of `Field` objects, in the order they are shown. It is read only."
+value = "A dict of the current value of each field, by name. Setting it edits each named field as an edit would. A name that is not a field raises `KeyError`."
+on_invalid = "Called with the field name and the message when a value is refused. The editor then shows the old value again."
+on_change = "Called with the field name and the new value after each accepted edit, including those made by `set_value()`."
+
+[Field]
+about = "One row of a property grid: the name of a value, its type, and how it is shown and checked."
+
+[Field.options]
+name = "The key of a dict or the attribute of an object that the row shows. It cannot be empty or hold a line break."
+type = "One of `text`, `int`, `float`, `bool`, `choice`, `colour`, `font` or `date`. Other values raise `ValueError`."
+label = "The text in the left column. Empty uses the name."
+category = "The heading under which the row is listed. Rows with the same category are grouped together. Empty means no heading."
+choices = "The values of a `choice` field, which needs at least one. A string is split at its commas."
+readonly = "`True` shows the value but does not let the user change it."
+value = "The value shown when the grid has no target. It is not used when the grid has one."
+minimum = "The lowest number allowed in an `int` or `float` field. A smaller number is refused."
+maximum = "The highest number allowed in an `int` or `float` field. A larger number is refused."

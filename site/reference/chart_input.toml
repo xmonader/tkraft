@@ -1,0 +1,2 @@
+[ChartInput.members]
+on_click = "The handler, or `None`. It is called with the series name, the position of the point and its value when a value is clicked, or when Return is pressed on the marked one."

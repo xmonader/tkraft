@@ -1,0 +1,215 @@
+[MessageDialog]
+guide = """
+Use a message dialog when the user must pick one of several answers, such as Keep, Delete or Cancel. For a single notice, `alert` is shorter. For a plain yes or no, `confirm` returns True only when the OK button was pressed.
+
+Make the dialog with the text and the button captions, then call `execute()`. It waits until the user presses a button and returns that button's text. Escape and the close button return `cancel`, which is None unless you name a button. Compare the result with the captions you gave, and treat None as "no choice".
+
+The dialog is modal. Put the call in the handler of a button or another event, so the code after `execute()` runs only when the user has answered. The first caption is the leftmost button. `default` is the last caption unless you name another, so name the main button yourself. With `danger=True` the main button is red and the keyboard starts on `cancel`, so Enter does no harm. Use it for deletions.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.dialogs import MessageDialog
+
+status = ttk.Label(root, text="Order 1042 is open.")
+status.pack(padx=20, pady=(20, 10))
+
+def delete_order():
+    answer = MessageDialog(
+        root,
+        "Delete order 1042?",
+        detail="The order and its invoice cannot be restored.",
+        title="Delete order",
+        kind="warning",
+        buttons=("Keep", "Delete"),
+        default="Delete",
+        cancel="Keep",
+        danger=True,
+    ).execute()
+    if answer == "Delete":
+        status.configure(text="Order 1042 was deleted.")
+    else:
+        status.configure(text="Order 1042 is still open.")
+
+ttk.Button(root, text="Delete order", command=delete_order).pack(padx=20, pady=(0, 20))
+"""
+
+[MessageDialog.options]
+message = "The main text. When there is a `detail`, it is shown as a heading."
+detail = "A second, quieter text under the message. Empty shows none."
+title = "The title of the window. Empty leaves it blank."
+kind = "The icon: `info`, `success`, `warning`, `error` or `question`. Any other value raises ValueError."
+buttons = "The captions of the buttons, from left to right. Give at least one, all different, in a list or tuple. A single text raises ValueError."
+default = "The caption of the main button. It must be one of `buttons`. Empty makes the last caption the main one."
+cancel = "The value `execute()` returns on Escape and on the close button. It is not checked against `buttons`, so None is a safe choice when there is no such button."
+danger = "When True the main button is red, and the keyboard starts on the `cancel` button if there is one."
+
+[MessageDialog.members]
+execute = "Shows the dialog and waits. Returns the caption of the button pressed, or `cancel`."
+
+[InputDialog]
+guide = """
+Use an input dialog to ask for one value, such as a count, a name or one item from a list. 
+Make the dialog with the prompt and the rules, then call `execute()`. It returns the value already typed: text, a number or the chosen item. It returns None when the user cancels. `kind` picks the type. A `text` dialog returns a string. A `number` dialog returns a float, or an int when `integer` is True. A `choice` dialog returns one of the `choices` as text.
+
+The OK button stays disabled while the value is wrong, and the reason is shown under the field. So the value that `execute()` returns is always valid, and you do not need to check it again. The dialog is modal, so call it from a button's handler and not from a loop. Note that `initial` is text even for a number.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.dialogs import InputDialog
+
+boxes_label = ttk.Label(root, text="Boxes for the order: none")
+boxes_label.pack(padx=20, pady=(20, 10))
+
+def ask_boxes():
+    boxes = InputDialog(
+        root,
+        title="Boxes to ship",
+        prompt="How many boxes go to Lisbon?",
+        kind="number",
+        integer=True,
+        minimum=1,
+        maximum=50,
+        initial="1",
+    ).execute()
+    if boxes is not None:
+        boxes_label.configure(text=f"Boxes for the order: {boxes}")
+
+ttk.Button(root, text="Set boxes", command=ask_boxes).pack(padx=20, pady=(0, 20))
+"""
+
+[InputDialog.options]
+name = "A text for your own use. The dialog does not show it."
+title = "The heading of the window and its title bar. Empty leaves the heading out."
+prompt = "The line of text above the field."
+kind = "`text`, `number` or `choice`. Any other value raises ValueError."
+initial = "The text in the field when the dialog opens. It is text even for a number. With `choice`, when it is empty the first choice is put in the field."
+choices = "The items of a `choice` dialog. Each one is turned into text. A `choice` dialog without items raises ValueError."
+minimum = "The smallest allowed number, as a number or as text. Empty means no lower limit. Only `number` uses it. Text that is not a number raises ValueError when the dialog is made."
+maximum = "The largest allowed number, given the same way as `minimum`. Empty means no upper limit. Only `number` uses it."
+integer = "With `number`, accepts whole numbers only, and `execute()` returns an int. Otherwise a number such as 2.5 is accepted."
+required = "With `text`, refuses an empty text or one of spaces only."
+password = "Shows a dot for each character typed. The value returned is the real text."
+
+[InputDialog.members]
+execute = "Shows the dialog and waits. Returns the typed value, or None when the user cancelled."
+
+[OpenDialog]
+guide = """
+Use an open dialog to let the user choose one or more existing files. The program reads the paths only, so it does not open the files itself.
+
+Make the dialog with the file types and whether several files are allowed, then call `execute()`. It returns a path as text, or None when the user cancels. With `multiple=True` it returns a list of paths, and an empty list when the user cancels. Test the result with `if`, which is False for both None and an empty list.
+
+Each file type is a text such as `"Invoices|*.pdf *.csv"`: a label, a bar, and the patterns separated by spaces. The default `("All files|*.*",)` offers every file. The dialog is modal, so call it from a button's handler.
+"""
+sample = """
+import os
+from tkinter import ttk
+from tkraft.dialogs import OpenDialog
+
+invoices_label = ttk.Label(root, text="No invoices chosen.", wraplength=360)
+invoices_label.pack(padx=20, pady=(20, 10))
+
+def choose_invoices():
+    paths = OpenDialog(
+        root,
+        title="Choose invoices",
+        filetypes=("Invoices|*.pdf *.csv", "All files|*.*"),
+        multiple=True,
+    ).execute()
+    if paths:
+        names = ", ".join(os.path.basename(path) for path in paths)
+        invoices_label.configure(text=f"Chosen: {names}")
+
+ttk.Button(root, text="Choose invoices", command=choose_invoices).pack(padx=20, pady=(0, 20))
+"""
+
+[OpenDialog.options]
+title = "The title of the window. Empty keeps the system's own title."
+filetypes = "The file types offered, each a text such as `\"Photos|*.jpg *.png\"` or a pair of label and patterns. A text without a label, a bar or patterns raises ValueError."
+initialdir = "The folder the window opens in. Empty leaves the choice to the system."
+defaultextension = "The extension added to a typed name that has none, such as `.txt`. Empty adds nothing."
+multiple = "Lets the user choose several files. `execute()` then returns a list of paths."
+
+[OpenDialog.members]
+execute = "Shows the window and waits. Returns the path as text, or None when cancelled. With `multiple`, returns a list of paths, which is `[]` when cancelled."
+
+[FolderDialog]
+guide = """
+Use a folder dialog when the user must choose a folder, such as a backup target. To pick files, use `dialogs.OpenDialog`.
+
+Make the dialog, then call `execute()`. It returns the folder path as text, or None when the user cancels. Check for None before you use the path. The dialog is modal, so call it from a button's handler.
+
+Set `initialdir` to the folder the user most likely wants, such as the last one they picked. Leave `must_exist` as True unless the program creates the folder itself. True tells the window to accept only folders that exist.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.dialogs import FolderDialog
+
+target_label = ttk.Label(root, text="Backup folder: none", wraplength=360)
+target_label.pack(padx=20, pady=(20, 10))
+
+def choose_backup_folder():
+    folder = FolderDialog(root, title="Backup to", initialdir="/home", must_exist=True).execute()
+    if folder is None:
+        target_label.configure(text="Backup folder: none")
+        return
+    target_label.configure(text=f"Backup folder: {folder}")
+
+ttk.Button(root, text="Choose folder", command=choose_backup_folder).pack(padx=20, pady=(0, 20))
+"""
+
+[FolderDialog.options]
+name = "A text for your own use. The dialog does not show it."
+title = "The title of the window."
+initialdir = "The folder the window opens in. Empty leaves the choice to the system."
+must_exist = "When True, the user can only choose a folder that already exists."
+
+[FolderDialog.members]
+execute = "Shows the window and waits. Returns the folder path as text, or None when cancelled."
+
+[ProgressDialog]
+guide = """
+Use a progress dialog to show that a long task is running, and how far it has got. The task itself must run in a background thread, so that the window stays responsive. `dialogs.ProgressDialog` only shows the window.
+
+The easiest way is `attach(task)` with a `tkraft.tasks.BackgroundTask`. The window opens when the task starts, moves the bar with the task's progress, and closes when the task is done, fails or is cancelled. Put the work in the task's `work` method, and read the result in its `done` handler, which runs on the Tk thread.
+
+`show()` returns at once and does not wait, so code placed after it runs before the window closes. Pressing Cancel, Escape or the close button sets `was_cancelled` to True and calls `cancel(dialog)`, if you set it. With an attached task, the task is cancelled too. A `maximum` of 0 gives a bar that only moves, for work whose length is unknown.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.dialogs import ProgressDialog
+from tkraft.tasks import BackgroundTask
+
+result_label = ttk.Label(root, text="No photos copied yet.")
+result_label.pack(padx=20, pady=(20, 10))
+
+def copy_photos():
+    task = BackgroundTask(root, name="copy")
+    dialog = ProgressDialog(root, title="Copying photos", message="Copying 120 photos", maximum=120)
+
+    def work(run):
+        for number in range(1, 121):
+            run.check()  # stops the work once the user has cancelled
+            run.sleep(0.02)  # stands in for copying one photo
+            run.progress(number, f"Photo {number} of 120")
+        return 120
+
+    task.work = work
+    task.done = lambda run, copied: result_label.configure(text=f"Copied {copied} photos.")
+    dialog.attach(task)  # after the handlers: attach keeps the ones already set
+    task.start()
+
+ttk.Button(root, text="Copy photos", command=copy_photos).pack(padx=20, pady=(0, 20))
+"""
+
+[ProgressDialog.options]
+name = "A text for your own use. The dialog does not show it."
+title = "The heading inside the window, and the title of its title bar. Empty leaves both blank."
+message = "The text under the heading. `update()` can change it later."
+cancellable = "When False the window has no Cancel button, and Escape and the close button do nothing."
+maximum = "The value of a full bar, 100 by default. Zero gives a bar that only moves, and `update()` values are then ignored. A negative value raises ValueError."
+
+[ProgressDialog.members]
+is_open = "True while the window is on the screen."
+show = "Opens the window and returns at once. Does nothing when it is open already. From another thread it is handed to the Tk thread."
+close = "Closes the window. From another thread it is handed to the Tk thread."

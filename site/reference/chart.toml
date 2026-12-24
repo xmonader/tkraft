@@ -1,0 +1,45 @@
+[Chart]
+guide = """
+Use a `Chart` to draw numbers as lines, bars, areas, points, candles, a pie or another of the kinds in `kind`. A chart reads numbers and draws them. It has no axes or values the user can type into, so a table of editable numbers belongs in a grid instead.
+
+Give the labels and the series with `set_data(labels, {"North": [4, 6, 5], "South": [3, 2, 7]})`. There is one value per label for each series. `bind_model(model, x="month", y=["north", "south"])` takes the same data from the columns of a model or a list of dicts. A `Series` gives one series its own kind, its own right-hand axis or its own colour. A histogram takes no labels, only the numbers, and a pie or donut draws the values of the first series only.
+
+The user hovers over the chart to see the values, and `values_at(x, y)` gives the same values for a position in the canvas. `on_click` is called with the series name, the position of the point and its value when a value is clicked. `zoom=True` lets the user zoom and pan, and `on_zoom` is called with the first and last label that are in view. For a chart that follows a stream of data, `append(label, values, keep=90)` adds one point to each series and drops the oldest points beyond 90. `to_svg(path)` writes the chart to a file.
+
+`set_axis` changes the minimum, the maximum and the logarithmic scale of an axis. `add_reference` draws a line at a value, and `add_band` draws a band between two values. `toggle` and `set_visible` hide a series, and clicking a legend entry does the same.
+
+Surprises: a value that is empty or not a number leaves a gap in a line and is left out of a bar. The count of such values is in `skipped`. The kind can be changed later with `kind`, and the data is read again as that kind. A logarithmic axis cannot show a stacked, radar, heatmap, pie or donut chart.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.chart import Chart
+
+sales = Chart(root, kind="bar", title="Units sold", x_label="Month", y_label="Units", width=420, height=260)
+sales.set_data(["Jan", "Feb", "Mar", "Apr"], {"North": [4, 6, 5, 8], "South": [3, 2, 7, 4]})
+sales.pack(padx=20, pady=(20, 5))
+
+def chosen(series, index, value):
+    print(f"{series} in month {index + 1}: {value} units")
+
+sales.on_click = chosen
+tk.Button(root, text="Hide South", command=lambda: sales.toggle("South")).pack(padx=20, pady=(5, 20))
+"""
+
+[Chart.options]
+kind = "What the chart draws: `line`, `bar`, `stacked`, `stacked100`, `hbar`, `area`, `scatter`, `combo`, `candlestick`, `histogram`, `radar`, `heatmap`, `pie` or `donut`."
+title = "The title above the plot. Empty for none."
+x_label = "The caption under the label axis. Empty for none."
+y_label = "The caption beside the left value axis. Empty for none."
+legend = "`True` shows the legend. A click on an entry hides or shows its series."
+grid = "`True` draws grid lines behind the plot."
+area = "`True` shades the area under every line, `False` under none. `None` shades only the area under a single series."
+stacked = "`True` piles bars or areas on top of each other, and `\"share\"` shows them as shares of the whole. `None` and `False` do not pile them up. Only for the kinds that can stack, such as `bar`, `hbar`, `area`, `combo`, `stacked` and `stacked100`."
+x_scale = "How the labels are read: `category` for names, `number` for numbers, or `time` for dates and times. `None` picks it from the kind and the labels."
+y2_label = "The caption of the right value axis, which the series with `axis=\"right\"` use."
+bins = "For a histogram: how many bins, from 1 to 10,000, or the rising limits of the bins. `None` picks a round width."
+zoom = "`True` lets the user zoom and pan with the mouse and the keys."
+overview = "`True` adds a strip below the plot with all the data, which shows where the zoomed part lies. Not for pie, donut, radar, hbar or heatmap charts."
+on_click = "Called with the series name, the position of the point and its value when a value is clicked, or when Return is pressed on the marked one."
+on_zoom = "Called with the first and the last label in view each time the visible part changes."
+options = "Other options of a Tk canvas, such as `width` and `height`."

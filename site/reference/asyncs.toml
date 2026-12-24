@@ -1,0 +1,32 @@
+[wrap]
+guide = """
+Use `wrap` when an event handler must wait for something, such as a web request, a database answer or a pause, and the window has to stay usable meanwhile. Write the handler as an `async def` function that uses `await`, then give `wrap` the handler and bind or assign the result where a plain function would go: `button.config(command=asyncs.wrap(self, self.on_save))`. The coroutine runs on the event loop of the application, in short slices between the events of the window, so after an `await` it can change widgets directly. A function that is not `async def` is called as it is, and its result is returned.
+
+Use `await asyncio.sleep(seconds)` for a pause. A blocking call such as `time.sleep` or a plain socket read inside the handler stops the whole window until it returns. Work that only blocks, such as reading a large file, fits `tasks.BackgroundTask` better. After an `await`, check that a widget still exists with `alive(widget)` before you use it, because the user may have closed the form. A `TclError` caused by such a widget is ignored, and any other error goes to the error path of the application with its traceback.
+
+The `overlap` option decides what a new call does while an earlier run is still going. `skip` (the default) ignores it, so a double click on Save saves once. `restart` cancels the running one and starts the new call, which suits a search that follows what the user types. `queue` waits and runs the calls one after the other. `allow` starts every call at once. The `running` property of the handler is `True` while a run is going or waiting.
+
+Surprises: a coroutine started with `spawn(widget, coroutine)` is cancelled when `widget` is destroyed, and the `finally` blocks of a cancelled task still run.
+"""
+sample = """
+import asyncio
+import tkinter as tk
+from tkraft import asyncs
+
+status = tk.Label(root, text="Ready")
+status.pack(padx=20, pady=(20, 4))
+
+async def find_files(folder):
+    status.config(text=f"Searching {folder} ...")
+    await asyncio.sleep(0.2)
+    status.config(text=f"Found 3 files in {folder}")
+
+search = asyncs.wrap(root, find_files, overlap="restart")
+tk.Button(root, text="Search Lisbon", command=lambda: search("Lisbon")).pack(padx=20, pady=(4, 20))
+search("Oslo")
+"""
+
+[wrap.options]
+owner = "The widget whose window the handler belongs to. Its errors go to the error path of that window, and a task that is running when the widget is destroyed is cancelled."
+handler = "The function to call. An `async def` function runs as a task on the event loop, and the call returns at once. Any other function runs at once and its result is returned."
+overlap = "What a new call does while an earlier run is still going: `skip` ignores it, `restart` cancels the earlier run, `queue` runs the new call after the earlier ones, and `allow` starts it at once. Any other value raises `ValueError`."

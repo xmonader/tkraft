@@ -1,0 +1,4 @@
+[Control.members]
+state = "`normal` or `disabled`. Change it with `configure(state=...)` or `set_enabled`."
+enabled = "`True` while the state is `normal`."
+set_enabled = "Enables the control with `True` and disables it with `False`."

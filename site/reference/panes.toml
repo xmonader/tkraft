@@ -1,0 +1,104 @@
+[Panes]
+guide = """
+Use `Panes` for a window split into areas that the user resizes by dragging the splitter between them, such as a list of files beside an editor. For a panel that folds away inside a form, use `panes.Collapsible`.
+
+Add each area with `add_pane(pane, size, minsize, weight)`. `size` is the first size and `minsize` is the smallest size that a drag may reach, both in screen pixels. `weight` decides who gets the room when the window changes size. Panes with a weight share the change by weight. When no pane has a weight, the last pane takes all of it. A pane added while the window is shown takes room from the others. The panes are placed by the split container, so pack the `Panes` itself and do not place the panes yourself.
+
+`sizes()` returns the current size of every pane, and `set_sizes(sizes)` moves the splitters to the given sizes, for example to restore a layout that was saved. A drag never takes a pane below its minimum.
+"""
+sample = """
+import tkinter as tk
+from tkraft import panes
+
+split = panes.Panes(root, orient="horizontal", sashwidth=9)
+split.pack(fill="both", expand=True, padx=16, pady=16)
+
+files = tk.Listbox(split)
+for name in ("report.pdf", "invoice.csv", "notes.md"):
+    files.insert("end", name)
+editor = tk.Text(split, width=40)
+
+split.add_pane(files, size=200, minsize=120, weight=0)
+split.add_pane(editor, minsize=200, weight=1)
+split.set_sizes([160, 340])
+"""
+parts = []
+
+[Panes.options]
+orient = "`horizontal` puts the panes side by side with vertical splitters. `vertical` stacks them with horizontal splitters. Another value raises `ValueError`."
+sashwidth = "The width of a splitter in screen pixels."
+theme = "A theme that the splitter colours follow when it is not the one attached to the window. `None` leaves the colours to the window."
+options = "Other options of a Tk paned window, such as `background`."
+
+[Panes.members]
+add_pane = "Adds a pane at the end. `size` is its first size and `minsize` the smallest it may be dragged to, both in screen pixels. `weight` is its share of a resize of the window, from 0 up. It is 0 when no share is wanted. A negative value raises `ValueError`."
+
+[Accordion]
+guide = """
+Use `Accordion` for a column of panels where one is open at a time, such as the steps of a wizard or the sections of a settings page. It holds `Collapsible` panels. Make each panel with the accordion as its master, then pack it. Its headers are flat rows with a line between them.
+
+With `exclusive` left at `True`, opening one panel closes the others. The list `sections` holds the panels in order. A destroyed panel leaves the list. Set `exclusive=False` for panels that open independently of each other.
+"""
+sample = """
+import tkinter as tk
+from tkraft import panes
+
+accordion = panes.Accordion(root)
+accordion.pack(fill="x", padx=16, pady=16)
+
+for city, street in (("Berlin", "Unter den Linden 1"), ("Lima", "Jiron de la Union 300")):
+    section = panes.Collapsible(accordion, caption=city)
+    section.pack(fill="x")
+    tk.Label(section.body, text=street).pack(padx=12, pady=8, anchor="w")
+
+for section in accordion.sections:
+    section.collapse()
+accordion.sections[0].expand()
+accordion.sections[1].expand()
+print([section.expanded for section in accordion.sections])  # [False, True]
+"""
+parts = []
+
+[Accordion.options]
+exclusive = "`True` closes the other panels when one opens. `False` lets any number of panels stay open."
+options = "Other options of a Tk frame, such as `background`."
+
+[Collapsible]
+guide = """
+Use `Collapsible` for a panel with a header that folds the content away, such as an optional section of a form. Put the children in `body`, not in the panel itself. The header shows the caption and an arrow. A click, Enter or Space on the header opens or closes the panel, unless `interactive` is `False`.
+
+Pack or grid the panel as usual. When it folds in a row, column or grid layout, the panels below it move up. In a `place` layout only the panel itself gets shorter. A panel starts open. To start it folded, call `collapse()` after the layout has sized it.
+
+Use `on_toggle` to react to the user. It is called with the panel and the new state, `True` when open, after every change, whether from a click or from a call. `expanded` holds the current state, and `set_caption` changes the text of the header.
+"""
+sample = """
+import tkinter as tk
+from tkraft import panes
+
+section = panes.Collapsible(root, caption="Shipping address")
+section.pack(fill="x", padx=16, pady=16)
+tk.Label(section.body, text="12 Harbour Road, Lagos").pack(padx=12, pady=8, anchor="w")
+
+def changed(panel, expanded):
+    print(panel.caption, "open" if expanded else "closed")
+
+section.on_toggle = changed
+section.toggle()
+print(section.expanded)  # False
+"""
+parts = []
+
+[Collapsible.options]
+caption = "The text of the header. An empty text shows the arrow alone."
+height = "The height of the panel when it is open, in screen pixels. `0` takes the height that the content asks for."
+header_height = "The height of the header in design pixels. It follows the display scale."
+interactive = "`True` lets a click, Enter or Space on the header open or close the panel. `False` makes the header a plain title, so only `collapse`, `expand` and `toggle` change the panel."
+theme = "A theme whose text colour the caption takes. `None` leaves the colour to the window."
+options = "Other options of a Tk frame, such as `background`."
+
+[Collapsible.members]
+set_caption = "Changes the text of the header."
+collapse = "Folds the panel to its header and calls `on_toggle`. Does nothing when the panel is folded already."
+expand = "Opens the panel again at the height it had, and calls `on_toggle`. In an `Accordion` with `exclusive`, the other open panels close."
+toggle = "Opens the panel when it is folded, and folds it when it is open."
+on_toggle = "Called with the panel and `True` when it opens or `False` when it folds. It is called after the change, for a click, for `expand` and `collapse`, and for a change that an `Accordion` makes."

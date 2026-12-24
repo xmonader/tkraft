@@ -1,0 +1,35 @@
+[read]
+guide = """
+Use `read` when a program needs the value of a control and does not know its kind: a text box, a check box, a scale or a field of this library. It returns the value a user would expect: the text of an entry, a text box, a combo box or a spin box; `True` or `False` for a check box; a number for a scale; and the text of a label or a button.
+
+For a check box, `read` looks at its variable, so a check box with no variable returns `False`. For a control that has no value, such as a listbox or a frame, `read` raises `value.NoValue`, which is a `ValueError`. A field of this library returns its own `value` property.
+
+`read` gives the value at the moment it is called. It does not report changes. A program that must react to a change connects a handler to the control, or uses a Tk variable that the control shares.
+
+Surprises: an entry with a `textvariable` returns the text of that variable, not the text the entry itself holds. A text box returns all of its text, with the line breaks inside it.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.value import read
+
+city = tk.Entry(root, width=24)
+city.insert(0, "Lyon")
+city.pack(padx=20, pady=(20, 5))
+
+news = tk.BooleanVar(value=True)
+box = tk.Checkbutton(root, text="Send news", variable=news)
+box.pack(padx=20, pady=5)
+
+volume = tk.Scale(root, from_=0, to=100, orient="horizontal", length=200)
+volume.set(40)
+volume.pack(padx=20, pady=5)
+
+def save():
+    print(read(city), read(box), read(volume))
+
+tk.Button(root, text="Save", command=save).pack(padx=20, pady=(5, 20))
+"""
+
+[read.options]
+widget = "The control whose value is read: an entry, a text box, a combo box, a spin box, a check box, a scale, a label or a button, or a field of this library."

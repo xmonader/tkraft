@@ -1,0 +1,77 @@
+[Button]
+guide = """
+Use a button for an action that runs at once, such as saving a file or starting an upload. A button with a caption says what it does, so use `press.IconButton` only for a tool that its picture makes clear. For a choice between several items, use `buttons.ButtonGroup`.
+
+Give the caption as `text` and the function to run as `command`. The function takes no arguments. A click, the Space key, the Enter key and `invoke()` all run it. Set `kind` to `accent` for the main action of a form and to `danger` for an action that deletes, because the colour tells the user what the button does.
+
+A button sizes itself to its caption and icon. Pass `width` to fix the width instead. While `loading` is `True`, a spinner turns in place of the icon, and clicks and `invoke()` do nothing.
+"""
+sample = """
+from tkraft.press import Button
+
+saved = []
+
+
+def save() -> None:
+    saved.append("report.csv")
+    print("saved:", saved[-1])
+
+
+button = Button(root, "Save", command=save, kind="accent", icon="save")
+button.pack(padx=20, pady=20)
+
+button.invoke()
+print(len(saved))
+"""
+
+[Button.options]
+text = "The caption. Empty for a button that has only an icon."
+command = "A function with no arguments. It runs on a click, on Space or Enter, and from `invoke()`. `None` for a button that does nothing. Any other value raises `ValueError`."
+kind = "The look: `default`, `accent` (filled, for the main action), `soft`, `ghost` (no outline until the pointer is over it) or `danger` (for a delete). Other values raise `ValueError`."
+icon = "The name of an icon from `icons.names()`, or empty for none. Any other name raises `ValueError`."
+icon_side = "Where the icon stands: `left` or `right` of the caption."
+size = "`sm`, `md` or `lg`. It sets the height and the size of the text and the icon."
+loading = "`True` turns a spinner on in place of the icon. Clicks and `invoke()` do nothing while it is on."
+state = "`normal` or `disabled`. A disabled button is drawn faded and runs no command."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Button.members]
+
+[IconButton]
+guide = """
+Use an icon button for a tool that its picture makes clear, such as refresh or star, in a toolbar or beside a field. Give it a `tooltip` that says what it does, since the tooltip shows when the pointer rests on the button. Use `press.Button` when the action needs a caption.
+
+Set `icon` to a name from `icons.names()`. A click or the Space key runs `command`, which takes no arguments. Set `toggle=True` when the button should stay down after a click. Then each click flips `value`, `on_change` receives the new value, and `command` runs after the flip, so read `value` inside `command` to see the new state.
+
+`invoke()` does the same as a click, from code. Setting `value` on a button that is not a toggle raises `ValueError`.
+"""
+sample = """
+from tkraft.press import IconButton
+
+star = IconButton(root, "star", tooltip="Mark as favourite", toggle=True)
+star.on_change = lambda on: print("Lisbon marked" if on else "Lisbon not marked")
+star.pack(padx=20, pady=20)
+
+star.invoke()
+print(star.value)
+"""
+
+[IconButton.options]
+icon = "The name of an icon from `icons.names()`. It is required: an empty name raises `ValueError`."
+command = "A function with no arguments that runs after each click or key press. `None` for none."
+tooltip = "The text shown when the pointer rests on the button. Empty for no tooltip."
+kind = "The look, as for `Button`: `default`, `accent`, `soft`, `ghost` or `danger`. The default is `ghost`, which has no outline until the pointer is over it."
+size = "`sm`, `md` or `lg`, as for `Button`."
+round = "`True` draws a circle instead of a square with rounded corners."
+toggle = "`True` makes the button stay down after a click. `value` then tells whether it is down."
+state = "`normal` or `disabled`. A disabled button is drawn faded and does not react to clicks or keys."
+options = "Other options of a Tk canvas, such as `width`."
+
+[IconButton.members]
+value = "`True` while a toggle button is down. Setting it calls `on_change` if it changes. For a button without `toggle` it is always `False`, and setting it raises `ValueError`."
+invoke = "Runs the button as a click does. A toggle flips `value` first, then `command` runs. It returns what `command` returns, and `None` when the button is disabled or has no command."
+
+[_Push.members]
+tall = "The height in pixels that the button has for its `size`, or the height of its caption when that is taller."
+
+

@@ -1,0 +1,166 @@
+[Ribbon]
+guide = """
+Use a ribbon for the commands of a large program, such as a document editor, where the commands sit in tabs across the top of the window. For a few commands in one row, use `navigation.Toolbar`. For a list that opens from one button, use `navigation.PopupMenu`.
+
+Add a tab with `add_tab`, a group with `add_group` on the tab, and the commands with `add_button`, `add_toggle`, `add_menu`, `add_split`, `add_gallery` or `add_widget` on the group. Each command method returns its command, so the program can change its text, state or value later. A command can take an `actions.Action`, which gives it its text, icon, state and check mark. The `quick` attribute is the row of small commands above the tabs, such as save and undo.
+
+When the window is narrow, the groups first get smaller, then become one button that opens them in a panel, and what still does not fit goes into the More menu. A double click on a tab, Ctrl+F1, the arrow at the right, or `folded = True` shows only the tabs. A click on a tab then opens its commands over the page.
+
+`value` is the name of the current tab, and `on_change(name)` runs when it changes. `on_fold(folded)` runs when the ribbon folds or unfolds. Each change also sends an event. Press Alt alone, or F10, to show the key tips: a letter on each tab and command. Give a tab, group or command a `key` to choose its letters.
+"""
+sample = """
+from tkraft.ribbon import Choice, Ribbon
+
+bar = Ribbon(root)
+bar.pack(fill="x")
+home = bar.add_tab("Home")
+
+clip = home.add_group("Clipboard", icon="copy")
+clip.add_button("Cut", lambda: print("cut"), icon="close", large=True)
+clip.add_button("Copy", lambda: print("copy"), icon="copy")
+
+def set_style(value):
+    print("style is", value)
+
+styles = home.add_group("Styles")
+style = styles.add_gallery("Style", [Choice("h1", "Heading"), Choice("p", "Text"),
+                                     Choice("quote", "Quote")],
+                           command=set_style, value="p")
+
+bar.quick.add_button("Save", lambda: print("saved"), icon="save")
+print(bar.value, style.value)
+"""
+parts = ["ribbon.RibbonTab", "ribbon.QuickAccess"]
+
+[Ribbon.options]
+state = "`normal` or `disabled`. It covers the tabs and the commands. A widget of your own in a group keeps the state you give it."
+options = "Other options of a Tk frame, such as `background`."
+
+[Ribbon.members]
+tabs = "The tabs in order, the hidden ones included, as a list copy."
+current = "The tab shown, or `None` when no tab is visible. Read only."
+value = "The name of the current tab, or `\"\"` when none is visible. Setting it makes that tab current. A name that is not a visible tab raises `ValueError`. `on_change` runs with the name when it changes."
+folded = "`True` when only the tabs show. Setting it folds or unfolds the ribbon, sends `<<RibbonFolded>>` and calls `on_fold`."
+is_open = "`True` while a tab of a folded ribbon is open over the page. Read only."
+on_fold = "Called with `True` or `False` when the ribbon folds or unfolds, by the user or by the program."
+"<<RibbonTabChanged>>" = "Sent when another tab becomes current. It comes before `on_change`."
+"<<RibbonFolded>>" = "Sent when the ribbon folds or unfolds. It comes before `on_fold`."
+
+[RibbonTab]
+about = "A tab of a ribbon, with its groups. `Ribbon.add_tab` makes it; a tab with a `colour` is contextual, which means the program shows it for what the user has selected in the page."
+parts = ["ribbon.RibbonGroup"]
+
+[RibbonTab.options]
+bar = "The ribbon the tab is in."
+text = "The text on the tab. It must not be blank."
+name = "The name that `Ribbon.value` uses for the tab. It defaults to the text, and two tabs cannot have the same name."
+key = "The letters of its key tip, up to three. They must not begin or end another key of the ribbon."
+colour = "A palette name such as `warning`, or a Tk colour. It makes the tab contextual. `\"\"` makes an ordinary tab."
+visible = "`True` shows the tab. A hidden tab keeps its groups and can be shown again."
+
+[RibbonTab.members]
+text = "The text on the tab. Setting a blank text raises `ValueError`."
+colour = "The colour that makes the tab contextual, as the option. `\"\"` makes it an ordinary tab again."
+visible = "`True` while the tab is shown. Hiding the current tab moves to the last ordinary tab that is still shown, or else to the first one shown."
+
+[RibbonGroup]
+about = "A named group of commands in a tab. It is the master of the widgets that `add_widget` gives it. `RibbonTab.add_group` makes it, and at a narrow size the group shows as one button."
+parts = ["ribbon.RibbonButton", "ribbon.RibbonGallery", "ribbon.Choice"]
+
+[RibbonGroup.options]
+tab = "The tab the group is in."
+text = "The name of the group, shown under its commands. It is also the text of its button when the group is narrow."
+icon = "The icon of the group's button when it is narrow, as a name from `tkraft.icons`. `\"\"` takes the icon of its first command."
+key = "The letters of its key tip, up to three. They must not begin or end another key of the ribbon."
+
+[RibbonGroup.members]
+text = "The name of the group. Setting it changes the name under the commands. An empty name is shown as `Group` on the button."
+widths = "The width of the group at its full, small and icon sizes, and the width of its button, as four numbers in pixels."
+show_in = "Places the group in `master` at `x` and `y`, at the size `level`. The ribbon calls it when it lays out a band or a panel."
+hide = "Hides the group and closes the menus that its commands opened. The ribbon calls it when the group leaves the band."
+
+[RibbonButton]
+about = "A command of a group or of the quick access. `add_button`, `add_toggle`, `add_menu`, `add_split`, and `add_gallery` make commands of these kinds, and each returns the command. A `RibbonGallery` is a command of its own kind."
+
+[RibbonButton.options]
+bar = "The ribbon the command is in."
+kind = "`button`, `toggle`, `menu` or `split`. A `split` command runs its `command` and opens its `items` at the arrow. A `menu` command only opens its `items`."
+text = "The caption of the command. A command needs a caption or an icon."
+command = "Called when a click runs the command, with no arguments, or with the new state for a toggle. `None` means the command does nothing when it runs."
+icon = "The name of an icon from `tkraft.icons`, or `\"\"` for none. At the icon size a command with an icon shows only the icon."
+large = "`True` draws the command large when its group has the full size. At smaller sizes it is drawn small, or as an icon."
+tooltip = "The text shown when the pointer rests on the command. The shortcut of an action is added to it."
+items = "For a `menu` or a `split` command: the entries of its menu, as `navigation.PopupMenu` takes them. A function that returns the entries also works; it is called each time the menu opens."
+value = "For a toggle: `True` starts it down. Other kinds ignore it."
+variable = "For a toggle: a Tk variable that is kept in step with the button."
+state = "`normal` or `disabled`. A disabled command does not run, and its menu does not open."
+home = "The group, or the quick access, that holds the command. It is told when the command changes its size."
+
+[RibbonButton.members]
+value = "For a toggle, `True` while it is down. Setting it on another kind raises `ValueError`. Setting it calls `on_change` when the state changes, but not `command`."
+open_down = "Opens the menu with its first entry lit, for the keyboard."
+put_away = "Closes the menu of the command, when it is open. The ribbon calls it when the command is hidden."
+set_command = "Sets the function that runs for the command. An `actions.Action` that is linked to the command uses this. A program that has a plain command sets `command` instead."
+alive = "`True` while the command exists, that is, while its window has not been destroyed."
+arrowed = "`True` for a `menu` or a `split` command, which shows an arrow. Read only."
+mode_at = "The size the command is drawn at in a group of the size `level`: `large`, `small` or `icon`."
+rows_of = "How many of the three rows the command takes in `mode`: one for `small` and `icon`, and three for `large`."
+set_mode = "Draws the command in `mode`, which is `large`, `small` or `icon`. The group sets it when it arranges its commands."
+opened = "`True` while the menu of a `menu` or a `split` command is open. Read only."
+
+[_Part]
+about = "The base of the drawn parts of a ribbon: commands, galleries, tabs and the bands. Its members are shared by all of them."
+
+[_Part.members]
+enabled = "`True` when the part can be used: its `state` is `normal` and the ribbon is enabled. Read only."
+arrow = "Moves the keyboard from the part in the direction `way`: `left`, `right`, `up`, `down`, `home` or `end`."
+focus_line = "Draws the focus ring around `box`, given as `(left, top, right, bottom)`, when the part has the keyboard. The drawing of a part calls it."
+
+[RibbonGallery]
+about = "A row of choices that the user picks from, with arrows to the other choices and a list of all of them. `RibbonGroup.add_gallery` makes it. It is a command, so it has the members of `RibbonButton` as well."
+
+[RibbonGallery.options]
+bar = "The ribbon the gallery is in."
+text = "The name of the gallery, shown in its list and in its tooltip."
+choices = "The choices: `Choice` objects, `(value, text, icon, colour)` tuples, or plain texts that serve as both value and text. Two choices cannot have the same value."
+command = "Called with the value when the user chooses a choice, also when it is the chosen one already."
+value = "The value of the choice that is chosen at the start. It must be the value of one of the choices, or `None`."
+variable = "A Tk variable kept in step with the value. An empty variable chooses nothing."
+columns = "How many choices are side by side, from 1 to 20. At half size only half of them show."
+icon = "The name of an icon from `tkraft.icons`, shown when the gallery is one button."
+tooltip = "The text shown when the pointer rests on the gallery."
+state = "`normal` or `disabled`. Disabled, no choice can be picked."
+home = "The group that holds the gallery. It is told when the choices change."
+
+[RibbonGallery.members]
+choices = "The choices as a list of `Choice` objects. Setting it replaces them. The value stays when it is still one of them, and otherwise becomes `None` and `on_change` runs."
+value = "The value of the chosen choice, or `None`. Setting a value that is not one of the choices raises `ValueError`. Setting it calls `on_change` when it changes, but not `command`."
+mode_at = "How the gallery is drawn in a group of the size `level`: `full` at the full size, `half` at the small size, where it shows half its columns, and `large` at the icon size, where it is one button."
+shown_columns = "How many choices stand side by side in `mode`, or in the current mode when none is given. In `half` mode it is half the number of columns."
+set_mode = "Draws the gallery in `mode` and keeps the chosen choice in view."
+last_row = "The index of the last row of choices, counted from 0. It is 0 when all the choices fit in one row. Read only."
+areas = "The rectangles of the parts that are shown, as `(left, top, right, bottom)` pixels: `cell:N` for each choice in view, and the arrows `up`, `down` and `all`."
+box_of = "The rectangle of one part from `areas`, such as `cell:0` or `all`."
+invoke = "Opens the list of all the choices, as a click on the gallery does when it is not on a choice."
+arrow = "Left and Right move the highlight through the choices. Any other direction moves the keyboard to the next part of the ribbon."
+is_open = "`True` while the list of all the choices is open. Read only."
+open_menu = "Opens the list of all the choices. Same as `open`."
+
+[Choice]
+about = "One choice of a `ribbon.RibbonGallery`. It is a frozen dataclass; a `(value, text, icon, colour)` tuple works in its place."
+
+[Choice.options]
+value = "What the gallery's `value` and `command` give back. It must differ from the other choices, and it is compared as text."
+text = "The text shown in the cell and in the list. Without a text, an icon or a colour, the value is shown as its text."
+icon = "The name of an icon from `tkraft.icons`, shown in the cell."
+colour = "A palette name such as `accent`, or a Tk colour, that colours the cell. `\"\"` for none."
+
+[QuickAccess]
+about = "The row of small commands above the tabs, such as save and undo. A `Ribbon` has one in its `quick` attribute, and the row is there while it has a command."
+parts = ["ribbon.RibbonButton"]
+
+[QuickAccess.options]
+bar = "The ribbon the quick access is in."
+
+[QuickAccess.members]
+arrange = "Places the commands in `room` pixels. The commands that do not fit go into the More menu at the end. The ribbon calls it."

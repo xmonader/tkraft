@@ -1,0 +1,103 @@
+[DateRangeField]
+guide = """
+Use a date range field for a first day and a last day, such as a report period or a hotel stay. The user types `2030-12-01 to 2030-12-31`, or presses F4 or clicks the icon to open a panel with two months side by side. In the panel the first click sets the start and the second click sets the end. A second click before the start makes it the new start.
+
+`value` is a pair of `datetime.date` values, or None while the field is empty. Text such as `2030-12-01 to 2030-12-31` is accepted too. `on_change` is called with the pair when it changes, and the `<<Changed>>` event is sent at the same time. The panel shows the number of days in the span, and its buttons offer the ready-made choices named in `quick`. A choice with no allowed day is greyed out.
+
+The keys in the panel are the arrows (a day, or a week up and down), Page Up and Page Down (a month, or a year with Ctrl), Home and End, T for today, Enter or Space to pick, and Escape to close. Typed text is read on Enter or when the field is left, and a text that is not a span leaves the value as it was, and the field is marked invalid with the reason in `error`.
+"""
+sample = """
+import datetime
+from tkinter import ttk
+from tkraft.daterange import DateRangeField
+
+period = DateRangeField(
+    root,
+    value=(datetime.date(2030, 12, 1), datetime.date(2030, 12, 31)),
+    minimum=datetime.date(2030, 1, 1),
+    maximum=datetime.date(2031, 12, 31),
+    max_days=93,
+    quick=("this_month", "last_month"),
+    format="%d.%m.%Y",
+)
+period.pack(padx=20, pady=(20, 10))
+summary = ttk.Label(root, text="31 days, 01.12.2030 to 31.12.2030")
+summary.pack(padx=20, pady=(0, 20))
+
+def show_period(value):
+    if value is None:
+        summary.configure(text="No period chosen")
+        return
+    first, last = value
+    days = (last - first).days + 1
+    summary.configure(text=f"{days} days, {first.strftime('%d.%m.%Y')} to {last.strftime('%d.%m.%Y')}")
+
+period.on_change = show_period
+"""
+
+[DateRangeField.options]
+value = "The span as a pair of dates, or text such as `2030-12-01 to 2030-12-31`. None or empty leaves it empty. A span outside the limits, or longer than `max_days`, raises ValueError."
+minimum = "The first day that may be chosen, as a date or ISO text. Empty means no lower limit. The start of a span may not be before it."
+maximum = "The last day that may be chosen, given the same way as `minimum`. Empty means no upper limit. The end of a span may not be after it."
+max_days = "The most days a span may hold, counting both ends. A whole number from 1 up. None means no limit."
+quick = "The ready-made choices that the panel offers as buttons: any of `today`, `last_7_days`, `this_month` and `last_month`. Another name raises ValueError."
+first_weekday = "The first day of each week in the panel: 0 for Monday up to 6 for Sunday."
+format = "The `strftime` pattern that writes each date, such as `%d.%m.%Y`. It must not contain ` to `, and it must read back to the same date, or ValueError is raised."
+variable = "A `tk.StringVar` that is kept in step with the value as ISO text, such as `2030-12-01 to 2030-12-31`, or empty text when there is no value. Any other kind of variable raises ValueError."
+state = "`normal`, `readonly` or `disabled`. A readonly field shows the span and does not change it."
+placeholder = "Grey text shown in an empty field. The default is `Start to end`. Empty shows none."
+options = "Other options of a Tk entry. The default `width` is 26 characters."
+
+[DateRangeField.members]
+"<<Changed>>" = "An event sent after the span changes, whether the user or the program changed it. Bind it with `bind(\"<<Changed>>\", handler)`."
+
+[DateTimeField]
+guide = """
+Use a date time field for one moment, such as an appointment. It is a date field and a time field side by side, and together they make one `datetime.datetime`. The date part has its own calendar, and the time part has a list of times.
+
+`value` is None until both parts are filled in. `error` says why the two parts do not make a value yet, for example when one part is empty or when a part is not valid. A moment outside `minimum` and `maximum` is refused, and the field shows the limit in its error. `on_change` is called with the moment when it changes, and so is the `<<Changed>>` event. The two parts are the attributes `date` and `time`, if you need to set one of them alone.
+
+Moments with a time zone are refused, because the fields cannot show a zone. The value is kept to the minute unless `seconds` is True.
+"""
+sample = """
+import datetime
+from tkinter import ttk
+from tkraft.daterange import DateTimeField
+
+appointment = DateTimeField(
+    root,
+    value=datetime.datetime(2030, 6, 1, 9, 15),
+    minimum=datetime.datetime(2030, 1, 1, 0, 0),
+    maximum=datetime.datetime(2030, 12, 31, 18, 0),
+    step=15,
+    date_format="%d.%m.%Y",
+)
+appointment.pack(padx=20, pady=(20, 10))
+booked = ttk.Label(root, text="Booked for 01.06.2030 09:15")
+booked.pack(padx=20, pady=(0, 20))
+
+def show_booking(value):
+    if value is None:
+        booked.configure(text=appointment.error or "Pick a date and a time")
+    else:
+        booked.configure(text=f"Booked for {value.strftime('%d.%m.%Y %H:%M')}")
+
+appointment.on_change = show_booking
+"""
+
+[DateTimeField.options]
+value = "The moment as a `datetime.datetime`, or ISO text such as `2030-12-31 13:45`. None leaves both parts empty. A moment with a time zone, or outside the limits, raises ValueError."
+minimum = "The earliest moment allowed, as a datetime or ISO text. Empty means no lower limit. A moment with a time zone raises ValueError."
+maximum = "The latest moment allowed, given the same way as `minimum`. Empty means no upper limit."
+first_weekday = "The first day of each week in the date calendar: 0 for Monday up to 6 for Sunday."
+date_format = "The `strftime` pattern that writes the date part, such as `%d.%m.%Y`. It must read back to the same date, or ValueError is raised."
+seconds = "Shows the seconds in the time part and keeps them. Without it, the seconds of a value are set to zero."
+hour12 = "Shows the time part with AM or PM."
+step = "The minutes that Up and Down change the time part by. From 1 to 720."
+variable = "A `tk.StringVar` that is kept in step with the value as ISO text, such as `2030-12-31 13:45`, or empty text when there is no value. Any other kind of variable raises ValueError."
+state = "`normal`, `readonly` or `disabled`. It applies to both parts."
+
+[DateTimeField.members]
+focus_set = "Puts the keyboard focus in the date part."
+value = "The moment, or None until both parts are filled in. Setting it fills both parts and sends `<<Changed>>` when the moment changed."
+"<<Changed>>" = "An event sent after the moment changes, whether the user or the program changed it."

@@ -1,0 +1,83 @@
+[from_markdown]
+guide = """
+Use `from_markdown` to turn a Markdown text, such as a file of notes or a message written in Markdown, into a document. The document is a list of blocks, the value that `richtext.RichTextEditor.value` takes. It needs no display, so it can run on a server or in a test.
+
+Text that is not Markdown is read as plain text, so the function does not fail on bad input. It keeps headings, lists, quotes, code blocks, links, bold, italic, strikethrough and inline code. Markdown has no colours, sizes or font families, so none are made. A table becomes a code block. A value that is not text raises `ValueError`.
+"""
+sample = '''
+from tkraft import rich_format
+
+notes = rich_format.from_markdown("""# Visit notes
+
+Bring **the tickets** and a pen.
+
+- Call [Ana Ruiz](https://www.museo-lima.org/contact)
+- Pay the parking
+""")
+
+for block in notes:
+    print(block["type"], "".join(run["text"] for run in block["runs"]))
+print(len(notes))
+'''
+parts = []
+
+[from_markdown.options]
+text = "The Markdown text. A value that is not a string raises `ValueError`."
+
+[to_markdown]
+guide = """
+Use `to_markdown` to store a document as Markdown text, for a file that a person edits later or for a system that reads Markdown. It takes a document as `richtext.RichTextEditor.value` gives it, and returns a string. `None` is the empty document. The editor has a method `to_markdown()` that gives the same result.
+
+Markdown has no syntax for colours, sizes, font families or picture widths, so they are not written. Underline is written as `<u>`. A document that is not valid raises `ValueError`.
+"""
+sample = """
+from tkraft import rich_format
+
+document = [
+    {"type": "heading", "level": 2, "align": "left", "runs": [{"text": "Shopping"}]},
+    {"type": "check", "level": 0, "align": "left", "checked": True, "runs": [{"text": "Milk"}]},
+    {"type": "check", "level": 0, "align": "left", "checked": False, "runs": [{"text": "Eggs", "bold": True}]},
+]
+print(rich_format.to_markdown(document))
+"""
+parts = []
+
+[to_markdown.options]
+document = "The document, a list of blocks as `rich_format` describes them. `None` is the empty document. A value that is not a valid list of blocks raises `ValueError`."
+
+[from_html]
+guide = """
+Use `from_html` to read a web page or a piece of HTML, such as text copied from a page, into a document. It keeps what Markdown cannot write: colours, sizes, font families, alignment and picture widths. Like `from_markdown`, it needs no display.
+
+It does not fail on bad HTML. Unknown elements keep their text, and the contents of `script` and `style` are dropped. A value that is not text raises `ValueError`. Pass the result to the `value` of an editor to show it.
+"""
+sample = """
+from tkraft import rich_format
+
+page = '<h2>Tickets</h2><p>Open <b>daily</b> from <span style="color: #1f6f43">9 am</span>.</p>'
+document = rich_format.from_html(page)
+for block in document:
+    print(block["type"], [run["text"] for run in block["runs"]])
+print([run for run in document[1]["runs"] if "color" in run])
+"""
+parts = []
+
+[from_html.options]
+text = "The HTML text. A value that is not a string raises `ValueError`."
+
+[to_html]
+guide = """
+Use `to_html` to turn a document into a piece of HTML for the body of a web page, such as a preview of a note. It keeps the formats that HTML has: bold, italic, underline, strikethrough, code, colours, highlights, sizes, font families and links. Every text and every address is escaped, so the result can be put into a page.
+
+`None` is the empty document. A document that is not valid raises `ValueError`. The editor has a method `to_html()` that gives the same result.
+"""
+sample = '''
+from tkraft import rich_format
+
+document = rich_format.from_markdown("## Opening hours\n\nOpen **daily**, 9 to 17.")
+print(rich_format.to_html(document))
+'''
+parts = []
+
+[to_html.options]
+document = "The document, a list of blocks as `rich_format` describes them. `None` is the empty document. A value that is not a valid list of blocks raises `ValueError`."

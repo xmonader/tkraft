@@ -1,0 +1,55 @@
+[CoolBar]
+guide = """
+Use a cool bar for toolbars, a menu bar and search boxes that the user should be able to move, resize and hide, such as the top bar of an editor. A toolbar that never moves fits `navigation.Toolbar` better, and a menu for one window fits `window.MenuBar`.
+
+Each part of the bar is a band. `add(name, build, title=...)` adds a band and returns it; `build` is a widget class, a function that is called with the parent, or a widget that was made in `body(name)` first. The content is kept in `Band.content`. `band(name)` returns a band by its name, and `names()` lists them in order. A band can be hidden with `hide(name)` and shown again with `show(name)`, and it keeps its place.
+
+The user drags the grip of a band to move it or to change its width, and a right click on the bar lists the bands with a check mark on the shown ones. Locking the bar removes the grips. A toolbar that does not fit in its band hides its last buttons behind a chevron.
+
+Save the arrangement with `layout()`, which returns a dictionary that `json` can store, and bring it back with `restore(saved)`. `on_layout()` runs and `<<LayoutChanged>>` is sent after any change of the arrangement, once for several changes in a row. Widths in a layout are pixels, while `min_width` and `ideal_width` are design pixels.
+"""
+sample = """
+import tkinter as tk
+from tkraft.navigation import Toolbar
+from tkraft.rebar import CoolBar
+
+bar = CoolBar(root)
+bar.pack(fill="x")
+tools = bar.add("tools", Toolbar, title="Standard", new_row=True).content
+tools.add_button("save", "Save", lambda: print("save"))
+tools.add_button("copy", "Copy", lambda: print("copy"))
+
+entry = tk.Entry(bar.body("search"), width=20)
+entry.pack(padx=6, pady=4)
+bar.add("search", entry, title="Search", min_width=120, ideal_width=240)
+
+bar.hide("search")
+print(bar.is_visible("search"), bar.names())
+print(bar.layout()["hidden"])
+"""
+parts = ["rebar.Band"]
+
+[CoolBar.options]
+side = "`top` or `bottom`: the edge of the window where the bar stands. The line that parts it from the page is on the other side."
+orient = "Must be `horizontal`. A vertical bar is not supported, so any other value raises `ValueError`."
+locked = "`True` removes the grips, and the bands stay where they are. The same as setting `locked`."
+state = "`normal` or `disabled`. Disabled, the bands and the widgets on them are disabled too."
+options = "Other options of a Tk frame, such as `background`."
+
+[CoolBar.members]
+band = "The band with this name. A name that is not a band raises `ValueError`."
+is_visible = "`True` when the band with this name is shown. A name that is not a band raises `ValueError`."
+show = "Shows a hidden band again, in the place it had."
+on_layout = "Called with no arguments after the arrangement changes, by the user or by the program. Several changes in a row call it once."
+"<<LayoutChanged>>" = "Sent after the arrangement changes, together with `on_layout`."
+
+[Band]
+about = "One band of a `CoolBar`, with its grip, its title, its content and its chevron for what is cut off. `CoolBar.add` and `CoolBar.band` give it to you. `content` is the widget on the band, `chevron` the button that opens the menu of what is cut off, `grip` the gripper, and `menu` the menu of the chevron. `shown` tells whether the band is visible."
+
+[Band.options]
+bar = "The bar the band is on."
+key = "The name of the band, as it was given to `CoolBar.add`."
+
+[Band.members]
+title = "The name of the band in the list of bands. Setting it renames the band in that list, and the band shows it as well when it was added with `show_title`."
+overflow = "The function given to `CoolBar.add` as `overflow`. The bar calls it with the number of pixels of the content that still show, and it returns the entries of the menu for what is cut off. `None` when there is no such function."

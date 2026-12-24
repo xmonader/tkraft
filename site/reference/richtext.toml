@@ -1,0 +1,62 @@
+[RichTextEditor]
+guide = """
+Use `RichTextEditor` when the user writes text with bold, italic, colours, headings, lists, links or pictures, such as a note or a message. For one line of plain text use an entry. For program code use `codeview.CodeEditor`. For Markdown that is only read, use `markdown.MarkdownView`.
+
+The content is `value`: a list of blocks, one dictionary for each paragraph, heading, list item, quote, code block, rule or picture. The block types are the ones that `rich_format` describes. Read `value` to get the document, and set it to show one. Setting `value` removes the undo steps. `to_markdown()`, `to_html()`, `from_markdown(text)` and `from_html(text)` convert the document to and from those formats without a display. `plain_text` gives the text without any format.
+
+`on_change` is called with the whole document after each change. For a long document this takes time, so use `watch(callback)` when you only need to know that the text changed. Setting `value` calls `on_change` only when the content is different. The editor calls `on_link(address)` when the user opens a link, which is Ctrl+click, or Alt+Enter with the cursor on the link. With `on_link` left as `None`, only web and mail addresses are opened, in the browser.
+
+Ctrl+Z and Ctrl+Y undo and redo. `undo_manager` can be connected to an Edit menu. A picture on the web is not loaded, and the editor shows its description instead. A picture with a relative path is read from `base_dir`. With `state="readonly"` the user can select the text and open links, but cannot change it.
+"""
+sample = """
+from tkraft.richtext import RichTextEditor
+
+def saved(document):
+    print("document has", len(document), "blocks")
+
+editor = RichTextEditor(root, placeholder="Write a note", width=50, height=8)
+editor.pack(fill="both", expand=True, padx=16, pady=16)
+editor.on_change = saved
+editor.value = [
+    {"type": "heading", "level": 1, "runs": [{"text": "Visit notes"}]},
+    {"type": "bullet", "level": 0, "runs": [{"text": "Bring "}, {"text": "the tickets", "bold": True}]},
+]
+print(editor.to_markdown())
+"""
+parts = []
+
+[RichTextEditor.options]
+value = "The document as a list of blocks, as `rich_format` describes them. `None` gives an empty document."
+toolbar = "`True` puts a format bar above the text. `False` leaves the bar out. A `richtext.FormatBar` placed elsewhere can work for the editor."
+state = "`normal` lets the user edit. `readonly` keeps the text as it is, but lets the user select it and open links. `disabled` shows the text and does not respond to the user."
+placeholder = "The text in grey that is shown while the editor is empty. It goes away when the user types."
+base_dir = "The folder that relative picture paths are read from. An empty text means the current folder of the program."
+on_link = "A function that is called with the address of a link the user opens. `None` opens web and mail addresses in the browser."
+width = "The width of the text area in characters."
+height = "The height of the text area in lines."
+max_image_width = "The widest that a picture is shown, in design pixels. A wider picture is scaled down and keeps its proportions."
+undo_limit = "How many undo steps are kept. The oldest step is dropped first."
+options = "Other options of a Tk frame, such as `background`."
+
+[FormatBar]
+guide = """
+Use `FormatBar` to show the buttons of a rich text editor in another place than above the text, or to show only some of them. Give it the editor as the second argument, and the buttons in `items`. The names are the ones in `richtext.BAR_ITEMS`, and `-` makes a gap between groups. `families` lists the fonts in the font list. Fonts that are not installed are left out.
+
+A `RichTextEditor` with `toolbar=True` makes a bar with every button. Buttons that do not fit the width are in a menu behind the three dots. The buttons show the format at the cursor, and a click applies a format to the selected text or to the next text typed. Use `attach(editor)` to make the bar work for another editor, or for `None`.
+"""
+sample = """
+from tkraft.richtext import FormatBar, RichTextEditor
+
+editor = RichTextEditor(root, toolbar=False, height=6)
+bar = FormatBar(root, editor, items=("bold", "italic", "-", "bullet", "number", "-", "link"))
+bar.pack(fill="x", padx=16, pady=(16, 0))
+editor.pack(fill="both", expand=True, padx=16, pady=16)
+print(sorted(bar.buttons))  # ['bold', 'bullet', 'italic', 'link', 'number']
+"""
+parts = []
+
+[FormatBar.options]
+editor = "The `RichTextEditor` whose text the buttons change. `None` leaves the buttons without an editor."
+items = "The buttons to show, in order, from `richtext.BAR_ITEMS`. `-` is a separator. Another name raises `ValueError`."
+families = "The font families that the font list offers. Those not installed on the computer are left out."
+options = "Other options of a Tk frame, such as `background`."

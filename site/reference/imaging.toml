@@ -1,0 +1,28 @@
+[Source]
+guide = """
+Use `Source` to read one picture file and draw it at any size, for example to show a photo in a box that has a fixed size. Make the `Source` once, then call `render` each time the box changes. `render` gives back a `tk.PhotoImage` of exactly the box size, which you show in a label, a canvas or a button.
+
+`render(mode, width, height)` takes a fit mode: `none` keeps the natural size, `stretch` fills the box and changes the proportions, `contain` shows all of the picture inside the box, `cover` fills the box and cuts the edges, `centre` puts the natural size in the middle and `tile` repeats it. The result is cached: the same arguments give the same image, so do not change it. `scale` multiplies the natural size for `none`, `centre` and `tile`, which is how a program follows a larger display.
+
+The natural size is in `width` and `height` on the object. PNG, GIF and PPM files need only Tk. JPEG and WebP files need the Pillow package (`pip install Pillow`); without it, the constructor raises `MissingPillow` with the install command. A file that cannot be read raises `ImagingError`, and its message can be shown to the person as it is.
+
+Surprises: a `Source` reads the file once, when it is made. To show a file that has changed, make a new `Source`. Without Pillow, Tk can scale only by whole-number ratios, so the picture is close to the requested size but not exact. With Pillow the scaling is smooth and exact.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft import imaging
+
+sky = tk.PhotoImage(master=root, width=60, height=40)
+sky.put("#2563eb", to=(0, 0, 60, 20))
+sky.put("#f59e0b", to=(0, 20, 60, 40))
+sky.write("sky.png", format="png")
+
+picture = imaging.Source(root, "sky.png")
+shown = picture.render("cover", 200, 120)
+label = tk.Label(root, image=shown)
+label.pack(padx=20, pady=20)
+"""
+
+[Source.options]
+path = "The file to read: a PNG, GIF or PPM file, or a JPEG or WebP file when Pillow is installed. The file is read once, when the `Source` is made."

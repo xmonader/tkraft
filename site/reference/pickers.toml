@@ -1,0 +1,239 @@
+[MonthCalendar]
+guide = """
+Use a month calendar when the day must be visible at all times, such as a booking form. For a field that shows a calendar only when the user asks for it, use `pickers.DateField`.
+
+`value` is the selected day as a `datetime.date`, or None. With `range_mode` on, the first click picks the start, the second click picks the end, and `value` is a pair of dates. The end may come before the start. The days outside `minimum` and `maximum` are greyed out and cannot be picked. Each time a day or a range is completed, `on_change` is called with the new value. A click on a day that was already selected does not call it again.
+
+The keys are the arrows (a day, or a week up and down), Page Up and Page Down (a month, or a year with Ctrl), Home and End, T for today, and Enter or Space to pick. In `range_mode`, Shift with an arrow extends the range. A double click calls `on_activate` with the day, and so does Enter (in `range_mode`, once the range is complete). This is the usual place to close a dialog.
+"""
+sample = """
+import datetime
+from tkinter import ttk
+from tkraft.pickers import MonthCalendar
+
+stay = MonthCalendar(
+    root,
+    value=(datetime.date(2030, 12, 20), datetime.date(2030, 12, 24)),
+    minimum=datetime.date(2030, 12, 1),
+    maximum=datetime.date(2030, 12, 31),
+    range_mode=True,
+)
+stay.pack(padx=20, pady=(20, 10))
+nights = ttk.Label(root, text="4 nights")
+nights.pack(padx=20, pady=(0, 20))
+
+def show_stay(value):
+    if value is None:
+        nights.configure(text="Pick the arrival and the departure day")
+        return
+    start, end = value
+    nights.configure(text=f"{(end - start).days} nights from {start.strftime('%d %b')}")
+
+stay.on_change = show_stay
+"""
+
+[MonthCalendar.options]
+value = "The selected day as a `datetime.date`, or None. In `range_mode`, a pair of dates or None. Setting it shows the month of the start. A day outside the limits raises ValueError."
+minimum = "The first day that can be picked, as a date or as text like `2030-12-31`. Empty means no lower limit."
+maximum = "The last day that can be picked, given the same way as `minimum`. Empty means no upper limit."
+first_weekday = "The day that starts each row: 0 for Monday up to 6 for Sunday. Any other value raises ValueError."
+range_mode = "When True, the first pick starts a range and the second pick ends it, and `value` is a pair of dates."
+show_today = "Whether today is marked on the grid."
+state = "`normal` or `disabled`. A disabled calendar greys out and ignores clicks and keys."
+bordered = "Whether the calendar draws a border of its own. Set it to False inside a panel that has a border already."
+options = "Other options of a Tk frame, such as `width`."
+
+[MonthCalendar.members]
+value = "The same as the `value` option. Setting it selects the day and calls `on_change`."
+range = "The start and the end as a pair of dates, or None while no range is complete."
+first_weekday = "The same as the `first_weekday` option."
+set_limits = "Changes the first and the last day that can be picked. A day already selected stays selected, even when it is now outside the limits."
+on_activate = "A function that is called with the day after a double click on it, or after Enter. In `range_mode` Enter counts only when a range is complete."
+
+[DateField]
+guide = """
+Use a date field for one date, one time, or both together. Its `mode` is `date`, `time` or `datetime`. The field shows its value as text in `format`, and the user can type that text, or press F4 or Alt+Down, or click the icon to open a calendar. A time-only field opens a list of times instead. With `datetime` the calendar also has a time box.
+
+`value` is a `datetime.date`, `datetime.time` or `datetime.datetime`, or None when the field is empty. Typed text is read when the user presses Enter or leaves the field. Text that does not read as a value leaves the value as it was, and the reason is in `error`. `on_change` is called with the new value when the value changes. While the user types, that is as soon as the text reads as a value.
+
+Up and Down move the value by a day, or by a minute in a time-only field. Page Up and Page Down move it by a month, or by an hour in a time-only field. Shift with Up or Down moves a `datetime` by an hour. An empty field starts at the current moment with these keys. A value outside `minimum` or `maximum` is refused.
+"""
+sample = """
+import datetime
+from tkinter import ttk
+from tkraft.pickers import DateField
+
+due = DateField(
+    root,
+    value=datetime.date(2030, 12, 31),
+    minimum=datetime.date(2030, 12, 1),
+    maximum=datetime.date(2031, 12, 31),
+    format="%d.%m.%Y",
+)
+due.pack(padx=20, pady=(20, 10))
+summary = ttk.Label(root, text="Due: 31.12.2030")
+summary.pack(padx=20, pady=(0, 20))
+
+def show_due(value):
+    if due.error:
+        summary.configure(text=due.error)
+    elif value is None:
+        summary.configure(text="No due date")
+    else:
+        summary.configure(text=f"Due: {value.strftime('%d.%m.%Y')}")
+
+due.on_change = show_due
+"""
+
+[DateField.options]
+mode = "`date`, `time` or `datetime`. Any other value raises ValueError."
+value = "The starting value: a date, a time or a datetime, or ISO text such as `2030-12-31`. None or empty leaves the field empty. A value outside the limits raises ValueError."
+format = "The `strftime` pattern that writes and reads the text, such as `%d.%m.%Y`. Empty uses `%Y-%m-%d` for a date, `%H:%M` for a time and `%Y-%m-%d %H:%M` for a datetime. A pattern that does not read back to the same value raises ValueError."
+minimum = "The earliest value allowed, as a date, a datetime or ISO text. Empty means no lower limit."
+maximum = "The latest value allowed, given the same way as `minimum`. Empty means no upper limit."
+first_weekday = "The first day of each row in the calendar: 0 for Monday up to 6 for Sunday."
+state = "`normal`, `readonly` or `disabled`. A readonly field shows its value and does not change it."
+placeholder = "Grey text shown in an empty field. Empty shows none."
+options = "Other options of a Tk entry, such as `width`."
+
+[DateField.members]
+first_weekday = "The same as the `first_weekday` option. Setting it takes effect the next time the calendar opens."
+configure_state = "Sets the `state`, the same as `configure(state=...)`."
+
+[TimeField]
+guide = """
+Use a time field for a time of day, such as the start of a shift. Type it as `9:30`, `930`, `21.05` or `9:30 pm`, and the field shows it in its own form. Press F4 or Alt+Down, or click the icon, to open a list of times in steps of `list_step` minutes.
+
+`value` is a `datetime.time`, or None when the field is empty. Typed text is read on Enter or when the user leaves the field. Text that is not a time leaves the value as it was, and the reason is in `error`. `on_change` is called with the new value when it changes.
+
+Up and Down change the part of the time where the cursor stands: the hour, the minute (by `step` minutes), the second or the AM or PM. Page Up and Page Down move the part under the cursor by ten times as much. With an empty field, Up or Down starts at the current time. A time outside `minimum` and `maximum` is refused, and the list leaves those times out.
+"""
+sample = """
+import datetime
+from tkinter import ttk
+from tkraft.pickers import TimeField
+
+start = TimeField(
+    root,
+    value=datetime.time(9, 30),
+    step=15,
+    hour12=True,
+    minimum=datetime.time(8, 0),
+    maximum=datetime.time(18, 0),
+)
+start.pack(padx=20, pady=(20, 10))
+shift = ttk.Label(root, text="The shift starts at 09:30 AM")
+shift.pack(padx=20, pady=(0, 20))
+
+def show_start(value):
+    if value is None:
+        shift.configure(text="Pick the start of the shift")
+    else:
+        shift.configure(text=f"The shift starts at {value.strftime('%I:%M %p')}")
+
+start.on_change = show_start
+"""
+
+[TimeField.options]
+value = "The time as a `datetime.time`, or text such as `13:45`. None or empty leaves the field empty. A time outside the limits raises ValueError."
+seconds = "Shows the seconds too, as `13:45:10`, and reads them."
+hour12 = "Shows the time with AM or PM, as `9:30 PM`, instead of `21:30`."
+step = "The minutes that Up and Down change the time by when the cursor is in the minutes. From 1 to 720."
+list_step = "The minutes between the times of the list. From 0 to 720. Zero takes `step`, or 30 when `step` is under 5."
+minimum = "The earliest time allowed. The list leaves out the times before it. Empty means no lower limit."
+maximum = "The latest time allowed. The list leaves out the times after it. Empty means no upper limit."
+state = "`normal`, `readonly` or `disabled`. A readonly field shows its time and does not change it."
+placeholder = "Grey text in an empty field. The default is `hh:mm`, with `:ss` or ` AM` added when `seconds` or `hour12` is set. Empty shows none."
+options = "Other options of a Tk entry, such as `width`."
+
+[ColorField]
+guide = """
+Use a colour field when the user types or picks a colour that goes into a form. For a colour dialog with an opacity option, use `choosers.ColorDialog`.
+
+`value` is the colour as `#rrggbb`, or `""` when the field is empty. Hex text without the `#`, and Tk colour names such as navy, are turned into `#rrggbb`. Any other text raises ValueError when it is set from code, and when typed the field shows the reason in `error`. A small swatch beside the text shows the colour.
+
+Press F4, or click the swatch or the arrow, to open a panel with a colour area, a hue bar and a palette. The value changes while the user drags in the panel, so `on_change` is called many times during a drag. The palette is set with `colors`.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.pickers import ColorField
+
+accent = ColorField(
+    root,
+    value="#2563eb",
+    colors=["#2563eb", "#16a34a", "#dc2626", "#f59e0b", "#111827"],
+)
+accent.pack(padx=20, pady=(20, 10))
+preview = ttk.Label(root, text="Accent colour: #2563eb")
+preview.pack(padx=20, pady=(0, 20))
+
+def show_colour(value):
+    preview.configure(text=f"Accent colour: {value or 'none'}")
+
+accent.on_change = show_colour
+"""
+
+[ColorField.options]
+value = "The colour as `#rrggbb`, or `\"\"` for none. Hex text without the `#` and Tk colour names are converted. Other text raises ValueError."
+colors = "The colours of the palette, as `#rrggbb` texts or Tk colour names. Empty removes the palette. An empty text in the list raises ValueError. Without a value the built-in palette is shown."
+state = "`normal`, `readonly` or `disabled`. A readonly field shows the colour and does not open the panel."
+placeholder = "Grey text shown in an empty field. The default is `#rrggbb`."
+options = "Other options of a Tk entry, such as `width`."
+
+[AutoCombobox]
+guide = """
+Use an auto combobox to choose one text from a long list, such as a city or a customer. The user types a few letters, and the drop-down list keeps only the items that contain them. Items that start with the letters come first. Case does not matter. For a short fixed list of choices, a plain combobox is enough.
+
+The items come from `items`, a list of texts, or from `model`, where the text of `column` in each row is used. `value` is the chosen text. `on_change` is called with it when it changes. With `strict` on, which is the default, the user can only choose an item, and text that is not an item is put back to the last value when the user leaves the field. Set `strict` to False to keep any text as the value.
+
+Up and Down move through the list, Enter picks the highlighted item, Escape closes the list, and F4 or Alt+Down opens it. Two items that differ only in case are both kept. An exact match wins.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.pickers import AutoCombobox
+
+cities = [
+    "Amsterdam", "Athens", "Barcelona", "Berlin", "Bordeaux", "Brussels", "Budapest",
+    "Lisbon", "London", "Lyon", "Madrid", "Milan", "Munich", "Oslo", "Paris", "Porto",
+    "Prague", "Rome", "Vienna", "Warsaw",
+]
+city = AutoCombobox(root, items=cities, value="Lisbon", placeholder="Type a city", max_rows=6, width=24)
+city.pack(padx=20, pady=(20, 10))
+ship_to = ttk.Label(root, text="Ship to: Lisbon")
+ship_to.pack(padx=20, pady=(0, 20))
+
+def city_chosen(value):
+    ship_to.configure(text=f"Ship to: {value}" if value else "Ship to: no city yet")
+
+city.on_change = city_chosen
+"""
+
+[AutoCombobox.options]
+items = "The texts to choose from. Each item is turned into text. Setting it while the list is open refreshes the list."
+value = "The chosen text. With `strict`, it must be one of the items, ignoring case, or ValueError is raised. Empty means nothing is chosen."
+strict = "When True, only items can be chosen. When False, the typed text is kept as the value."
+max_rows = "The most rows the drop-down list shows before it scrolls. From 1 to 50."
+placeholder = "Grey text in an empty field. Empty shows none."
+state = "`normal`, `readonly` or `disabled`. A readonly field shows its value and does not open the list."
+options = "Other options of a Tk entry, such as `width`."
+model = "A model whose rows become the items. Its text in `column` is used. Setting it replaces the items that `items` gave."
+column = "The model column whose text is shown. Empty means the first column."
+
+[AutoCombobox.members]
+items = "A copy of the items as a list. Setting it replaces the items, as the `items` option does."
+value = "The chosen text. Setting it checks it against the items when `strict` is on, and calls `on_change` when it changed."
+is_open = "True while the drop-down list is open."
+open_list = "Opens the drop-down list, showing the items that match the typed text."
+close_list = "Closes the drop-down list. The value does not change."
+
+[_TypedField.members]
+value = "The value. Setting it checks it, shows it in the field and calls `on_change` when it changed. A value that is not allowed raises ValueError."
+is_open = "True while the panel is open."
+toggle_popup = "Opens the panel if it is closed, or closes it if it is open. Does nothing while the field is not `normal`."
+open_popup = "Opens the panel, starting from the last good value. Does nothing while the field is not `normal` or the panel is open."
+close_popup = "Closes the panel. The value of the field does not change."
+
+[_Limited.members]
+set_limits = "Changes the earliest and the latest value. The value already in the field stays, even when it is now outside them."
+minimum = "The earliest value allowed, or None."
+maximum = "The latest value allowed, or None."

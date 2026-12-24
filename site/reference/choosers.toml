@@ -1,0 +1,76 @@
+[ColorDialog]
+guide = """
+Use a colour dialog when the user picks a colour by eye, such as a highlight or a chart colour. For a colour that the user types into a form, `pickers.ColorField` fits better.
+
+Call `execute()`. It returns the colour as text, `#rrggbb`, or None when the user cancels. With `alpha=True` it returns `#rrggbbaa`, where the last two digits are the opacity. The user can pick from the colour area and the hue bar, from the palette and the theme colours, or from the colours chosen before in this program, under Recent. Typing a hex value or the R, G, B, H, S and V numbers also works.
+
+The dialog is modal, so call it from a button's handler. Enter accepts, Escape cancels, and Tab moves from one part to the next. The pipette button takes a colour from anywhere on the screen. It needs Pillow, and it is left out where the desktop does not let programs read the screen, such as Wayland.
+
+A colour that is returned is remembered in the Recent row for the rest of the run. `initialcolor` that is not a colour raises ValueError, and so does an eight-digit colour when `alpha` is False.
+"""
+sample = """
+import tkinter as tk
+from tkraft.choosers import ColorDialog
+
+swatch = tk.Label(root, text="Invoice highlight", width=24, height=3, bg="#2563eb", fg="white")
+swatch.pack(padx=20, pady=(20, 10))
+
+def pick_highlight():
+    colour = ColorDialog(
+        root,
+        title="Invoice highlight",
+        initialcolor="#2563eb",
+        swatches=["#2563eb", "#16a34a", "#dc2626", "#f59e0b", "#111827"],
+    ).execute()
+    if colour is not None:
+        swatch.configure(bg=colour)
+
+tk.Button(root, text="Choose colour", command=pick_highlight).pack(padx=20, pady=(0, 20))
+"""
+
+[ColorDialog.options]
+title = "The title of the window. Empty means `Choose a colour`."
+initialcolor = "The colour the dialog starts with, as `#rrggbb` or a Tk colour name such as `navy`. Empty starts at black. With `alpha`, `#rrggbbaa` sets the opacity too."
+alpha = "Adds an opacity bar and a percentage field. `execute()` then returns `#rrggbbaa`."
+swatches = "The colours of the palette, as `#rrggbb` texts or Tk colour names. Empty, or a list with a colour that is not valid, raises ValueError. Without a value the built-in palette is shown."
+
+[ColorDialog.members]
+execute = "Shows the dialog and waits. Returns the chosen colour as text, or None when cancelled."
+
+[FontDialog]
+guide = """
+Use a font dialog when the user picks the font of a text, such as a heading style. The dialog lists the fonts of the computer, with a size, the styles and a sample line.
+
+Call `execute()`. It returns a tuple that a widget takes as its `font` option, such as `("Helvetica", 12, "bold")`, or None when the user cancels. The size is in points. The styles are `bold`, `italic`, `overstrike` and `underline`, and they appear only when they are on. Pass the tuple straight to the widget, for example `label.configure(font=chosen)`.
+
+Pass `initialfont` as any font description that Tk reads, such as `"Helvetica 12 bold"`. When the user does not choose another family, the family comes back as it was given, even when this computer shows another font in its place. The search box filters the families, and "Monospace only" keeps the fixed-width ones. That check opens each font, so on a computer with many fonts the list fills in slowly.
+
+The dialog is modal, so call it from a button's handler. Enter accepts, Escape cancels, and the arrow keys move in the lists. Enter shows a notice instead of accepting while no family is listed.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.choosers import FontDialog
+
+heading = ttk.Label(root, text="Invoice 1042 for Lisbon", font=("Helvetica", 14, "bold"))
+heading.pack(padx=20, pady=(20, 10))
+
+def pick_heading_font():
+    chosen = FontDialog(
+        root,
+        title="Heading font",
+        initialfont="Helvetica 14 bold",
+        sample="Invoice 1042 for Lisbon",
+    ).execute()
+    if chosen is not None:
+        heading.configure(font=chosen)
+
+ttk.Button(root, text="Choose font", command=pick_heading_font).pack(padx=20, pady=(0, 20))
+"""
+
+[FontDialog.options]
+title = "The title of the window. Empty means `Choose a font`."
+initialfont = "The font the dialog starts with: any font description Tk reads, or a Tk font object. Empty starts at the default font."
+sample = "The text shown in the chosen font. Line breaks become spaces, and empty text shows the default sample."
+
+[FontDialog.members]
+execute = "Shows the dialog and waits. Returns the font as a tuple of family, size and styles, or None when cancelled."

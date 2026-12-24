@@ -1,0 +1,38 @@
+[Tooltip]
+guide = """
+Use a tooltip for a short explanation of a control that has no caption of its own, such as a button that shows only an icon. When a caption fits beside the control, a label is clearer.
+
+Create it with the widget and the text, such as `Tooltip(button, "Save the file")`. The text appears about half a second after the pointer comes to rest on the widget. It hides when the pointer leaves, when the user clicks or presses a key, and when the widget is hidden or destroyed. An empty text shows nothing.
+
+The text can also be a function that returns it, such as `lambda: f"{count} unread"`. Then a changed value shows the new text the next time the tip opens, and the tooltip does not have to be made again. `side="right"` puts the tip beside the widget instead of below it. `area` gives the part of the widget that the tip is about, for a widget that draws several things.
+"""
+sample = """
+import tkinter as tk
+from tkraft.tooltip import Tooltip
+
+unread = [1, 2, 3]
+save = tk.Button(root, text="Save")
+save.pack(padx=40, pady=(40, 10))
+Tooltip(save, "Save the file to disk")
+
+inbox = tk.Button(root, text="Inbox")
+inbox.pack(padx=40, pady=10)
+tip = Tooltip(inbox, lambda: f"{len(unread)} unread messages", side="right")
+
+unread.append(4)
+print(tip.text())
+tip.set_text("Mail from this week")
+print(tip.text())
+"""
+
+[Tooltip.options]
+widget = "The widget that the tip explains. The tooltip reads the pointer events of this widget to show and hide the tip."
+text = "The text of the tip, or a function that returns it. An empty text shows no tip."
+side = "`bottom` puts the tip below the widget and `right` beside it. When there is no room on that side, the tip goes to the other side."
+area = "A function that returns `(x, y, width, height)` in pixels, inside the widget, for the part that the tip is about. `None` means the whole widget."
+
+[Tooltip.members]
+text = "The text that the tip shows now, from the string or from the function. `\"\"` when there is none."
+set_text = "Changes the text. It takes a string or a function, as the option does."
+show = "Shows the tip now, without waiting for the delay. Does nothing when the text is empty or the tip is already shown."
+hide = "Hides the tip and cancels a tip that is waiting to show."

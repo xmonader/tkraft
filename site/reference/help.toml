@@ -1,0 +1,37 @@
+[ContextHelp]
+guide = """
+Use `ContextHelp` to give each control of a window its own help. The user presses F1 with a control focused and the help for it opens. Shift+F1 starts the "What's This?" mode instead: the next click on a control shows a short text beside it. Give a control a topic for the full help, a short text, or both, with `mark(widget, topic=..., text=...)`. The `Tooltip` component fits a hint that shows as the pointer rests on a control, with no key press.
+
+A topic is a plain name, such as `customer-name`, and it names a file in `folder`: `customer-name.html` or `customer-name.md`, depending on `format`. A topic with a slash or a space is refused, and so is a file that does not lie inside `folder`. F1 looks at the focused control first, then at its parents, and uses the nearest one that has a topic.
+
+By default an `html` topic opens in the web browser, and an `md` topic opens in a window of its own. Set `help_requested` to a function that takes `(help, widget, topic)` to decide yourself, for example to show the help in a panel of your window. Set `failed` to a function that takes `(help, message)` to show a missing page or a control without help. The same message is kept in `status`. A missing page is reported as a message, not as an error.
+
+Surprises: F1 with no handler and `format="html"` opens a browser, which a test or a server does not have. A click in the "What's This?" mode is used up by the mode, so the control does not react to it. Escape, or a click on a control without help, ends the mode. The short box closes after ten seconds, or at the next key or click.
+"""
+sample = """
+import tkinter as tk
+from tkraft.help import ContextHelp
+
+name = tk.Entry(root)
+name.pack(padx=20, pady=(20, 4))
+answer = tk.Label(root, text="Press F1 in the box")
+answer.pack(padx=20, pady=(4, 20))
+
+help_box = ContextHelp(root, folder="help", format="md")
+help_box.mark(name, topic="customer-name", text="The name as printed on the invoice.")
+help_box.help_requested = lambda _help, _widget, topic: answer.config(text=f"Help topic: {topic}")
+help_box.help_for(name)
+"""
+
+[ContextHelp.options]
+name = "A name for this help object. The help does not use it."
+folder = "The folder with one help file for each topic, named `<topic>.html` or `<topic>.md`. A relative folder is taken from `base_dir`."
+format = "`html` opens a topic in the web browser, and `md` shows it in a window of its own. Any other value raises `ValueError`."
+bind_keys = "Whether F1 and Shift+F1 are bound on the window. With `False` the program calls `help_for()` and `start_whats_this()` itself."
+base_dir = "The folder that a relative `folder` is taken from. Empty means the current folder. An absolute `folder` ignores it."
+
+[ContextHelp.members]
+whats_this_active = "`True` while the next click shows help instead of working. Escape ends the mode."
+end_whats_this = "Leaves the \"What's This?\" mode without a click. Nothing happens when the mode is off."
+hide_popup = "Closes the short help box at once, if one is shown."
+opener = "The function that opens an `html` topic or an external link, called with the address as a string. A `file://` address is given for a topic. The default is `webbrowser.open`, and a program or a test can replace it."

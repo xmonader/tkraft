@@ -1,0 +1,54 @@
+[TreeMap]
+guide = """
+Use a `TreeMap` to show the parts of a whole that has groups inside groups, such as the size of each folder and file. Each item is a rectangle, and its area is its value. For a comparison of a few values, a `chart.Chart` reads better.
+
+Give the items as dicts. A leaf has a `name` and a `value`. A group has a `name` and `children`, and it is worth the sum of its children. An item may have a `colour_key`: items with the same key get the same colour, and an item without one takes the key of its group. Names must be unique among the siblings. A value below zero, or one that is not a number, is refused. A value of zero is left out of the map.
+
+An item is named by its path, the tuple of names from the top, such as `("src", "ctl.py")`. `value` is the path of the chosen item, or `()` for none, and `zoom` is the path of the group that fills the map. `on_change(path)` is called when the choice changes, and `on_zoom(path)` when the zoom changes. A `StringVar` given as `variable` holds the chosen path with the names joined by `/`, and a change to that variable chooses the item.
+
+The user clicks to choose an item. A double click or Enter zooms into the chosen group, and a click on the trail above the map or Backspace goes back. The arrow keys move to the neighbouring rectangle, and Home and End go to the first and the last. The hovered item is in `hovered`, and the events `<<Changed>>`, `<<Zoomed>>` and `<<Hover>>` tell when the choice, the zoom or the item under the pointer changes.
+
+Surprises: setting `items` keeps the choice when the chosen item is still there, and the zoom goes up when the zoomed group is gone. The `layout` function of the module computes the rectangles without a window.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.treemap import TreeMap
+
+disk = [
+    {"name": "src", "children": [{"name": "ctl.py", "value": 12}, {"name": "look.py", "value": 26}]},
+    {"name": "tests", "children": [{"name": "test_look.py", "value": 9}, {"name": "test_ctl.py", "value": 14}]},
+    {"name": "README", "value": 8},
+]
+
+def chosen(path):
+    print("chosen:", "/".join(path))
+
+view = TreeMap(root, disk, title="Project", format=lambda size: f"{size:,.0f} KB", on_change=chosen, width=420, height=260)
+view.pack(padx=20, pady=(20, 5))
+
+tk.Button(root, text="Zoom to src", command=lambda: view.zoom_to(("src",))).pack(padx=20, pady=(5, 20))
+"""
+
+[TreeMap.options]
+items = "The items as dicts with a `name` and either a `value` or `children`, and an optional `colour_key`."
+title = "The name of the top level in the trail above the map. It cannot be empty."
+depth = "How many levels are shown inside one another, from 1 to 8. The default is 2."
+format = "A function that turns a value into the text shown in a rectangle and in its tooltip. `None` uses the default text."
+variable = "A `StringVar` kept in step with the chosen path, with the names joined by `/`. A slash inside a name is written as `\\/`."
+on_change = "Called with the path of the chosen item when the choice changes."
+on_zoom = "Called with the path of the zoomed group when the zoom changes."
+state = "`normal` or `disabled`. A disabled map cannot be chosen, zoomed or moved with the keys."
+options = "Other options of the control, such as `width` and `height`."
+
+[TreeMap.members]
+items = "The items as a tuple of `Item` objects. Setting it replaces them and keeps the choice when the chosen item is still there."
+variable = "The bound `StringVar`, or `None`."
+value = "The path of the chosen item, or `()` for none. Setting it chooses that item, and the zoom follows when the item is not shown."
+zoom = "The path of the group that fills the map, or `()` for all of it."
+depth = "How many levels are shown inside one another, from 1 to 8."
+hovered = "The path of the item under the pointer, or `None`."
+on_zoom = "The handler, or `None`. It is called with the zoom path after the zoom changes."
+"<<Changed>>" = "Sent when the chosen item changes."
+"<<Hover>>" = "Sent when the item under the pointer changes."
+"<<Zoomed>>" = "Sent when the zoom changes."

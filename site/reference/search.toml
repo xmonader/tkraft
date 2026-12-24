@@ -1,0 +1,103 @@
+[SearchBox]
+guide = """
+Use a search box for a text that the user types to find something, such as a city in a list or an order number. For a field in a form that is read later, `fields.LabeledEntry` fits better.
+
+With the default `search_on="enter"`, the box searches when Enter is pressed. With `search_on="change"`, it searches `delay` milliseconds after the user stops typing. The handler `on_search` receives the text. The clear button and Escape empty the box, and they search for an empty text at once. `search()` searches now, from code. `on_change` runs on every keystroke, which is more often than a search.
+
+Read or set the text with `value`. Setting it does not search in `enter` mode, but it starts the timer in `change` mode, so a search follows after `delay`. The box does nothing while `state` is `disabled`.
+"""
+sample = """
+from tkraft.search import SearchBox
+
+cities = ["Lisbon", "Lyon", "Leeds", "Oslo", "Osaka"]
+
+
+def search(text: str) -> None:
+    found = [city for city in cities if text.lower() in city.lower()]
+    print(repr(text), found)
+
+
+box = SearchBox(root, placeholder="Search cities", search_on="change", delay=200)
+box.on_search = search
+box.pack(padx=20, pady=20, fill="x")
+
+box.value = "lis"
+box.search()
+"""
+
+[SearchBox.options]
+value = "The text that starts in the box."
+placeholder = "The grey text shown while the box is empty. Empty for none."
+search_on = "`enter` searches when Enter is pressed. `change` searches after the user stops typing. Other values raise `ValueError`."
+delay = "The wait in milliseconds before a search in `change` mode, from 0 to 10000. It has no effect in `enter` mode."
+state = "`normal` or `disabled`. A disabled box cannot be typed in and does not search."
+options = "Other options of a Tk frame, such as `width`."
+
+[SearchBox.members]
+focus_set = "Puts the keyboard focus in the text box."
+value = "The text in the box. Setting it changes the text, and in `change` mode it starts the timer of a search."
+on_search = "Called with the text when a search runs: on Enter, `delay` milliseconds after the last change, or when the box is emptied. It is not called while the box is disabled."
+
+[TagInput]
+guide = """
+Use a tag input for a short list of words that the user adds one at a time, such as labels or keywords. Enter or a comma turns the typed text into a tag. Backspace in an empty box removes the last tag, and the cross on a tag removes that tag. Read the list from `value`, and react to every change with `on_change`, which receives the list of tags.
+
+`suggestions` are offered in a list while the user types. Down and Up choose a suggestion, and Enter takes it. Suggestions that match a word typed so far are shown, without the ones already chosen. Use `fields.CheckGroup` when the choices are fixed and known in advance.
+
+A tag cannot hold a comma, and it is at most 100 characters long. By default a tag that differs only in capitals from one already there is refused. `add()` returns `False` in that case and changes nothing. Setting `value` to a list with a refused tag raises `ValueError`. `max_tags` limits the number of tags, and 0 means no limit.
+"""
+sample = """
+from tkraft.search import TagInput
+
+labels = TagInput(root, tags=["urgent"], suggestions=["invoice", "invoice-late", "refund", "shipping"])
+labels.on_change = lambda tags: print("tags:", tags)
+labels.pack(padx=20, pady=20, fill="x")
+
+labels.add("refund")
+labels.add("refund")
+print(labels.value)
+"""
+
+[TagInput.options]
+tags = "The tags at the start. Each one is checked as `add()` checks it, and a refused tag raises `ValueError`."
+suggestions = "The texts offered while the user types. A text that is already a tag is not offered, unless `allow_duplicates` is set."
+allow_duplicates = "`True` accepts a tag that is already in the list, which otherwise is refused when it differs only in capitals."
+max_tags = "The most tags the list may hold. 0 means no limit."
+placeholder = "The grey text shown in the empty entry."
+state = "`normal` or `disabled`. A disabled input cannot add or remove tags."
+options = "Other options of a Tk frame, such as `width`."
+
+[TagInput.members]
+focus_set = "Puts the keyboard focus in the text entry."
+value = "The tags in order. Setting it replaces all of them, and `on_change` runs if the list changes. A refused tag raises `ValueError`, and the list stays as it was."
+remove = "Removes the tag if it is there and the control is enabled. It returns `True` when the tag was removed."
+
+[Breadcrumb]
+guide = """
+Use a breadcrumb to show where the user is in a path, such as folders or pages, and to let the user go back up to a level. Each segment is drawn as a link. Choosing a segment calls `on_select` with its index and the path up to and including it, for example `["Home", "Projects"]`.
+
+The breadcrumb does not change its own path. In the handler, set `path` to the new path if the view changes. When the path is too long for the width, the first segments fold into a "..." menu.
+
+Left and Right move between the segments, and Enter or Space chooses the one that is marked.
+"""
+sample = """
+from tkraft.search import Breadcrumb
+
+folders = ["Home", "Projects", "TKraft", "site", "reference"]
+crumbs = Breadcrumb(root, path=folders)
+crumbs.on_select = lambda index, path: print("go to", "/".join(path))
+crumbs.pack(padx=20, pady=20, fill="x")
+
+crumbs.select(1)
+"""
+
+[Breadcrumb.options]
+path = "The segments of the path, from the first to the last. The last one is drawn as the current place."
+separator = "The text drawn between two segments. An empty text is shown as `/`."
+state = "`normal` or `disabled`. A disabled breadcrumb cannot be chosen."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Breadcrumb.members]
+path = "The segments of the path, as a list. Setting it replaces them and moves the marked segment to the last one."
+on_select = "Called with the index of the chosen segment and the path up to and including it. The control keeps its own path."
+

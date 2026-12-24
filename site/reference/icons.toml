@@ -1,0 +1,29 @@
+[image]
+guide = """
+Use `icons.image` to put a small line icon on a button, a label or a canvas without a picture file. The set has 84 icons, such as `plus`, `save`, `trash` and `settings`. `icons.names()` gives all the names, and `icons.search("arrow")` gives those whose name or tags contain every word of the text.
+
+The function returns a `tk.PhotoImage`. Give it to the `image` option of a widget. The module keeps every image it makes, so the same name, size, colour and opacity give the same `PhotoImage` again, and calling it often costs little.
+
+A colour here is a Tk colour such as `#2060c0` or `red`. A name of the theme palette such as `accent` does not work in `image`; use `icons.attach` for that, because it follows the colours of the widget. `attach` also draws the icon again when the theme or the state of the widget changes, and it scales the size for the display. `image` uses the size exactly as it is given, in pixels.
+
+Surprises: an unknown name raises `MissingIcon`, which is a `KeyError`, and the message lists some valid names. A size below 8 is drawn at 8. An opacity outside 0 to 1 raises `ValueError`.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft import icons
+
+toolbar = tk.Frame(root)
+toolbar.pack(padx=20, pady=20)
+pictures = []
+for name, label in (("save", "Save"), ("undo", "Undo"), ("trash", "Delete")):
+    picture = icons.image(root, name, 20, "#2060c0")
+    pictures.append(picture)
+    tk.Button(toolbar, text=label, image=picture, compound="left").pack(side="left", padx=4)
+"""
+
+[image.options]
+name = "The name of an icon in the set, such as `plus`. An unknown name raises `MissingIcon`; `icons.names()` lists them all."
+size = "The width and height of the picture in pixels. Values below 8 are drawn at 8, and the size is not scaled for the display."
+colour = "A Tk colour such as `#2060c0` or `red`. Theme names such as `accent` are refused here; `icons.attach` accepts them."
+opacity = "How solid the icon is, from `0` (not visible) to `1` (solid). Values outside that range raise `ValueError`."

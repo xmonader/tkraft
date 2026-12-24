@@ -1,0 +1,253 @@
+[Scene]
+guide = """
+Use `Scene` to hold the items of a drawing: boxes, ellipses, lines, polygons, text, pictures and groups. A scene needs no window, so a program can build, save and load a drawing without showing it. Show it with a `SceneView`, which lets the user choose, move and resize the items. The item classes are described below.
+
+`add(item)` puts an item in the scene. `items` gives the items from the back to the front, `selection` gives the chosen ones, and `items_at(x, y)` or `items_in(...)` find items by a place or a box. `move(items, across, down)` and `resize(item, left, top, right, bottom)` are steps of the history, so `undo()` and `redo()` take them back. Setting `item.x` or adding and removing items are not steps.
+
+`to_dict()` gives lists and dicts that `json` can write, and `Scene.from_dict(data)` reads them back. The chosen items and the history are not saved.
+
+Surprises: an item can be in one scene or one group only, so adding it again raises `ValueError`. `select` raises `ValueError` for an item that is hidden or not selectable. The history is a separate `undo.UndoManager`; pass your own as `history` to undo your own changes in the same steps.
+"""
+sample = """
+import json
+
+from tkraft.scene import RectItem, Scene, TextItem
+
+drawing = Scene()
+box = drawing.add(RectItem(20, 20, 140, 70, fill="accent_soft", outline="accent", data="order-17"))
+drawing.add(TextItem("Order 17", 36, 40, size=14))
+drawing.select(box)
+drawing.move(box, 40, 0)  # a step of the history
+print("after move", box.x)  # after move 60.0
+drawing.undo()
+print("after undo", box.x)  # after undo 20.0
+saved = json.dumps(drawing.to_dict())
+copy = Scene.from_dict(json.loads(saved))
+print(len(copy), copy.items[0].data, copy.items[0].x)  # 2 order-17 20.0
+"""
+parts = ["scene.Item", "scene.RectItem", "scene.EllipseItem", "scene.LineItem", "scene.PolygonItem", "scene.TextItem", "scene.PictureItem", "scene.GroupItem"]
+
+[Scene.options]
+items = "The items to add when the scene is made, in this order. Each one must be an `Item` that is in no scene or group yet."
+history = "An `undo.UndoManager` that keeps the steps of moves and resizes. Leave it out and the scene makes its own, without key bindings."
+
+[Scene.members]
+remove = "Takes an item out of the scene and out of the chosen items. Removing is not a step of the history."
+select_all = "Chooses every item that is visible and selectable."
+redo = "Makes the last undone step again. Returns `False` when there is nothing to redo."
+
+[SceneView]
+guide = """
+Use `SceneView` to show a `Scene` and let the user work on it: choose items, move them, resize them and zoom. The view draws only what is in sight, so a large drawing stays fast. Give it the scene, a `grid_step` for snapping, and place it in a layout like any widget. Several views may show one scene, and each one has its own zoom and place.
+
+Read the state from the scene: `scene.items` and `scene.selection`. Set the zoom with `zoom`, or with `zoom_to`, `zoom_by(steps)`, `fit(items)`, `center_on(x, y)` and `see(item)`. Each change of the choice, a move, a resize, an opening and a zoom is told to the program in two ways: a function such as `on_select(items)`, and a virtual event such as `<<SelectionChanged>>` that `bind` can catch. The events are `<<SelectionChanged>>`, `<<ItemsMoved>>`, `<<ItemResized>>`, `<<ItemOpened>>` and `<<Zoomed>>`. A drag tells the program once, at its end.
+
+The mouse chooses with a click. Shift adds an item to the choice, and Control adds it or takes it away when it is already chosen. A drag over an empty place chooses what the frame touches. Dragging a chosen item moves all of them, and Escape puts them back. The handles around one chosen item resize it. The wheel scrolls, and with Control it zooms at the pointer. The arrow keys move the chosen items when they can be moved, and otherwise scroll the view. Page Down and Page Up choose the next item, Return opens the chosen one, Control+Z undoes and F fits everything.
+
+Surprises: setting `item.x` moves an item without a step of the history, and `on_move` is not called for it. An undo tells `on_move` or `on_resize` as well. With `snap` on and a `grid_step`, moves stop at the grid. `zoom` must be from 0.01 to 64, and a `variable` that is not a number is set to the zoom instead.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.scene import LineItem, RectItem, Scene, SceneView, TextItem
+
+drawing = Scene()
+drawing.add(RectItem(40, 40, 200, 120, fill="surface_alt", outline="accent", data="kitchen"))
+drawing.add(TextItem("Kitchen", 60, 60, size=16, bold=True))
+drawing.add(RectItem(120, 200, 80, 50, data="table-4"))
+drawing.add(LineItem([(0, 0), (120, 60)], x=200, y=85, thickness=2, data="door"))
+status = tk.Label(root, text="Choose an item")
+status.pack(padx=20, pady=(20, 4))
+view = SceneView(root, drawing, grid_step=20, width=480, height=300)
+view.pack(padx=20, pady=4, fill="both", expand=True)
+
+
+def chosen(items):
+    names = [str(item.data) for item in items if item.data is not None]
+    status.configure(text=", ".join(names) or "Nothing chosen")
+
+
+view.on_select = chosen
+view.fit()
+"""
+
+[SceneView.options]
+scene = "The `Scene` that is shown. Several views may show one scene. Leave it out for an empty scene."
+zoom = "Screen pixels for one scene unit: `1.0` is the actual size. It must be from 0.01 to 64."
+grid_step = "The distance between the grid lines in scene units, or `0` for no grid. Negative values raise `ValueError`."
+show_grid = "`True` draws the grid lines when `grid_step` is above 0."
+snap = "`True` makes moves and resizes stop at the grid lines when `grid_step` is above 0."
+variable = "A `tk.DoubleVar` or `tk.StringVar` that follows the zoom. When it holds a number at the start, that number is the zoom."
+outlined = "`True` draws a box around the view. `False` leaves it out, for a panel that has its own border."
+state = "`normal` or `disabled`. A disabled view does not answer the mouse, the wheel or the keys. Changes made by the program still work."
+width = "The width of the view in pixels, from 1 to 32000, scaled for the display. Without it the view is 480 pixels wide."
+height = "The height of the view in pixels, from 1 to 32000, scaled for the display. Without it the view is 360 pixels high."
+options = "Other options of a Tk frame, such as `background`."
+
+[SceneView.members]
+scene = "The scene that is shown. Setting another scene moves the view to it and ends a drag that is in progress."
+show_grid = "`True` while the grid lines are drawn. Setting it draws the view again."
+snap = "`True` while moves and resizes stop at the grid lines."
+variable = "The `tk.Variable` that follows the zoom, or `None`. It is set when the view is made and cannot be changed afterwards."
+focus_set = "Gives the keyboard to the view, so that its keys work."
+on_select = "Called with a tuple of the chosen items when the choice changes, and with an empty tuple when nothing is chosen."
+on_move = "Called with a tuple of the moved items at the end of a drag, after `Scene.move`, and after an undo or a redo of a move."
+on_resize = "Called with the resized item after a resize, including one made by an undo or a redo."
+on_open = "Called with the item that is opened, by a double click or by Return with one item chosen."
+on_zoom = "Called with the new zoom when the zoom changes, for any reason."
+
+[Item]
+about = "The base of every item in a scene. It draws nothing itself: a subclass that is made from it gives `box` and `paint`, as the module text shows."
+
+[Item.options]
+x = "The place of the item across the scene, in scene units. Setting it moves the item, but that is not a step of the history."
+y = "The place of the item down the scene, in scene units. Setting it moves the item, but that is not a step of the history."
+order = "The stacking order. An item with a higher `order` is drawn above the others, and items with the same order are stacked in the order they were added."
+visible = "`False` hides the item: it is not drawn, and it cannot be chosen or hit."
+movable = "`False` keeps the item in place when the mouse or the keys move the chosen items. The program can still move it."
+selectable = "`False` stops the mouse and the keys from choosing the item. Setting it to `False` removes the item from the choice."
+data = "Anything the program keeps with the item. `to_dict` saves it when `json` can write it."
+
+[Item.members]
+group = "The `GroupItem` that holds the item, or `None` when it is directly in the scene."
+scene_box = "The box of the item in the scene, with its place in the scene, including the place of any group around it."
+
+[_Shape.members]
+bounds = "The box grown by half the border thickness, so that nothing is drawn or hit outside it."
+
+[_Path.members]
+box = "The box around the points, as left, top, right and bottom, relative to `x` and `y`."
+resize = "Stretches the points to a new box, relative to the place of the item. It is not a step of the history."
+
+[RectItem]
+about = "A box whose left top corner is at `x` and `y`. A chosen box shows handles that resize it."
+
+[RectItem.options]
+x = "The place of the left top corner across the scene, in scene units."
+y = "The place of the left top corner down the scene, in scene units."
+width = "The width of the box in scene units, at least 0. Setting it is not a step of the history; `Scene.resize` is."
+height = "The height of the box in scene units, at least 0. Setting it is not a step of the history; `Scene.resize` is."
+fill = "The colour inside: a palette name or a Tk colour, or `\"\"` for no fill. Without a fill the mouse can hit only the border."
+outline = "The colour of the border: a palette name or a Tk colour, or `\"\"` for no border."
+thickness = "The width of the border in scene units, at least 0. On the screen it is never thinner than one pixel."
+radius = "The corner radius in scene units. `0` gives square corners."
+common = "The options of every item: `order`, `visible`, `movable`, `selectable` and `data`, as the `Item` class describes them."
+
+[RectItem.members]
+box = "The box as left, top, right and bottom, relative to `x` and `y`. It is `0, 0, width, height`."
+resize = "Takes a new box, relative to the place of the item. It is not a step of the history; `Scene.resize` is."
+paint = "Draws the box with its fill and border. The view calls it, so a program does not need to."
+hit = "Whether a point, given relative to the place of the item, is on the box. `slack` makes thin borders easier to hit."
+touches = "Whether the box has a part in a box given relative to the item, for the selection band. Without a fill, a box that lies wholly inside the rectangle does not count."
+
+[EllipseItem]
+about = "An ellipse in the box of `width` by `height`, at `x` and `y`. It is chosen and resized as a box."
+
+[EllipseItem.options]
+x = "The place of the left top corner of the box across the scene, in scene units."
+y = "The place of the left top corner of the box down the scene, in scene units."
+width = "The width of the box in scene units, at least 0."
+height = "The height of the box in scene units, at least 0."
+fill = "The colour inside: a palette name or a Tk colour, or `\"\"` for no fill. Without a fill the mouse can hit only the outline."
+outline = "The colour of the outline: a palette name or a Tk colour, or `\"\"` for no outline."
+thickness = "The width of the outline in scene units, at least 0. On the screen it is never thinner than one pixel."
+common = "The options of every item: `order`, `visible`, `movable`, `selectable` and `data`, as the `Item` class describes them."
+
+[EllipseItem.members]
+paint = "Draws the ellipse with its fill and outline. The view calls it, so a program does not need to."
+hit = "Whether a point, given relative to the place of the item, is inside the ellipse or on its outline. `slack` makes thin outlines easier to hit."
+touches = "Whether the ellipse has a part in a box given relative to the item, for the selection band."
+
+[LineItem]
+about = "A line through `points`, which are relative to `x` and `y`. A chosen line shows a handle on each point."
+
+[LineItem.options]
+points = "The points as pairs `(x, y)`, relative to `x` and `y`. At least two are needed, and fewer raise `ValueError`."
+x = "The place of the first point across the scene, in scene units, from which the points are counted."
+y = "The place down the scene, in scene units, from which the points are counted."
+outline = "The colour of the line: a palette name or a Tk colour."
+thickness = "The width of the line in scene units, at least 0. On the screen it is never thinner than one pixel."
+common = "The options of every item: `order`, `visible`, `movable`, `selectable` and `data`, as the `Item` class describes them."
+
+[LineItem.members]
+paint = "Draws the line. The view calls it, so a program does not need to."
+hit = "Whether a point, given relative to the place of the item, is on the line. `slack` makes a thin line easier to hit."
+touches = "Whether the line has a part in a box given relative to the item, for the selection band."
+handles = "The handles of a line with twelve points or fewer: one for each point, named by its number. A longer line has the handles of a box."
+pull = "Moves one handle by the given distance. A number names a point; a name such as `se` moves a corner of the box of a long line."
+
+[PolygonItem]
+about = "A closed shape through `points`, which are relative to `x` and `y`. It needs at least three points."
+
+[PolygonItem.options]
+points = "The corners as pairs `(x, y)`, relative to `x` and `y`. At least three are needed, and fewer raise `ValueError`."
+x = "The place of the first point across the scene, in scene units, from which the points are counted."
+y = "The place down the scene, in scene units, from which the points are counted."
+fill = "The colour inside: a palette name or a Tk colour, or `\"\"` for no fill. Without a fill only the outline can be hit."
+outline = "The colour of the outline: a palette name or a Tk colour, or `\"\"` for no outline."
+thickness = "The width of the outline in scene units, at least 0. On the screen it is never thinner than one pixel."
+common = "The options of every item: `order`, `visible`, `movable`, `selectable` and `data`, as the `Item` class describes them."
+
+[PolygonItem.members]
+paint = "Draws the shape with its fill and outline. The view calls it, so a program does not need to."
+hit = "Whether a point, given relative to the place of the item, is inside the shape or on its outline. `slack` makes thin outlines easier to hit."
+touches = "Whether the shape has a part in a box given relative to the item, for the selection band."
+
+[TextItem]
+about = "Text whose letters are `size` units high. `width` breaks the text into lines, and the box of the item follows the text."
+
+[TextItem.options]
+text = "The text. A line break starts a new line, and a tab moves to the next column that is a multiple of four."
+x = "The place of the left top corner across the scene, in scene units."
+y = "The place of the left top corner down the scene, in scene units."
+size = "The height of the letters in scene units. It must be above 0."
+width = "The width at which the text breaks into lines, in scene units. `0` keeps the lines as they are written."
+fill = "The colour of the letters: a palette name such as `text`, or a Tk colour."
+bold = "`True` for bold letters."
+common = "The options of every item: `order`, `visible`, `movable`, `selectable` and `data`, as the `Item` class describes them."
+
+[TextItem.members]
+box = "The width and the height of the text, relative to `x` and `y`, from its lines and the font of the view."
+handles = "Only the handles on the left and the right. The height follows from the text."
+resize = "Changes the place and the width of the text. The height follows from the text."
+paint = "Draws each line of the text. The view calls it, so a program does not need to."
+
+[PictureItem]
+about = "A picture from a file, or from a `tk.PhotoImage`. The view reads a file when it first shows the item; `error` tells what is wrong with a picture that cannot be read."
+
+[PictureItem.options]
+source = "The path of a picture file, or a `tk.PhotoImage`. A `PhotoImage` cannot be saved with `to_dict`."
+x = "The place of the left top corner across the scene, in scene units."
+y = "The place of the left top corner down the scene, in scene units."
+width = "The width in scene units. `0` takes the width from the picture, or from the height when that is given, so the proportions stay."
+height = "The height in scene units. `0` takes the height from the picture, or from the width when that is given, so the proportions stay."
+common = "The options of every item: `order`, `visible`, `movable`, `selectable` and `data`, as the `Item` class describes them."
+
+[PictureItem.members]
+box = "The width and the height of the picture in scene units, relative to `x` and `y`."
+resize = "Takes a new box, relative to the place of the item. It is not a step of the history; `Scene.resize` is."
+paint = "Draws the picture, or the reason why it cannot be drawn. The view calls it, so a program does not need to."
+to_dict = "Saves the item as a dict. It raises `ValueError` for a `PhotoImage`, because only a file path can be saved."
+
+[GroupItem]
+about = "Items that are chosen, moved and resized as one. The places of the parts are relative to the place of the group."
+
+[GroupItem.options]
+items = "The parts, from the back to the front. Each one must be an `Item` that is in no scene or group yet."
+x = "The place of the group across the scene, in scene units. The parts are counted from it."
+y = "The place of the group down the scene, in scene units. The parts are counted from it."
+common = "The options of every item: `order`, `visible`, `movable`, `selectable` and `data`, as the `Item` class describes them."
+
+[GroupItem.members]
+add = "Puts an item in the group, on top of the parts. The item must be in no scene or group yet."
+remove = "Takes a part out of the group. It raises `ValueError` when the item is not in this group."
+walk = "The group itself, and then every part, and the parts of the parts."
+box = "The box around the visible parts, relative to the place of the group."
+bounds = "The box around the visible parts, with the border of each one, relative to the place of the group."
+hit = "Whether a point, given relative to the group, is on one of its visible parts. `slack` makes thin parts easier to hit."
+touches = "Whether a visible part has a part in a box given relative to the group, for the selection band."
+resize = "Scales the parts to a new box, relative to the place of the group. When it fails, no part changes."
+geometry = "The places and sizes of the group and its parts, as `restore` takes them back."
+restore = "Puts back a value that `geometry` returned, as one change."
+paint = "Draws the visible parts, from the back to the front. The view calls it, so a program does not need to."
+to_dict = "Saves the group and its parts as a dict, with the parts under `items`."

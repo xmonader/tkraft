@@ -1,0 +1,82 @@
+[Logger]
+guide = """
+Use `Logger` to record what a program does, so that a user can send a log file when something goes wrong. It wraps Python's standard `logging` module: call `info`, `warning`, `error` and the other methods with a message and optional values, as in `log.info("saved order %d", 1042)`. A message goes to the console, and to a file when `file` is set. The file is rotated when it reaches `max_kb`, and `backups` old files are kept. Calls may come from any thread, and from async handlers.
+
+`level` sets the lowest level that is written. Use `set_level` to change it while the program runs. `exception` writes the message with the traceback of the error being handled, so call it inside an `except` block. The `LogViewer` component shows the same lines in a window.
+
+A relative `file` is placed in the log folder of the program for its platform (see `errors.log_path`), and an absolute path is used as given. Create the `Logger` once for each name. A second `Logger` with the same name replaces the file and the console output of the first.
+
+Surprises: a message below `level` is dropped before any handler sees it. `format` takes the layout of Python's `logging` module, such as `%(asctime)s %(levelname)s %(message)s`, and a layout that does not work raises `ValueError` when the `Logger` is made. The `Logger` closes its file when its window is destroyed, or when `close()` is called.
+"""
+sample = """
+import os
+import tkinter as tk
+from tkraft.logging import Logger, LogViewer
+
+log = Logger(root, name="orders", level="INFO", file=os.path.abspath("orders.log"), console=False)
+view = LogViewer(root, logger_name="orders", max_lines=200)
+view.pack(padx=20, pady=20, fill="both", expand=True)
+
+def save_order(number, city):
+    log.info("saving order %d for %s", number, city or "no city")
+    if not city:
+        log.error("order %d has no city", number)
+
+save_order(1042, "Lisbon")
+save_order(1043, "")
+"""
+
+[Logger.options]
+name = "The name of the Python logger that this object owns. Empty means `app`. A second `Logger` with the same name takes over the handlers of the first."
+level = "The lowest level that is written: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. Any other value raises `ValueError`."
+file = "The file to write to, such as `app.log`. A relative name goes into the log folder of the program for its platform, and an absolute path is used as given. Empty means no file."
+max_kb = "The size in kilobytes at which the file is rotated. It must be a whole number of at least 1."
+backups = "How many rotated files are kept, such as `app.log.1`. A whole number of 0 or more, where 0 keeps none."
+console = "Whether the messages are also written to the standard error output."
+format = "The layout of each line, in the format of Python's `logging` module. A layout that does not work raises `ValueError`."
+app_name = "The name of the program for its log folder. Empty means the title of the window, or `app` when the title is empty too."
+
+[Logger.members]
+set_level = "Changes the lowest level that is written. It takes the same names as `level`."
+log = "Writes a message at `level`, which is a name such as `WARNING` or a number. `args` are filled into `message` as in the `logging` module."
+debug = "Writes a message at the `DEBUG` level. `args` are filled into `message` as in the `logging` module, so `%s` works."
+info = "Writes a message at the `INFO` level. `args` are filled into `message` as in the `logging` module, so `%s` works."
+warning = "Writes a message at the `WARNING` level. `args` are filled into `message` as in the `logging` module, so `%s` works."
+error = "Writes a message at the `ERROR` level. `args` are filled into `message` as in the `logging` module, so `%s` works."
+critical = "Writes a message at the `CRITICAL` level. `args` are filled into `message` as in the `logging` module, so `%s` works."
+exception = "Writes a message at the `ERROR` level with the traceback of the error being handled. Call it inside an `except` block."
+
+[LogViewer]
+guide = """
+Use `LogViewer` to show the lines of a `Logger` in a window, so that the user or a tester can see what the program did. It is a read only text widget that keeps only the newest `max_lines` lines. Lines are coloured by level: debug lines use the muted text colour, warnings the warning colour of the theme, and errors and critical lines the danger colour, with critical lines also underlined. The view follows the newest line while it is at the end of the text, and stays where the user scrolled otherwise.
+
+Lines are queued by the thread that logs them, and shown on the window's thread in batches, so a worker that logs many lines does not freeze the window. If more lines arrive between two batches than `max_lines`, the oldest of them are dropped.
+
+Give `logger_name` the name of a `Logger`, such as `orders`, to show only that logger. An empty name shows the root logger, which receives the lines of every logger that passes them on.
+
+Surprises: the view takes lines only as the logger lets them through. A `level` of `DEBUG` in the view does not show debug lines when the `Logger` itself is set to `INFO`, so set the level of the `Logger` as low as the view needs.
+"""
+sample = """
+import os
+import tkinter as tk
+from tkraft.logging import Logger, LogViewer
+
+log = Logger(root, name="orders", level="INFO", file=os.path.abspath("orders.log"), console=False)
+view = LogViewer(root, logger_name="orders", max_lines=200)
+view.pack(padx=20, pady=20, fill="both", expand=True)
+
+def save_order(number, city):
+    log.info("saving order %d for %s", number, city or "no city")
+    if not city:
+        log.error("order %d has no city", number)
+
+save_order(1042, "Lisbon")
+save_order(1043, "")
+"""
+
+[LogViewer.options]
+logger_name = "The name of the logger whose lines are shown, such as `orders`. Empty means the root logger, which gets the lines of every logger that passes them on."
+level = "The lowest level that the view takes from its logger, such as `INFO`. The logger filters first, so its own level must be as low as this one too."
+max_lines = "How many lines are kept on screen, from 10 to 200000. The oldest lines are removed first. Any other value raises `ValueError`."
+wrap = "How long lines are shown, as a Tk wrap value: `none` scrolls sideways, while char and word wrap the lines."
+options = "Other options of a Tk text widget, such as `height` or `font`. The widget is read only, so `state` cannot be given."

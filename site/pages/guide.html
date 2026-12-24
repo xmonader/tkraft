@@ -1,0 +1,185 @@
+<main id="main" class="column">
+<h1>Guide</h1>
+<p>What the components have in common. Once you know one, you can use the others; what is particular to each is on its page under <a href="components.html">Components</a>.</p>
+<nav class="contents" aria-label="On this page">
+<ul>
+<li><a href="#window">The first window</a></li>
+<li><a href="#theme">Colours, light and dark</a></li>
+<li><a href="#values">Reading and setting values</a></li>
+<li><a href="#handlers">Reacting to the user</a></li>
+<li><a href="#state">Switching controls off</a></li>
+<li><a href="#validation">Checking a form</a></li>
+<li><a href="#binding">Showing an object in a form</a></li>
+<li><a href="#threads">Slow work</a></li>
+<li><a href="#own">Mixing with ttk and your own drawing</a></li>
+</ul>
+</nav>
+<section id="window">
+<h2>The first window</h2>
+<p>TKraft adds widgets to Tkinter; it does not replace it. You make a <code>tk.Tk()</code>, attach the theme once, create controls with their parent as the first argument, and place them with <code>pack</code>, <code>grid</code> or <code>place</code>.</p>
+{{code}}
+import tkinter as tk
+from tkraft import fields, press, theme
+
+root = tk.Tk()
+theme.attach(root)
+
+name = fields.LabeledEntry(root, placeholder="Name")
+name.pack(fill="x", padx=20, pady=(20, 8))
+press.Button(root, "Say hello", lambda: print("Hello", name.value), kind="accent").pack(pady=(0, 20))
+
+root.mainloop()
+{{/code}}
+<p>The other samples on this website leave out the first and the last lines: <code>root</code> is the window made here.</p>
+</section>
+<section id="theme">
+<h2>Colours, light and dark</h2>
+<p><code>theme.attach</code> returns the theme of the program. Every later call returns the same one, so any part of a program can ask for it. The mode is <code>light</code>, <code>dark</code> or <code>system</code>, which follows the setting of the computer and is the default. Open windows are repainted when it changes.</p>
+{{code}}
+from tkraft import buttons, theme
+
+look = theme.attach(root)
+dark = buttons.Switch(root, text="Dark")
+dark.on_change = lambda on: look.set_mode("dark" if on else "light")
+dark.pack(padx=20, pady=20)
+
+look.on_change(lambda appearance: print("Now", appearance))
+{{/code}}
+<p>Colours have names, such as <code>surface</code>, <code>text</code>, <code>border</code> and <code>accent</code>. Give your own when you attach the theme, and use the names for your own widgets, so that they change with the mode:</p>
+{{code}}
+import tkinter as tk
+from tkraft import press, theme
+
+root = tk.Tk()
+look = theme.attach(root, {
+    "mode": "light",
+    "colors": {"accent": {"light": "#0f766e", "dark": "#2dd4bf"}},
+})
+note = tk.Label(root, text="Saved a minute ago")
+look.bind(note, foreground="text_muted", background="window")
+note.pack(padx=20, pady=8)
+press.Button(root, "Save", kind="accent").pack(pady=8)
+print(look.colour("accent"))  # #0f766e
+root.mainloop()
+{{/code}}
+<p>Sizes are in pixels of an ordinary screen. On a display with a higher scale, <code>look.px(20)</code> gives the number of real pixels. The three looks are described under <a href="styles.html">Styles</a>.</p>
+</section>
+<section id="values">
+<h2>Reading and setting values</h2>
+<p>A control that holds something has a <code>value</code>, in the type you would expect: a switch gives a <code>bool</code>, a slider a number, a date field a <code>datetime.date</code> or <code>None</code>. You set it the same way.</p>
+{{code}}
+import datetime
+from tkraft import pickers, slider
+
+day = pickers.DateField(root)
+day.pack(padx=20, pady=8)
+day.value = datetime.date(2027, 3, 1)
+print(day.value.isoformat())  # 2027-03-01
+
+volume = slider.Slider(root, value=40)
+volume.pack(padx=20, pady=8)
+print(volume.value)
+{{/code}}
+</section>
+<section id="handlers">
+<h2>Reacting to the user</h2>
+<p>There are three ways, and each page says which ones a control has:</p>
+<ul>
+<li><code>on_</code> attributes. Assign one function: <code>switch.on_change = changed</code>. It gets what matters as arguments, such as the new value. Assigning another function replaces the first.</li>
+<li><code>watch(function)</code>. Any number of functions, called without arguments after a change. <code>unwatch</code> stops it.</li>
+<li>Events of Tk, such as <code>&lt;&lt;Changed&gt;&gt;</code>. Receive them with <code>bind</code>, as for every Tk widget.</li>
+</ul>
+{{code}}
+from tkraft import slider
+
+volume = slider.Slider(root, value=40)
+volume.pack(padx=20, pady=20)
+volume.on_change = lambda value: print("volume", value)
+volume.watch(lambda: root.title(f"Volume {volume.value}"))
+volume.value = 60
+{{/code}}
+</section>
+<section id="state">
+<h2>Switching controls off</h2>
+<p>Controls that the user works with take <code>state="disabled"</code> when you create them and later through <code>configure</code>. Most also have <code>set_enabled(True)</code> and <code>set_enabled(False)</code>. A disabled control ignores the mouse and the keyboard, but your program can still change its value.</p>
+{{code}}
+from tkraft import buttons, press
+
+agree = buttons.Switch(root, text="I have read the terms")
+order = press.Button(root, "Order", lambda: print("Ordered"), kind="accent", state="disabled")
+agree.on_change = lambda on: order.configure(state="normal" if on else "disabled")
+agree.pack(padx=20, pady=8)
+order.pack(padx=20, pady=8)
+{{/code}}
+</section>
+<section id="validation">
+<h2>Checking a form</h2>
+<p>A <code>Validator</code> holds the rules of a form. A message appears beside a field when it loses the focus, and disappears as soon as the value is right. <code>guard</code> ties a button to the form.</p>
+{{code}}
+from tkraft import fields, press
+from tkraft.validate import Validator
+
+name = fields.LabeledEntry(root, placeholder="Name")
+age = fields.LabeledEntry(root, placeholder="Age")
+save = press.Button(root, "Save", lambda: print("Saved", name.value), kind="accent")
+for widget in (name, age, save):
+    widget.pack(fill="x", padx=20, pady=8)
+
+form = Validator(root)
+form.add(name, required=True, message="Enter a name")
+form.add(age, minimum=18, maximum=120)
+form.guard(save, "refuse")  # a click shows the messages while something is wrong
+{{/code}}
+<p>Everything a rule can check is on the page of <a href="validate.Validator.html"><code>validate.Validator</code></a>.</p>
+</section>
+<section id="binding">
+<h2>Showing an object in a form</h2>
+<p>A binder keeps the controls of a form and an object of yours in step. Typing writes to the object, and a change of the object shows in the control. The object can be a dataclass, a dict or anything with attributes.</p>
+{{code}}
+from dataclasses import dataclass
+from tkraft import bind, fields
+
+@dataclass
+class Person:
+    name: str
+    city: str
+
+ada = Person("Ada Lovelace", "London")
+binder = bind.attach(root)
+for caption, path in (("Name", "name"), ("City", "city")):
+    entry = fields.LabeledEntry(root, placeholder=caption)
+    entry.pack(fill="x", padx=20, pady=8)
+    binder.add(entry, path)
+binder.bind(ada)
+{{/code}}
+<p>For the rows of a database there is <a href="runtime.DataSource.html"><code>runtime.DataSource</code></a>, with a grid and navigation buttons that follow the current record.</p>
+</section>
+<section id="threads">
+<h2>Slow work</h2>
+<p>A function that Tk calls has to return quickly, because the window cannot repaint or answer while it runs. Put slow work in a <code>BackgroundTask</code>. Its <code>work</code> runs in a thread and must not touch widgets; <code>progress</code>, <code>done</code> and <code>error</code> are called where widgets may be changed.</p>
+{{code}}
+from tkraft import feedback
+from tkraft.tasks import BackgroundTask
+
+bar = feedback.ProgressBar(root)
+bar.pack(fill="x", padx=20, pady=20)
+
+def copy_files(run):
+    for percent in range(0, 101, 20):
+        run.sleep(0.05)  # stops here when the task is cancelled
+        run.progress(percent, "Copying")
+    return "6 files"
+
+job = BackgroundTask(root)
+job.work = copy_files
+job.progress = lambda run, value, message: setattr(bar, "value", value)
+job.done = lambda run, result: print("Copied", result)
+job.start()
+{{/code}}
+</section>
+<section id="own">
+<h2>Mixing with ttk and your own drawing</h2>
+<p>The theme also restyles the ttk widgets and most classic Tk widgets of the program, so old and new controls can sit in one window. Containers of TKraft hold any widget: put yours into <code>card.body</code>, a page or a panel.</p>
+<p>The theme leaves a colour alone if you ask it to: <code>look.keep(label, "background")</code>.</p>
+</section>
+</main>

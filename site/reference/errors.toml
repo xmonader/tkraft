@@ -1,0 +1,72 @@
+[install]
+guide = """
+Call `install` once, when the window is made, so that every error of the program takes one path. An exception in a button, a menu entry or a timer, an error in a background task, and an error that ends a plain thread are all reported the same way. The user sees a dialog with the message, the log file and the traceback behind a Details button. A copy of the traceback goes into the log file, and a copy goes to the standard error output, where the development environment finds the file and line.
+
+The first call creates the reporter, and a second call returns the same one. Put the settings in the keyword options: `log_dir` for another folder of the log, `max_kb` and `backups` for the rotation of the log, `show_dialog=False` to show no dialog, and `handler` for your own function. `handler` takes `(error, details)`. Return `True` from it to say that the error is handled and no dialog is needed. The reporter is returned, so `reporter.handler` can also be set later.
+
+The same error that happens again within 30 seconds of its last occurrence opens no new dialog. It writes one short line to the log and adds to the count of the open dialog. Only one dialog is open at a time, and it does not stop the program, so the window stays in use while it is shown. Errors that happen during the reporting go to the standard error output only, so they cannot start another dialog.
+
+Surprises: the log file is `errors.log` in the log folder of the platform, which is under `~/.local/state/<app>` on Linux, `~/Library/Logs/<app>` on macOS and `%LOCALAPPDATA%` on Windows. A dialog is not a modal window, so the user can keep working behind it. Options given to a second `install` call are ignored.
+"""
+sample = """
+import tkinter as tk
+from tkraft import errors
+
+status = tk.Label(root, text="No problems yet")
+status.pack(padx=20, pady=(20, 4))
+
+def show_problem(error, details):
+    status.config(text=f"Could not save order 1042: {errors.summary_of(error)}")
+    return True  # handled here, so no dialog opens
+
+def save_order(number):
+    if number == 1042:
+        raise ValueError("order 1042 has no customer")
+
+reporter = errors.install(root, "Orders", log_dir=".", handler=show_problem)
+
+try:
+    save_order(1042)
+except ValueError as error:
+    reporter.handle(type(error), error, error.__traceback__)
+
+tk.Button(root, text="Save order 1042", command=lambda: save_order(1042)).pack(padx=20, pady=(4, 20))
+"""
+
+[install.options]
+root = "The application's root window. The reporter takes over its `report_callback_exception` and watches its `<Destroy>` event."
+app_name = "The name of the application. It is the title of the dialog, and the folder of the log file on the platform."
+options = "Keyword settings of `ErrorReporter`: `show_dialog`, `write_log`, `log_dir`, `max_kb`, `backups`, `handler` and `clock`. They apply only to the first call, which makes the reporter."
+
+[ErrorDialog]
+guide = """
+The dialog that the reporter opens for an error. A program does not make one itself: `errors.install` makes the reporter, and the reporter opens a dialog for each error that is not handled by its `handler`. The dialog shows a short message, the log file and a Close button. Details shows the traceback, and Copy puts the report on the clipboard with the program name, the Python version, the log file and the traceback.
+
+If the same window gets a second error while the dialog is open, the dialog says how many more errors happened, and it does not open a second one. A dialog that was closed by its Close button or by Escape is forgotten, and the next error opens a new dialog.
+
+The dialog is a plain window and does not stop the program. Only the reporter makes it, so there is nothing to set up.
+"""
+sample = """
+import tkinter as tk
+from tkraft import errors
+
+reporter = errors.install(root, "Orders", log_dir=".")
+TRACE = "Traceback (most recent call last):\\n  File \\"orders.py\\", line 12, in save\\nValueError: order 1042 has no customer"
+
+def show_dialog():
+    errors.ErrorDialog(reporter, "ValueError: order 1042 has no customer", TRACE, repeats=2)
+
+tk.Button(root, text="Show an error", command=show_dialog).pack(padx=20, pady=20)
+"""
+
+[ErrorDialog.options]
+reporter = "The reporter that opened the dialog. The dialog tells it when the dialog is closed."
+summary = "The first line that the user reads, such as `ValueError: order 1042 has no customer`."
+details = "The full traceback. It is shown by Details, and it is copied by Copy."
+repeats = "How many times the error happened since it was last shown. A value above 1 adds a line to the dialog."
+
+[ErrorDialog.members]
+add_more = "Counts one more error that happened while the dialog was open, and says so in the dialog."
+toggle_details = "Shows the traceback, or hides it when it is shown."
+copy = "Puts the report on the clipboard: the program name, the Python version, the platform, the log file and the traceback."
+close = "Closes the dialog and tells the reporter that it is gone."

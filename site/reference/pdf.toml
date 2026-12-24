@@ -1,0 +1,37 @@
+[Pdf]
+guide = """
+Use `Pdf` to draw pages at exact positions: text, lines, rectangles, pictures and links, for a label, a certificate, a receipt or a chart. For a report that flows over pages, with headings, tables and lists, use `print_layout.Document`, which writes its PDF with this module.
+
+Make the file with `Pdf(title=..., author=...)`, add a page with `add_page(size)`, and draw on the page with its methods. The page is described in `pdf.Page`. Lengths are points, where 72 make an inch, and `mm()` converts millimetres. The origin is the top left corner of the page, and y grows downwards. The y of a text is its baseline.
+
+`save(path)` writes the file, and `to_bytes()` returns the same file as bytes. Text is set in the 14 standard fonts that every PDF reader has. A character that those fonts lack comes from an installed TrueType font, and a character that no font has is drawn as a hollow box and reported once with `FontWarning`. Text runs from left to right only.
+"""
+sample = """
+from tkraft import pdf
+
+book = pdf.Pdf(title="Invoice 1042", author="Amira Haddad")
+page = book.add_page("A4")
+page.text(72, 90, "Invoice 1042", family="Helvetica", size=14, bold=True, colour="#1d4ed8")
+page.line(72, 100, 300, 100, colour="#cccccc")
+page.rect(72, 120, 200, 60, fill="#eef2ff", outline="#1d4ed8")
+book.save("invoice-1042.pdf")
+print(len(book.pages), book.to_bytes().startswith(b"%PDF"))  # 1 True
+"""
+parts = ["pdf.Page"]
+
+[Pdf.options]
+title = "The title of the file, written into its information."
+author = "The name of the author, written into its information."
+subject = "The subject, written into the information of the file."
+keywords = "Words that describe the file, written into its information."
+creator = "The name of the program that made the file, written into its information."
+created = "The date and time written into the file. `None` takes the time of the save."
+font_book = "The `pdf.FontBook` that finds the installed fonts. `None` uses the book that is shared by the program."
+
+[Page]
+about = "One page of a `Pdf`. The program gets it from `Pdf.add_page` and draws on it with the methods below. Its width and height are in points."
+
+[Page.options]
+pdf = "The `Pdf` that the page belongs to. `add_page` gives it; a program does not pass it."
+width = "The width of the page in points. `add_page` sets it from the paper size."
+height = "The height of the page in points. `add_page` sets it from the paper size."

@@ -102,6 +102,10 @@ figcaption { margin-top: 1.2rem; font-size: .9375rem; }
 .wide .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .more { font-size: 1.125rem; font-weight: 620; }
 
+/* the contents of a long page */
+.contents ul { columns: 3 13rem; margin: 1.2rem 0 0; padding: 0; list-style: none; }
+.contents li { padding: .15rem 0; }
+
 /* cards that lead to a page */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); gap: 1.4rem; margin: 1.2rem 0 0; padding: 0; list-style: none; }
 .cards a { display: block; height: 100%; padding-bottom: .8rem; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); color: inherit; text-decoration: none; }
@@ -136,11 +140,25 @@ figcaption { margin-top: 1.2rem; font-size: .9375rem; }
 .trio figcaption { margin-top: .5rem; color: var(--quiet); }
 figure { margin: 0; }
 .names { margin: .8rem 0 0; padding: 0; list-style: none; }
-.names li { display: grid; grid-template-columns: minmax(0, 17rem) minmax(0, 1fr) auto; gap: 0 1rem; align-items: baseline; padding: .4rem .5rem; border-bottom: 1px solid var(--line); }
+.names li { display: grid; grid-template-columns: minmax(0, 17rem) minmax(0, 1fr); gap: 0 1rem; align-items: baseline; padding: .4rem .5rem; border-bottom: 1px solid var(--line); }
 .names li:target { background: var(--soft); border-radius: 7px; }
 .names code { font-weight: 700; }
-.names li > a:last-child { font-size: .875rem; }
 .names li[hidden] { display: none; }
+.from { display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; font-size: 1rem !important; }
+.api { margin: 1rem 0 0; }
+.api > div { padding: .7rem 0; border-top: 1px solid var(--line); }
+.jump { display: flex; flex-wrap: wrap; gap: .4rem .5rem; margin: 1rem 0 0; padding: 0; list-style: none; font-size: .9375rem; }
+.jump a { display: block; padding: .15rem .7rem; border: 1px solid var(--line); border-radius: 99px; text-decoration: none; }
+.jump a:hover { border-color: var(--accent); }
+details section { padding-top: 1.4rem !important; }
+@media (min-width: 60rem) { .api > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0 1.8rem; } .api dd { margin: 0; } }
+.api dt code { overflow-wrap: anywhere; color: var(--quiet); }
+.api dt strong { color: var(--ink); font-weight: 700; }
+.api dt small { margin-left: .5rem; color: var(--quiet); }
+.api dd { margin: .2rem 0 0; }
+.api dd p { margin: .2rem 0; }
+details { margin-top: .8rem; padding: .7rem 1rem; border: 1px solid var(--line); border-radius: 10px; }
+summary { cursor: pointer; }
 #names section { padding-top: 1.6rem; }
 /* only the names, in columns, until a search leaves few enough to describe */
 #names:not(.few) .groups { columns: 3 13rem; column-gap: 1.5rem; margin-top: 1.2rem; }
@@ -184,7 +202,6 @@ figure { margin: 0; }
   .cards .shot { grid-row: 1 / 3; border-bottom: 0; border-right: 1px solid var(--line); }
   .cards strong { margin-top: 0; align-self: end; }
   .cards strong:last-child { grid-row: 1 / 3; align-self: center; }
-  .names li { grid-template-columns: minmax(0, 1fr) auto; }
-  .names li span { grid-column: 1; }
+  .names li { grid-template-columns: minmax(0, 1fr); }
   code { font-size: .8125rem; }
 }

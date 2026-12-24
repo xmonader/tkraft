@@ -1,0 +1,118 @@
+[TableModel]
+guide = """
+Use a `TableModel` for rows that the program holds in memory and that one or more views must show and change, such as a list of orders in a grid and a listbox at once. Each view subscribes to the model, so a change made through the model's methods (`append`, `remove`, `set_value`) redraws only the rows that changed. A change made by writing into a row object directly does not tell the views.
+
+Give the columns as dicts with a `key`, and the rows as dicts, objects, tuples or lists. A tuple or list is read by column position. When `columns` is left out, the keys of the first row become the columns. Each column has a type (`text`, `int`, `float`, `bool`, `date`, `time` or `datetime`), and `value` returns the value in that type. A column with a `formula` is calculated from the other columns every time it is read, so it is never stored and cannot be typed over.
+
+Read a row with `value(index, key)`, `row(index)` or `record(index)`, and read a whole column with `values(key)`. Change it with `append`, `insert`, `remove`, `set_value` or `update`. `update(index, price=4.5)` sets some fields of one row, and `with model.batch():` groups many changes into one reset, so the views redraw once.
+
+To show the rows sorted or filtered without touching the model, put a `ModelView` in front of it. It has the same read methods, and a grid or a listbox can show either one. The view does not copy the rows, so it reads them as they are when it draws them.
+
+Surprises: the rows are held as they are, so a dict row that the program changes later is seen by every view on the next draw, but without a change notice. Indexes count from 0 and change after a removal. `set_value` on a calculated column raises `EditRefused`.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.model import TableModel, ModelView, feed_listbox
+
+cities = TableModel(
+    [{"key": "city", "heading": "City"}, {"key": "people", "heading": "People", "type": "int", "format": ","}],
+    [{"city": "Lyon", "people": 522250}, {"city": "Nantes", "people": 320732}, {"city": "Lille", "people": 236234}],
+)
+
+ranked = ModelView(cities)
+ranked.sort("people", descending=True)
+
+listbox = tk.Listbox(root, height=6, width=28)
+listbox.pack(padx=20, pady=(20, 5))
+feed_listbox(listbox, ranked, "city")
+
+def add_brest():
+    cities.append({"city": "Brest", "people": 139000})
+    print("largest now:", ranked.value(0, "city"), ranked.text(0, "people"))
+
+tk.Button(root, text="Add Brest", command=add_brest).pack(padx=20, pady=(5, 20))
+print(ranked.count(), ranked.value(0, "city"))
+"""
+
+[TableModel.options]
+columns = "The columns, as dicts of column fields (`key` is needed; `heading`, `type`, `format`, `width` and `editable` are optional) or as `Column` objects. Left out, the columns are the keys of the first row, the fields of its dataclass, or c0, c1 and so on for a tuple or list. A plain value gives one column named `value`."
+rows = "The rows at the start: dicts, objects with attributes, tuples or lists, or plain values for a one-column model. The model holds them as they are, except that `coerce` builds new dicts."
+coerce = "`True` converts the text in each cell of a dict row to the type of its column. A key that is missing gives `None`. Use it for a table that was designed as text, such as a file of a designer."
+
+[TableModel.members]
+count = "The number of rows."
+row = "The row at `index` as the program gave it: a dict, an object, a tuple or a list."
+value = "The value of the column `key` in row `index`, typed as the column says. A calculated column is worked out from the other columns."
+values = "The values of the column `key` in every row, in order, as a list."
+insert = "Puts `row` before row `index`, and tells the views."
+append = "Adds `row` after the last row."
+extend = "Adds every row of `rows` after the last row."
+insert_rows = "Puts the rows of `rows` before row `index`. The number of rows adds them at the end. A model without columns takes its columns from them."
+remove = "Removes `count` rows from row `index`. It removes fewer when there are not that many rows."
+set_value = "Sets the column `key` of row `index`. A calculated column raises `EditRefused`, and a column that is not in the model raises `KeyError`."
+
+[Model.members]
+column = "The `Column` with this key. `KeyError` when there is no such column."
+text = "What a cell shows: its value formatted by its column, such as `1,234` or `Yes`."
+record = "The row as a `Record`: a read-only mapping whose fields can also be read as attributes. `index` is its row number."
+editable = "`True` when `set_value` can change a value. A model that does not define `set_value` is read only."
+
+[ModelView]
+guide = """
+Use a `ModelView` to show the rows of a model sorted, grouped or filtered, while the model keeps its own order. Give it the model, or a list of rows, which becomes a `TableModel`. A grid or a listbox can show the view in place of the model.
+
+`sort(key, descending)` sorts by a column, and `sort(None)` goes back to the order of the source. `cycle_sort(key)` does what a click on a column heading does: ascending, then descending, then the source order. `group(keys)` keeps rows with equal values in those columns together. `set_text_filter(key, text)` keeps the rows whose cell shows the text, without regard to case, and `set_filter(function)` keeps the rows for which the function, given a `Record`, is true. The text filters and the function all apply together, and `clear_filters` removes them.
+
+The view reads its rows from the source when it draws them, and it tells its own subscribers what changed in terms of its own rows. So a change made through the view's `set_value` or through the source reaches every grid that shows the view. `count` is the number of rows after the filters, `source_index(index)` gives the row number in the source, and `view_index` does the reverse, or returns `None` for a row that a filter hides.
+
+Surprises: a filter function that raises keeps the filter that was there before and reports the error through the application's error path. Call `close` when the view is no longer used, or it keeps listening to the source.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.model import ModelView, TableModel, feed_listbox
+
+orders = TableModel(
+    [{"key": "customer", "heading": "Customer"}, {"key": "city", "heading": "City"},
+     {"key": "total", "heading": "Total", "type": "float", "format": ",.2f"}],
+    [{"customer": "Mira", "city": "Lyon", "total": 42.5},
+     {"customer": "Omar", "city": "Nantes", "total": 13.0},
+     {"customer": "Ines", "city": "Lyon", "total": 88.25},
+     {"customer": "Paul", "city": "Lille", "total": 19.9}],
+)
+view = ModelView(orders)
+view.sort("total", descending=True)
+
+names = tk.Listbox(root, height=6, width=24)
+names.pack(padx=20, pady=(20, 5))
+feed_listbox(names, view, "customer")
+
+def only_lyon():
+    view.set_text_filter("city", "Lyon")
+    print(view.count(), view.text(0, "customer"), view.text(0, "total"))
+
+tk.Button(root, text="Only Lyon", command=only_lyon).pack(padx=20, pady=(5, 20))
+"""
+
+[ModelView.options]
+source = "The model to show. Rows given instead are put in a `TableModel`. The view follows the model and does not copy its rows."
+
+[ModelView.members]
+close = "Stops the view from following the source. Call it when the view is no longer used."
+columns = "The columns of the source model."
+identity = "`True` when the rows are in the source order, with no sort, no group and no filter."
+count = "The number of rows the view shows, after the filters."
+source_index = "The row number in the source of the view row `index`."
+value = "The value of the column `key` in the view row `index`."
+text = "The text that the view row `index` shows in the column `key`."
+row = "The view row `index`, as the source has it."
+column = "The `Column` with this key, from the source."
+values = "The values of the column `key`, in the order of the view."
+set_value = "Sets the column `key` of the view row `index` in the source, so that the source tells its subscribers."
+editable = "`True` when the source can be changed."
+clear_filters = "Removes every text filter and the filter function, so that every row shows again."
+text_filters = "A copy of the text filters: the text typed for each column, by column key."
+
+[ModelClient.members]
+model = "The model the widget shows, or `None`. A list of rows is made into a `TableModel`. Setting it makes the widget follow the new model, and the old one is no longer followed."

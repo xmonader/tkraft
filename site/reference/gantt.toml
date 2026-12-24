@@ -1,0 +1,56 @@
+[Gantt]
+guide = """
+Use a `Gantt` to show tasks over time: when each one starts and ends, how far it has got, and which task must finish before another starts. Each row is a `Task`, and the bar is drawn on a time axis. Use a `Gantt` for a plan that people move around; a `chart.Chart` of bars shows the same dates but cannot be edited.
+
+Make the tasks as `Task` objects. `id` must be unique, and it is how the other tasks name this one in `parent` and `depends`. `start` and `end` are dates, and `end` is the last day of the task, so it is the same as `start` for one day. `progress` goes from 0 to 1. A task that is the `parent` of others is a group: it is drawn as a summary bar over its children and it can be folded. A `milestone` is one day, drawn as a diamond. A `Task` with `editable=False` can be chosen and opened, but not moved. `data` is free for the program to use.
+
+The user drags a bar to move a task, or drags one of its ends to change its length, in whole days. Each move first calls `on_change(change)`, where `change` is a `Change` with the id, the kind (`move`, `start` or `end`), and the old and new dates. Returning `False` refuses it. After a change `<<TaskChanged>>` is sent and `last_change` holds the change. Changes the program makes with `add`, `replace`, `remove` or `set_tasks` do not call `on_change`.
+
+`on_select(task)` and `<<TaskSelected>>` follow the chosen task, and `variable` holds the id of the chosen task as text. `on_open(task)` is called when the user double clicks a task or presses Enter on it.
+
+Surprises: a group's own dates and progress are not used, because they come from its children. A dependency that makes a cycle is refused with `ValueError`, and so is a task whose id is used twice. `add`, `replace` and `set_tasks` change nothing when one of the new tasks is refused.
+"""
+sample = """
+import datetime as dt
+import tkinter as tk
+
+from tkraft.gantt import Gantt, Task
+
+tasks = [
+    Task("site", "Site survey", dt.date(2026, 12, 7), dt.date(2026, 12, 9), progress=1.0),
+    Task("found", "Foundations", dt.date(2026, 12, 10), dt.date(2026, 12, 16), progress=0.5, depends=("site",)),
+    Task("frame", "Frame", dt.date(2026, 12, 17), dt.date(2027, 1, 6), depends=("found",)),
+    Task("roof", "Roof on", dt.date(2027, 1, 7), milestone=True, depends=("frame",)),
+]
+
+def moved(change):
+    print(change.id, change.kind, change.start, change.end)
+    return change.end <= dt.date(2027, 1, 7)
+
+plan = Gantt(root, tasks, zoom="week", date="2026-12-07", names_width=200, width=640, height=240, on_change=moved)
+plan.pack(fill="both", expand=True, padx=20, pady=20)
+"""
+
+[Gantt.options]
+tasks = "The tasks at the start, as `Task` objects. Their ids must be unique, and a `parent` or `depends` must name another task of the list."
+zoom = "The scale of the time axis: `day`, `week` or `month`."
+date = "The first day shown, as a date or as text such as `2026-12-31`. `None` leaves the chart at its default position."
+first_weekday = "The first day of the week in the heading, from 0 (Monday) to 6 (Sunday)."
+work_days = "The days of the week that are working days, from 0 (Monday) to 6 (Sunday). The other days are shaded."
+names_width = "The width of the column of task names in design pixels. `None` lets the widget choose, and the user can drag the divider."
+heading = "The text at the top of the column of names."
+variable = "A Tk variable that holds the id of the chosen task as text, or an empty text for none. Setting it chooses that task."
+on_change = "Called with a `Change` before the user moves or resizes a task. Returning `False` refuses the change. Not called for changes the program makes."
+on_select = "Called with the chosen `Task`, or with `None`, when the choice changes."
+on_open = "Called with the `Task` when the user opens it, by a double click or by Enter."
+state = "`normal`, `readonly` or `disabled`. A read-only chart can be scrolled and tasks can be chosen, but no task can be moved. A disabled chart takes no input."
+options = "Other options of a Tk frame, such as `width` and `height`."
+
+[Gantt.members]
+tasks = "A list of the tasks, in their order."
+add = "Adds a task. `ValueError` when its id is already used, or its parent or dependencies are unknown or make a cycle. Nothing changes then."
+is_collapsed = "`True` when the group `key` is folded. `ValueError` for an id that is not a task."
+expand = "Unfolds the group `key`. Nothing happens for a task that is not folded."
+toggle = "Folds the group `key` when it is open, and unfolds it when it is folded."
+"<<TaskChanged>>" = "Sent after the user moves or resizes a task. `last_change` holds the `Change`."
+"<<TaskSelected>>" = "Sent when the chosen task changes."

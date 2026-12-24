@@ -1,0 +1,10 @@
+[FieldBox.members]
+get = "The text in the entry."
+insert = "Inserts `text` at the position `index`, which is a number, `end` or `insert` for the cursor."
+delete = "Deletes the text from the position `first` to `last`. Without `last` it deletes the one character at `first`. Positions are as in `insert`."
+index = "The number of the character at the position `index`."
+icursor = "Moves the insertion cursor to the character at `index`."
+selection_range = "Selects the text from the position `start` to the position `end`."
+selection_clear = "Clears the selection. Any keyword options are ignored."
+focus_set = "Gives the keyboard focus to the entry."
+focus_force = "Gives the keyboard focus to the entry at once, even when the window was not the active one."

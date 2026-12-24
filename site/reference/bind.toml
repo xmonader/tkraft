@@ -1,0 +1,64 @@
+[attach]
+guide = """
+Use the binder when a form shows the attributes of an object in its controls and writes what the user types back to that object. The object can be a dataclass, any object with attributes, or a dict. 
+
+Call `attach(form)` once. It returns the form's `bind.Binder`, and later calls return the same one. Then call `add(widget, "name")` for each control, with the path of the attribute it shows. A path such as `"address.city"` goes through attributes, dict keys and list positions. Last, call `bind(person)` to show the object. `bind(None)` removes the object again.
+
+The converter given to `add` decides how the typed text becomes the attribute's type. The default, `"auto"`, uses the type that the attribute has now, so an attribute that holds `None` gets text. Name the converter in that case, for example `"int"`, and use `"list"` for a comma separated text. A control whose validation fails does not write to the object, and neither does a control whose text the object refuses.
+
+The controls and the object are compared every 50 milliseconds, because a plain object cannot tell anyone that one of its attributes changed. After the program changes the object itself, call `sync()` to update the controls at once.
+
+An expression makes `enabled` or `visible` of a control follow a Python expression, such as `"model.age >= 18"` or `"self.name_entry.value != ''"`. In an expression `self` is the form and `model` is the bound object. The allowed forms are a small part of Python: no calls, no lambda, no f-strings and no names that start with an underscore. Use `.length` or `.empty` where a call would be written.
+
+Surprises: `add` raises `BindingError` for a bad path or an unknown converter, but a path to an attribute that the object does not have is reported when the object is shown. An expression that raises is reported once, and the control keeps its last state until the expression works again.
+"""
+sample = """
+import tkinter as tk
+from dataclasses import dataclass
+
+from tkraft.bind import attach
+
+@dataclass
+class Person:
+    name: str = "Mira"
+    age: int = 34
+
+person = Person()
+
+binder = attach(root)
+name = tk.Entry(root, width=24)
+name.pack(padx=20, pady=(20, 5))
+age = tk.Entry(root, width=8)
+age.pack(padx=20, pady=5)
+binder.add(name, "name")
+binder.add(age, "age", "int")
+binder.bind(person)
+
+def birthday():
+    person.age += 1
+    binder.sync()
+
+tk.Button(root, text="Birthday", command=birthday).pack(padx=20, pady=(5, 20))
+"""
+parts = ["bind.Binder"]
+
+[attach.options]
+form = "The window or frame whose controls are bound. The binder is kept on it as `form.binder`."
+
+[Binder]
+about = "The bindings of one form: the controls that show an object's attributes, and the expressions that enable or show a control. `attach` makes it. Its `model` attribute is the bound object or `None`, and `entries` and `expressions` list the bindings."
+
+[Binder.options]
+form = "The window or frame that holds the controls."
+
+[Binder.members]
+add = "Binds the control `widget` to the attribute `path` of the model. It is shown at once when an object is bound. `converter` is one of `auto`, `str`, `int`, `float`, `decimal`, `bool`, `date`, `datetime` or `list`."
+bind = "Shows the object in the bound controls and keeps both in step from now on. `None` unbinds. Handlers in `on_model_changed` are called after the change."
+on_model_changed = "Functions called without arguments each time an object is bound or unbound."
+sync = "Looks at the object now, so that changes made to it reach the controls, and runs the expressions that read it."
+refresh = "Writes every value of the object into its control, even when nothing seems to have changed."
+expression = "Makes `enabled` or `visible` of the control `widget` follow the Python expression `source`. A later expression for the same control and property replaces the earlier one."
+start = "Runs every expression once and starts watching what they read."
+evaluate_all = "Runs every expression, and again while one expression's result changes what another one reads. Raises `ExpressionError` when they keep changing each other."
+evaluate_expressions_for = "Runs the expressions that read the control `widget`."
+evaluate_changed = "Runs the expressions that read a part of the object that has changed since they last ran."

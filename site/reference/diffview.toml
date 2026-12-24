@@ -1,0 +1,64 @@
+[DiffViewer]
+guide = """
+Use `DiffViewer` to show what changed between two texts, such as an old and a new version of a letter or a file. Added, removed and changed lines are marked, and the characters that differ within a changed line are marked more strongly. To edit a text, use `codeview.CodeEditor`.
+
+Give the two texts as `left` and `right`, or change both with `set_texts(left, right)`. `mode="side"` shows two panes that scroll together. `mode="unified"` shows one column, with `-` for removed lines and `+` for added lines. Read the result with `change_count`, with `counts` (the lines added and removed) or with `status`, a sentence that says what was found. `busy` is `True` while a large text is compared in a worker thread, and `status` says `Comparing...` until the result is in.
+
+Move between the changes with `next_change()` and `previous_change()`. Each returns `False` when there is no change in that direction. A move sends `<<CurrentChanged>>`, and a comparison that has finished sends `<<DiffReady>>`. A change of mode sends `<<ModeChanged>>`. With `ignore_whitespace` or `ignore_case` set, lines that differ only in those ways are not changes. Line endings are never compared. Unchanged runs longer than `context` lines are folded to a row, which the user opens with a click or Enter.
+"""
+sample = '''
+from tkraft import diffview
+
+old = """Dear Ana,
+Your order ships on Monday.
+Thank you for waiting.
+"""
+new = """Dear Ana,
+Your order ships on Tuesday.
+Thank you for waiting.
+Call us with questions.
+"""
+
+viewer = diffview.DiffViewer(root, left=old, right=new, mode="unified", context=1)
+viewer.pack(fill="both", expand=True, padx=16, pady=16)
+
+def moved(event):
+    print("now at change", viewer.current_change + 1, "of", viewer.change_count)
+
+viewer.bind("<<CurrentChanged>>", moved)
+viewer.next_change()
+print(viewer.counts)
+print(viewer.status)
+'''
+parts = []
+
+[DiffViewer.options]
+left = "The text on the left side. It is compared with the text on the right."
+right = "The text on the right side. Changes are shown against the left text."
+mode = "`side` shows two panes next to each other. `unified` shows one column with `-` and `+` lines. Another value raises `ValueError`."
+context = "The number of unchanged lines kept beside each change, from 0 up. A longer run of unchanged lines is folded to a row. `None` folds nothing."
+ignore_whitespace = "`True` ignores the white space in lines when they are compared, so that a changed indent is not a change."
+ignore_case = "`True` compares lines without regard to upper and lower case."
+tab_width = "The number of columns that a tab character stands for, from 1 to 16. Another value raises `ValueError`."
+toolbar = "`True` shows the bar with the mode buttons, the buttons for the previous and next change, the option checks and the status. `False` leaves the bar out."
+mode_variable = "A Tk variable that is kept in step with `mode`. When it holds `side` or `unified` at the start, that is the mode used."
+state = "`normal` or `disabled`. A disabled view does not respond to keys, the scroll bars or clicks."
+options = "Other options of a Tk frame, such as `background`."
+
+[DiffViewer.members]
+left = "The text on the left, as it was last set. Use `set_texts` to change both texts."
+right = "The text on the right, as it was last set. Use `set_texts` to change both texts."
+mode = "`side` or `unified`. Setting it changes the view at once and keeps the place that was shown. It sends `<<ModeChanged>>`."
+context = "The number of unchanged lines kept around each change, or `None` to fold nothing. Setting it opens the folds again."
+ignore_whitespace = "`True` ignores white space when lines are compared. Setting it compares the texts again."
+ignore_case = "`True` compares lines without regard to upper and lower case. Setting it compares the texts again."
+busy = "`True` while a large comparison runs in a worker thread. The result is shown when it is finished."
+change_count = "The number of changes found. A change is a group of lines that differ together."
+status = "A sentence about the result, such as `2 changes, 2 added, 1 removed`, or `Comparing...` while a comparison runs. It also tells when no differences were found."
+previous_change = "Goes to the change before the current one. Returns `False` when there is none."
+unfold_all = "Opens every folded run of unchanged lines."
+xview = "Scrolls the lines sideways. The horizontal scroll bar calls it with the arguments that Tk gives."
+code_font = "The fixed-width font that the lines are drawn in."
+"<<ModeChanged>>" = "Sent when `mode` changes, whether from the code or from the bar."
+"<<DiffReady>>" = "Sent when a comparison has finished and its result is shown. It is sent for an empty result too."
+"<<CurrentChanged>>" = "Sent when the current change moves, by `next_change` or `previous_change`."

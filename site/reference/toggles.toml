@@ -1,0 +1,73 @@
+[Checkbox]
+guide = """
+Use a check box for a yes or no choice in a form that is saved later. For a setting that takes effect at once, a `buttons.Switch` fits better. When the user must pick exactly one of several choices, use `toggles.Radio`.
+
+Give the starting state with `checked`, and read the state from `value`. It is `True`, `False`, or `None` when the box is mixed. A mixed box needs `tristate=True`. The user cannot make a box mixed: a click on a mixed box checks it.
+
+To react to a change, set `on_change` to a function. It receives the new value, whether the user or the program made the change. To keep the box in step with a Tk variable, pass the variable as `variable`. An `IntVar` receives 1, 0 or -1 for mixed. A `StringVar` receives "1", "0" or "mixed". A `BooleanVar` cannot be used with `tristate`, because it has no third value.
+
+A click or the Space key flips the box. Nothing happens while `state` is `disabled`, but setting `value` still works.
+"""
+sample = """
+import tkinter as tk
+from tkraft.toggles import Checkbox
+
+updates = tk.BooleanVar(root, value=True)
+box = Checkbox(root, "Send me updates", variable=updates, description="At most one message a week.")
+box.on_change = lambda on: print("updates on" if on else "updates off")
+box.pack(padx=20, pady=20)
+
+box.toggle()
+print(updates.get())
+"""
+
+[Checkbox.options]
+text = "The caption beside the box. Empty for a box with no caption."
+checked = "Whether it starts checked: `True`, `False`, or `None` for mixed, which needs `tristate`. When `variable` is given, its current value sets the start and `checked` is ignored."
+variable = "A Tk variable that is kept in step with the box. It must be a `tk.Variable`; anything else raises `ValueError`."
+tristate = "Whether the box may be mixed (`None`). With it the variable must be an `IntVar` or a `StringVar`; a `BooleanVar` raises `ValueError`."
+description = "A muted second line under the caption. It wraps when it is long. Empty for none."
+state = "`normal` or `disabled`. A disabled box cannot be clicked, and Space does nothing."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Checkbox.members]
+variable = "The Tk variable kept in step with the box, or `None`. It is read only: bind another one with `configure`."
+value = "`True`, `False` or `None` for mixed. Setting it changes the variable and calls `on_change` if the value changes. It works while the box is disabled."
+draw_mark = "Draws the box with its tick, dash or cross at `left` and `top`, `size` pixels square, in the colours of `palette`. It runs on every redraw."
+
+[Radio]
+guide = """
+Use a radio button when the user picks exactly one of several choices. Radios that share a parent and one Tk variable form a group: choosing one clears the others. For each item that can be on or off on its own, use `toggles.Checkbox`.
+
+Give each radio the value it stands for as `option`, and the same variable for the whole group. The chosen value is kept in that variable, so read it with `variable.get()`. The radio whose `option` matches the variable shows as chosen, and its `value` is `True`.
+
+Choosing a radio writes its `option` to the variable, and the change then reaches every radio of the group. A click or the Space key chooses the radio. The Tab key stops once in a group, and the arrow keys move to the next or previous enabled radio and choose it. Setting `value` to `False` does nothing: a radio is cleared only when another radio of its group is chosen.
+"""
+sample = """
+import tkinter as tk
+from tkraft.toggles import Radio
+
+plan = tk.StringVar(root, value="free")
+plan.trace_add("write", lambda *_: print("plan:", plan.get()))
+Radio(root, "Free", "free", plan, description="Up to 3 projects.").pack(anchor="w", padx=20, pady=(20, 6))
+team = Radio(root, "Team", "team", plan, description="Up to 20 people.")
+team.pack(anchor="w", padx=20, pady=(6, 20))
+
+team.value = True
+print(plan.get(), team.value)
+"""
+
+[Radio.options]
+text = "The caption beside the circle."
+option = "The value this radio stands for. Choosing the radio writes it to `variable`. The radio shows as chosen when the variable holds the same value, or the same text."
+variable = "The Tk variable shared by the radios of the group. It is required, and anything that is not a `tk.Variable` raises `ValueError`."
+description = "A muted second line under the caption. It wraps when it is long. Empty for none."
+state = "`normal` or `disabled`. A disabled radio cannot be chosen and is skipped by the arrow keys."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Radio.members]
+option = "The value this radio stands for. It is read only."
+variable = "The Tk variable that makes the group with the other radios. It is read only."
+value = "`True` while the variable holds this radio's option. Setting it to `True` chooses the radio. Setting it to `False` does nothing."
+draw_mark = "Draws the circle with its dot at `left` and `top`, `size` pixels square, in the colours of `palette`. It runs on every redraw."
+

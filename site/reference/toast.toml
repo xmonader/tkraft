@@ -1,0 +1,39 @@
+[Toast]
+guide = """
+Use a toast for a short message that tells the user something happened and goes away by itself, such as "Saved" or "Upload failed". For a message that must stay until the user deals with it, use `feedback.Alert`.
+
+Make one `Toast` for each window, and call `info`, `success`, `warning` or `error` with the text. `show` is the general call. It takes the kind, a `title`, a `duration` in milliseconds, an `on_click` function, and an `action` pair of button text and function. A duration of 0 keeps the toast until it is clicked or dismissed. Each call returns a number, which `dismiss(number)` uses to remove that toast.
+
+Toasts stack in the chosen corner, and the oldest sits nearest the corner. Nothing blocks and nothing takes the focus. A click on a toast dismisses it and runs its `on_click`. The cross only dismisses it. While the pointer rests on a toast, its timer stops. When the pointer leaves, the toast stays for 1.5 seconds or its full duration, whichever is less. Toasts past `max_visible` wait in `queued` and appear as others leave. The methods may be called from a worker thread. The toast is then made on the Tk thread.
+"""
+sample = """
+from tkraft.toast import Toast
+
+notice = Toast(root, position="bottom_right", duration=4000, max_visible=3)
+saved = notice.success("Report saved")
+notice.show("Message archived", action=("Undo", lambda: print("undo")))
+failed = notice.error("The upload failed", title="Upload", duration=0)
+notice.info("Syncing", on_click=lambda: print("opening the log"))
+print(notice.visible, notice.queued)
+notice.dismiss(failed)
+print(notice.visible, notice.queued)
+"""
+
+[Toast.options]
+name = "A name for the toast object. The toasts do not use it."
+position = "The corner or edge where the toasts stack: `top_left`, `top_right`, `bottom_left`, `bottom_right`, `top_center` or `bottom_center`. Any other value raises `ValueError`."
+duration = "How long a toast stays, in milliseconds. `0` keeps it until it is clicked or dismissed. The default is 4000."
+max_visible = "How many toasts show at once. The rest wait in `queued`. It must be at least 1."
+width = "The width of each toast in design pixels. It must be at least 80."
+spacing = "The gap between two toasts in design pixels. It cannot be negative."
+margin = "The distance from the window edge in design pixels. It cannot be negative."
+animated = "`True` (the default) slides toasts in and out. `False` shows and hides them at once."
+progress = "`True` draws a thin line along the bottom of each toast that shrinks as its time runs out. It is not drawn for a toast with no duration."
+
+[Toast.members]
+info = "Shows a toast of the `info` kind with `text`. It takes the same options as `show`, and returns its number."
+success = "Shows a toast of the `success` kind with `text`. It takes the same options as `show`, and returns its number."
+warning = "Shows a toast of the `warning` kind with `text`. It takes the same options as `show`, and returns its number."
+error = "Shows a toast of the `error` kind with `text`. It takes the same options as `show`, and returns its number."
+visible = "The numbers of the toasts on the screen, the oldest first."
+queued = "The numbers of the toasts that wait for room, the oldest first."

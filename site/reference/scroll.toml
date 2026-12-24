@@ -1,0 +1,74 @@
+[ScrollHost]
+guide = """
+Use `ScrollHost` to give a Listbox, Text, Treeview or Canvas scrollbars that appear only when the content does not fit. Make the widget with the host as its master, then call `attach(widget)`. That grids the widget and its bars inside the host. The host is an ordinary frame, so place or pack it. A host takes one widget, and a second `attach` raises `ValueError`.
+
+`scrollbars` chooses the bars: `none`, `vertical`, `horizontal` or `both`. With `mode="automatic"`, a bar is shown only while the content needs it. `mode="always"` keeps the bars shown. The two bars are decided together, because showing one bar narrows the view and can make the other one needed.
+
+A bar that would appear and disappear more than three times within 400 milliseconds stays shown until the widget is hidden. This stops the bars from flickering in a loop. The widget is used as usual, so bind its events and read its values from the widget itself.
+"""
+sample = """
+import tkinter as tk
+from tkraft import scroll
+
+host = scroll.ScrollHost(root, "both", "automatic")
+host.place(x=16, y=16, width=260, height=120)
+listbox = tk.Listbox(host)
+host.attach(listbox)
+
+for index in range(1, 41):
+    listbox.insert("end", f"Order {1000 + index}")
+
+def picked(event):
+    print("picked", listbox.get(listbox.curselection()[0]))
+
+listbox.bind("<<ListboxSelect>>", picked)
+print(listbox.size())  # 40
+"""
+parts = []
+
+[ScrollHost.options]
+scrollbars = "Which bars the widget gets: `none`, `vertical`, `horizontal` or `both`. Another value raises `ValueError`."
+mode = "`automatic` shows a bar only while the content needs it. `always` keeps the bars shown. Another value raises `ValueError`."
+options = "Other options of a Tk frame, such as `background`."
+
+[ScrollHost.members]
+attach = "Grids the widget and its bars inside the host and returns the widget. A host takes one widget, so a second call raises `ValueError`."
+
+[ScrollFrame]
+guide = """
+Use `ScrollFrame` for a page or a panel whose content is taller or wider than the space it has, such as a long form. Make the children with `body` as their master. Call `refresh()` after you add, remove or move children, so that the scrollable area is sized to them. The frame also refreshes when it is shown.
+
+The frame does not grow to fit its content. Give it a size, or `fill` and `expand`, when you pack or grid it. The mouse wheel scrolls the frame over any child. It does not take the wheel over a Text, Listbox, Treeview or Canvas, which scroll by themselves. Tab moves the focus to a child and scrolls that child into view.
+
+`see(widget)` scrolls to a child on purpose. `scroll_by(units)` scrolls by wheel notches, and returns `False` when the content cannot move that way, for example when it is at the end or fits. With `fit_width=True` the content is at least as wide as the visible part, so a child can fill the width.
+"""
+sample = """
+import tkinter as tk
+from tkraft import scroll
+
+page = scroll.ScrollFrame(root, scrollbars="vertical", fit_width=True)
+page.pack(fill="both", expand=True, padx=16, pady=16)
+
+fields = []
+for label in ("Name", "Street", "City", "Postcode", "Country", "Phone"):
+    row = tk.Frame(page.body)
+    row.pack(fill="x", pady=4)
+    tk.Label(row, text=label, width=10, anchor="w").pack(side="left")
+    entry = tk.Entry(row)
+    entry.pack(side="left", fill="x", expand=True)
+    fields.append(entry)
+
+page.refresh()
+fields[0].insert(0, "Maria Lopez")
+page.see(fields[-1])
+print(fields[0].get())  # Maria Lopez
+"""
+parts = []
+
+[ScrollFrame.options]
+scrollbars = "Which bars the frame gets: `none`, `vertical`, `horizontal` or `both`. `vertical` scrolls up and down only. Another value raises `ValueError`."
+mode = "`automatic` shows a bar only while the content needs it. `always` keeps the bars shown. Another value raises `ValueError`."
+fit_width = "`True` makes the scrollable area at least as wide as the visible part, so that children can fill the width. `False` makes it as wide as its content."
+content_width = "The least width of the scrollable area, in screen pixels. `0` means the width of the content."
+content_height = "The least height of the scrollable area, in screen pixels. `0` means the height of the content."
+options = "Other options of a Tk frame, such as `background`. `bg` is the same as `background`."

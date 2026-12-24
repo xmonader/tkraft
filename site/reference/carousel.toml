@@ -1,0 +1,55 @@
+[Carousel]
+guide = """
+Use `Carousel` to show one slide at a time from a list: photos of a product, the steps of a welcome, or pages of a report. A slide is either a picture, given as a path or a `tk.PhotoImage`, or a function that builds the content of the slide in the frame it receives. Use a function when the slide holds widgets, and a picture when it holds only an image.
+
+`value` is the number of the slide that is shown, counted from 0, or `None` when there are no slides. Set it to go to a slide, or call `next()`, `previous()` or `go(index)`. To react to a change, set `on_change` to a function that gets the new index. It runs after every change, whoever made it. `count` gives the number of slides.
+
+With `interval=5000` the carousel goes on by itself every five seconds, and it waits while the pointer or the keyboard is on it, while it is hidden and while it is disabled. The dots under the slides and the Left, Right, Home and End keys move between the slides. A slide is built the first time it shows.
+
+Surprises: a function that builds a slide cannot change `value` or `items` while it runs, and that raises `RuntimeError`; use `after_idle` to do it later. Setting `items` removes every slide and shows the first one. Without Pillow, JPEG and WebP files show a message that names the package, and a `PhotoImage` is scaled in whole-number steps only.
+"""
+sample = """
+import tkinter as tk
+from tkinter import ttk
+
+from tkraft.carousel import Carousel
+
+
+def welcome(slide):
+    ttk.Label(slide, text="Welcome to the warehouse tour").pack(expand=True)
+
+
+def picture(colour):
+    image = tk.PhotoImage(master=root, width=160, height=100)
+    image.put(colour, to=(0, 0, 160, 100))
+    return image
+
+
+slides = Carousel(root, [welcome, picture("#2563eb"), picture("#16a34a"), picture("#f59e0b")], wrap=True, interval=4000, fit="cover")
+slides.pack(padx=20, pady=(20, 8))
+status = ttk.Label(root, text="Slide 1 of 4")
+status.pack(padx=20, pady=(0, 20))
+slides.on_change = lambda index: status.configure(text=f"Slide {index + 1} of {slides.count}")
+"""
+
+[Carousel.options]
+items = "The slides, in order: a path or a `tk.PhotoImage` for a picture, or a function that builds a slide. Empty for none; other kinds raise `ValueError`."
+value = "The number of the slide that is shown at the start, from 0. A number outside the slides raises `ValueError`."
+wrap = "`True` makes `next()` on the last slide go to the first one, and `previous()` on the first go to the last. Automatic play always goes round."
+interval = "Milliseconds between automatic changes, or `0` for none. Any other value must be at least 250, and a negative one raises `ValueError`."
+animated = "`True` slides the new slide in from the side. `False` changes at once."
+controls = "`True` shows the dots and the arrows under the slides. `False` hides them, and then the keys do nothing, so the program moves the slides itself."
+fit = "`contain` shows all of a picture with bars at the sides, `cover` fills the slide and cuts the edges. Other values raise `ValueError`."
+empty_text = "The text that the carousel shows when it has no slides."
+state = "`normal` or `disabled`. A disabled carousel does not change slides by itself, and its dots and keys do nothing."
+width = "The width of the carousel in pixels, scaled for the display."
+height = "The height of the carousel in pixels, scaled for the display."
+options = "Other options of a Tk frame, such as `background`."
+
+[Carousel.members]
+items = "The slides, as a list. Setting it removes every slide and shows the first of the new ones. It raises `RuntimeError` while a slide is being built."
+count = "The number of slides."
+value = "The number of the slide that is shown, or `None` when there are none. Setting it goes to that slide. It raises `ValueError` when there are no slides."
+previous = "Goes to the slide before this one. Does nothing on the first slide unless `wrap` is set."
+moving = "`True` while the slide is still sliding into its place."
+focus_set = "Gives the keyboard to the dots when they show, so the keys move the slides. Without the dots it gives the keyboard to the carousel."

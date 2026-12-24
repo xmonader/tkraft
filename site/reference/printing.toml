@@ -1,0 +1,103 @@
+[PrintPreview]
+guide = """
+Use `PrintPreview` to show a `print_layout.Document` as it will be printed, in its own window. The window has the pages, zoom, the page setup, a Print button and a Save as PDF button. Make the document first, then open the preview with it. The window is not modal, so the program goes on while it is open.
+
+The preview shows the layout of the document as it is when the window is made. After the program changes the document, call `refresh()` to show the change. The pages are laid out in a worker thread, so a long document appears page by page. `page` is the page in view, and `zoom` is `width`, `page` or a factor. Both can be set by the program.
+
+Printing from the window opens the same dialog as `PrintDialog`, and the user chooses the printer there. The program does not print anything on its own. A job starts only when the user chooses Print. Ctrl+P prints, Ctrl+S saves, Ctrl+G goes to a page and Escape closes the window.
+"""
+sample = """
+from tkraft import print_layout, press
+from tkraft.printing import PrintDialog, PrintPreview
+
+report = print_layout.Document(title="Sales", footer="{page} / {pages}")
+report.heading("Sales")
+report.table(["Shop", {"title": "Units", "align": "right"}], [["Cairo", 804], ["Giza", 400]])
+
+preview = PrintPreview(root, report, zoom="page", thumbnails=False)
+
+def print_report():
+    job = PrintDialog(root, report, copies=1).execute()
+    if job is not None:
+        print("sent", job.pages, "pages to", job.printer)
+
+press.Button(root, text="Print", command=print_report).pack(padx=16, pady=16)
+print(preview.title())  # Sales (print preview)
+"""
+parts = []
+
+[PrintPreview.options]
+document = "The `print_layout.Document` to show. Another kind of object raises `ValueError`."
+title = "The title of the window. An empty text uses the title of the document, with `(print preview)` added after it."
+zoom = "`width` fits the page to the width of the window, `page` fits a whole page, and a number is a factor where 1 is the size on paper. A number must be from 0.1 to 5. Another value raises `ValueError`."
+thumbnails = "`True` shows a column of small pages at the side, to choose a page from. `False` leaves the column out."
+
+[PrintDialog]
+guide = """
+Use `PrintDialog` to ask the user for a printer and then send a `print_layout.Document` to it. The dialog offers the printer, the copies, the pages and the sides. The program creates the dialog, then calls `execute()`, which waits until the user has finished and returns the job.
+
+Call `execute()` from a button or a menu command, when the user asks to print. It waits for the user, so it must not run while the program starts. Keep the program's other work out of that wait. A failure is shown in the dialog, which stays open until the user cancels or the job goes through. A cancelled dialog returns `None` and sends nothing.
+
+`PrintPreview` shows the same document before printing, and its Print button opens this dialog. Use `printing.print_document` only in a worker thread, because it blocks until the job is handed to the printing system, and it sends the job without asking the user.
+"""
+sample = """
+from tkraft import print_layout, press
+from tkraft.printing import PrintDialog
+
+invoice = print_layout.Document(title="Invoice 1042", footer="{page} / {pages}")
+invoice.heading("Invoice 1042")
+invoice.paragraph("Amira Haddad, 12 Nile Street, Cairo")
+invoice.table(["Item", {"title": "Price", "align": "right"}], [["Desk lamp", "450.00"], ["Shelf", "120.00"]])
+
+def print_invoice():
+    job = PrintDialog(root, invoice, copies=2, pages="1", duplex="long").execute()
+    if job is not None:
+        print("sent", job.copies, "copies")
+
+press.Button(root, text="Print invoice", command=print_invoice).pack(padx=16, pady=16)
+"""
+parts = ["printing.PrintJob"]
+
+[PrintDialog.options]
+document = "The `print_layout.Document` to print. Another kind of object raises `ValueError`."
+page = "The page in view, from 1 to the number of pages. The dialog offers it as the choice `Page N, the one in view`."
+printer = "The name of the printer that is chosen at the start. An empty text is the default printer of the system."
+copies = "How many copies to print, from 1 to 999. Another value raises `ValueError`."
+pages = "The pages to print, written like `1-3,5`. `4-` is from page 4 to the end and `-3` is from the first page to page 3. An empty text means all pages. A page outside the document raises `ValueError`."
+duplex = "`none` prints one-sided. `long` and `short` print on both sides, turning the sheet over on its long or short edge. `True` is the same as `long`, and `False` or `None` the same as `none`. Another value raises `ValueError`."
+
+[PrintDialog.members]
+execute = "Shows the dialog and waits for the user. Returns the `PrintJob` when the printing system took the job, or `None` when the user cancelled. Call it from a button or a menu command, not while the program starts."
+
+[PrintJob]
+about = "The job that the printing system took. The dialog returns one, and `printing.print_document` returns one."
+
+[PrintJob.options]
+printer = "The name of the printer that took the job."
+id = "The name of the job in the printing system. It is empty when the system gives none."
+pages = "The number of pages in the job."
+copies = "The number of copies that were asked for."
+
+[print_widget]
+guide = """
+Use `print_widget` to show a preview of a widget that is on the screen, and to print it from the preview. A `DataGrid`, a `MarkdownView`, a `RichTextEditor` and a `Text` give all of their content. A `Chart` or another canvas gives the part that shows. Any other widget gives a picture of what is on the screen, which needs the Pillow package.
+
+The function returns the `PrintPreview` window, which is not modal. Give `title` for the title of the document. Other options go to `print_layout.Document`, such as `paper` or `landscape`. The program does not print anything on its own, and the user starts a job from the preview only.
+"""
+sample = """
+import tkinter as tk
+from tkraft import printing
+
+notes = tk.Text(root, width=40, height=6)
+notes.pack(padx=16, pady=16)
+notes.insert("1.0", "Pick up the parcel at the desk.\\nCall the landlord about the boiler.\\n")
+
+preview = printing.print_widget(notes, title="Notes for Monday", landscape=False)
+print(preview.title())  # Notes for Monday (print preview)
+"""
+parts = []
+
+[print_widget.options]
+widget = "The widget to show in the preview. The kinds that are listed in the guide give their content, and other widgets give a picture of the screen."
+title = "The title of the document. The title of the preview window is made from it."
+options = "Options for the `print_layout.Document`, such as `paper`, `landscape`, `margins` or `footer`."

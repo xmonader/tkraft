@@ -1,0 +1,60 @@
+[Shape]
+guide = """
+Use `Shape` to draw a plain graphic on a canvas: a rectangle, an ellipse, a rounded panel or a line with arrowheads. It sits in a layout like any widget, so it can be the background of a card or a marker next to a label. Put text on it with the canvas methods, such as `create_text`, or put a widget on it with `create_window`. Use a `Separator` for a thin rule and a `Shape` for everything with an area.
+
+Colours can be a Tk colour such as `#1a73e8`, or a name of the theme palette such as `accent`, `surface` or `border`. A palette name follows the theme, so the shape changes with light and dark mode. An empty string means no fill or no outline. The line shape runs from the top left corner to the bottom right corner of the box. Its `arrow` puts heads at the ends, and its colour is `outline`, or `fill` when the outline is empty.
+
+Set the colours with `configure(fill=..., outline=...)`, or with `configure_shape` for any of the shape options. Other options go to the canvas, as usual. The drawing is made again when the size or the theme changes.
+
+Surprises: a shape with a width or a height below 2 pixels is not drawn yet. A `rounded` shape limits its radius to half of the smaller side. Items that the program adds with `create_text` or `create_window` stay when the shape is drawn again, because only the shape's own drawing is replaced.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft import shapes
+
+card = shapes.Shape(root, shape="rounded", fill="surface", outline="accent", outline_width=2, radius=14, width=260, height=120)
+card.pack(padx=20, pady=(20, 8))
+card.create_text(130, 60, text="Order 1042\\nready to ship", fill="#1d4fd0", justify="center")
+
+arrow = shapes.Shape(root, shape="line", outline="text_muted", outline_width=3, arrow="last", width=260, height=30)
+arrow.pack(padx=20, pady=(0, 20))
+"""
+
+[Shape.options]
+shape = "One of `rectangle`, `ellipse`, `rounded` or `line`. Any other value raises `ValueError`."
+fill = "The colour inside the shape: a palette name or a Tk colour. An empty string means no fill."
+outline = "The colour of the border, in the same forms as `fill`. The default is the palette colour `border`; an empty string means no border."
+outline_width = "The width of the border in pixels, or of the line for `line`. `0` draws no border. Negative values raise `ValueError`."
+radius = "The corner radius in pixels for `rounded`. Negative values raise `ValueError`. It is limited to half the smaller side of the shape."
+arrow = "For `line` only: `first`, `last` or `both` for an arrowhead at the start, the end or both, and `none` or an empty string for none. Other values raise `ValueError`."
+options = "Other options of a Tk canvas, such as `width` and `height`."
+
+[Separator]
+guide = """
+Use `Separator` for a thin rule between two groups of controls, such as the line above the total of an invoice. It is horizontal by default. Use `orient="vertical"` for a rule between two controls side by side.
+
+A separator asks only for its thickness, so the layout must stretch it: pack a horizontal one with `fill="x"` and a vertical one with `fill="y"`. Its colour is the palette colour `border` by default, so it follows the theme. Give `colour` another palette name or a Tk colour to change it, or call `configure(colour=...)` later.
+
+Surprises: `thickness` is in pixels and is scaled for the display, so the rule keeps its visible size on a high resolution screen. A thickness below 1 raises `ValueError`, and so does an unknown `orient`.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft import shapes
+
+row = tk.Frame(root)
+row.pack(padx=20, pady=(20, 8), fill="x")
+tk.Label(row, text="Invoice 1042").pack(side="left")
+shapes.Separator(row, orient="vertical", thickness=2).pack(side="left", fill="y", padx=12)
+tk.Label(row, text="318.40 EUR").pack(side="left")
+
+shapes.Separator(root, thickness=2).pack(fill="x", padx=20, pady=8)
+tk.Label(root, text="Paid on 12 December").pack(padx=20, pady=(0, 20), anchor="w")
+"""
+
+[Separator.options]
+orient = "`horizontal` for a line across the layout, or `vertical` for a line down it. Other values raise `ValueError`."
+thickness = "The thickness of the rule in pixels, at least 1. It is scaled for the display."
+colour = "The colour of the rule: a palette name such as `border`, or a Tk colour."
+options = "Other options of a Tk canvas. The width or height is set from `orient`, so stretch the rule with `pack(fill=...)`."

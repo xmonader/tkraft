@@ -1,0 +1,45 @@
+[DockArea]
+guide = """
+Use a dock area for an application whose side panels, such as a file tree, a console or a list of properties, the user should be able to move, float, hide or stack in tabs. The centre of the area is the frame `central`, and you fill it with the main content, such as an editor. For a layout that never changes, a plain grid or pack layout is simpler.
+
+Add a panel with `add(key, title, build, side=...)`. The side is `left`, `right`, `top`, `bottom`, or `tabs` with `beside` naming a panel whose place the new one shares as a tab. `build` is a function or a widget class that is called with the panel's body, or `None` when you fill `panel.body` yourself later. `panel(key)` returns the panel, and its `caption` can change at any time. `float`, `dock`, `auto_hide`, `hide` and `show` change how a panel is shown, and `mode(key)` tells how it is shown now.
+
+The user drags a title or a tab. Guides appear at the sides of the area, and a box shows where the panel will land. Dropped anywhere else, the panel becomes a window of its own. A double click on a title floats the panel or docks it again. F6 and Shift+F6 go to the next and the previous panel.
+
+`layout()` returns the arrangement as a dictionary that `json` can store, and `restore(layout)` brings it back. `on_layout()` runs once the event loop is idle, after a panel was moved, resized, shown or hidden. The close button of a panel hides it. `on_close(key)` runs first, and returning `False` keeps the panel shown.
+"""
+sample = """
+import tkinter as tk
+from tkraft.docking import DockArea
+
+area = DockArea(root)
+area.pack(fill="both", expand=True)
+tk.Text(area.central).pack(fill="both", expand=True)
+
+files = area.add("files", "Files", None, side="left")
+tk.Label(files.body, text="notes.txt\\nmap.png", anchor="w").pack(fill="x", padx=8, pady=8)
+area.add("output", "Output", lambda parent: tk.Label(parent, text="Build done"), side="bottom")
+area.add("problems", "Problems", lambda parent: tk.Label(parent, text="No problems"),
+         side="tabs", beside="output")
+
+area.on_close = lambda key: print("closing", key)
+area.float("files")
+print(area.mode("files"), area.mode("problems"), sorted(area.panels()))
+"""
+parts = ["docking.DockPanel"]
+
+[DockArea.options]
+central_minsize = "The least width and height of the central area, in design pixels. The panels give way before the central area goes below it."
+animated = "`True` slides an auto-hidden panel in and out. `False` shows and hides it at once."
+options = "Other options of a Tk frame, such as `background`."
+
+[DockArea.members]
+on_close = "Called with the key of the panel when its close button is pressed. Return `False` to keep the panel shown."
+on_layout = "Called with no arguments, once the event loop is idle, after a panel was moved, resized, shown or hidden."
+
+[DockPanel]
+about = "One panel of a `DockArea`. Its contents go into `body`. `DockArea.add` and `DockArea.panel` return it. While the panel floats, this frame is the window itself."
+
+[DockPanel.options]
+area = "The dock area the panel belongs to."
+key = "The key of the panel, as it was given to `DockArea.add`."

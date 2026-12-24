@@ -1,0 +1,73 @@
+[MdiArea]
+guide = """
+Use an MDI area for a workspace of several child windows inside one main window, such as several documents in an editor, or several views of the same data. Each child is a frame that the user can move, resize, minimise, maximise and close. For documents that the user switches between with tabs, `pages.DocumentTabs` fits better. For panels around a central area, use `docking.DockArea`.
+
+Open a child with `add(title, build)`. `build` is a function or a widget class that is called with the child's `body`, and a widget it returns fills the body. Pass `None` to fill `child.body` later. `add` activates the child and returns it as a `mdi.MdiChild`. Set the child's `can_close` to a function that returns `False` to keep the child open, for example until the user has saved the document. `windows` lists the children in order, `active` is the child whose title is lit, and `close_active()` and `close_all()` close them.
+
+The user moves a child by its title, and resizes it by its edges or corners. A double click on a title maximises the child or restores it, and at most one child is maximised at a time. `keep_menu(menu, items)` fills a menu with your items and a list of the children, which is kept up to date. `cascade`, `tile_horizontally`, `tile_vertically` and `arrange_minimised` arrange the children. Setting `view` to `tabs` shows the same children as tabs, and `windows` brings them back.
+
+`on_activated(child)`, `on_closed(child)` and `on_state_changed(child)` run after each change is complete. `on_activated` gets `None` when no child is left.
+"""
+sample = """
+import tkinter as tk
+from tkraft.mdi import MdiArea
+
+area = MdiArea(root, on_activated=lambda child: print("active:", child.title if child else None))
+area.pack(fill="both", expand=True)
+
+def letter_body(parent):
+    text = tk.Text(parent, width=40, height=8)
+    text.insert("1.0", "Dear Ada,\\n")
+    return text
+
+def ask_before_close():
+    print("asked about", letter.title)
+    return True
+
+letter = area.add("Letter", letter_body, size=(420, 260), position=(10, 10))
+letter.can_close = ask_before_close
+empty = area.add("Empty", None, size=(200, 120), position=(240, 40))
+
+area.activate(letter)
+letter.maximise()
+print(letter.state, area.maximised is letter, [child.title for child in area.windows])
+"""
+parts = ["mdi.MdiChild", "mdi.MdiButtons"]
+
+[MdiArea.options]
+view = "`windows` for child windows that the user moves, or `tabs` for the same children as tabs."
+on_activated = "Called with the child that became active, or with `None` when no child is left."
+on_closed = "Called with the child after it has closed."
+on_state_changed = "Called with the child after it was minimised, maximised or restored."
+state = "`normal` or `disabled`. Disabled, the area ignores the mouse and the keys, but the program can still change it."
+options = "Other options of a Tk frame, such as `background`."
+
+[MdiArea.members]
+previous = "Activates the child before the active one, in the order of `windows`. From the first child it goes to the last."
+on_activated = "The same as the option `on_activated`."
+on_closed = "The same as the option `on_closed`."
+on_state_changed = "The same as the option `on_state_changed`."
+
+[MdiChild]
+about = "One child of an `MdiArea`, made by `MdiArea.add`. Its content goes into `body`. It is a frame, and the area moves and resizes it. Its `title` bar is a widget of its own, next to the frame."
+
+[MdiChild.options]
+area = "The area the child is in."
+title = "The text on the title bar, and in the window menus."
+icon = "The name of an icon from `tkraft.icons` shown on the title bar, or `\"\"` for none."
+least = "The least width and height the user can give the child, in screen pixels. It is `min_size` in `MdiArea.add`."
+closable = "`True` lets the user close the child with its cross. `close()` closes it in any case."
+
+[MdiChild.members]
+title = "The text on the title bar, and in the window menus. Setting it renames the child."
+activate = "Raises the child, lights its title and gives it the keyboard. The same as `MdiArea.activate`."
+minimise = "Shrinks the child to its title, in the row at the bottom of the area. `restore` brings it back."
+maximise = "Makes the child fill the area. It becomes the active child, and another maximised child goes back to normal."
+can_close = "Called with no arguments before the child closes, from its cross or from `close()`. Return `False` to keep it open."
+
+[MdiButtons]
+about = "The buttons of the maximised child, for example restore, minimise and close, to put in the row of a program's menu bar. While no child is maximised the control is empty. `MdiButtons(row, area).pack(side=\"right\")` makes it."
+
+[MdiButtons.options]
+area = "The `MdiArea` whose maximised child the buttons act on."
+options = "Other options of a Tk canvas, such as `width`."

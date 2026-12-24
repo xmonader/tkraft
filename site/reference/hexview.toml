@@ -1,0 +1,58 @@
+[HexEditor]
+guide = """
+Use `HexEditor` to look at and change binary data, such as a firmware image or a file in a format that you do not know. Each row shows the offset, the bytes in hexadecimal and the same bytes as text. For program source or plain text, use `codeview.CodeEditor`.
+
+The data can be `bytes`, a `bytearray` or a binary file that is open for reading. A file is read while it is shown, so it must stay open and unchanged for as long as the editor shows it. The editor never writes to the file. Use `save(target)` to write the bytes to another file, then `mark_saved()` to say that the bytes on screen are the saved ones. `modified` tells whether they changed since then, and `is_changed(offset)` tells whether one byte did.
+
+The program moves the caret with `goto(offset)` and searches with `find(what)`, which takes bytes or text in UTF-8 and returns the offset of the first match, or `None`. `selected_bytes()` gives the chosen bytes. `insert_bytes` and `delete_bytes` change the data from the program, and `undo()` takes such a change back. `read(offset, count)` gives part of the data, and `value` gives all of it, which is slow for a large file.
+
+The user types hex digits to overwrite, or Insert to add bytes instead. `read_only=True` refuses the user's edits, but the methods of the program still work. `on_change` is called with the editor after each change, so read the bytes from the editor inside it.
+"""
+sample = '''
+from tkraft import hexview
+
+header = b"\x7fELF\x02\x01\x01\x00" + b"Sensor firmware 1.4\x00" + bytes(8)
+editor = hexview.HexEditor(root, header, bytes_per_row=8, rows=4)
+editor.pack(fill="both", expand=True, padx=16, pady=16)
+
+def changed(view):
+    print("modified:", view.modified, "length:", view.length)
+
+editor.on_change = changed
+print(editor.find("firmware"))  # 15
+editor.delete_bytes(0, 4)  # the callback prints: modified: True length: 32
+print(editor.find("firmware"))  # 11
+'''
+parts = []
+
+[HexEditor.options]
+data = "The bytes to show: `bytes`, a `bytearray` (which is copied), a `memoryview`, or a binary file open for reading. The editor never writes to it."
+bytes_per_row = "The number of bytes in a row, from 1 to 64. Another value raises `ValueError`."
+rows = "The number of rows that the view shows at once. It sets the height of the view, and must be 1 or more."
+read_only = "`True` refuses the user's edits. The methods of the program still change the bytes."
+insert = "`True` starts in insert mode, where typing adds bytes and Delete and Backspace remove them. `False` starts in overwrite mode."
+state = "`normal` or `disabled`. A disabled editor does not respond to the user."
+on_change = "A function that is called with the editor after the bytes change, by the user or by a method. It does not get the bytes; read them from the editor."
+options = "Other options of a Tk frame, such as `background`."
+
+[HexEditor.members]
+length = "The number of bytes now, including the ones that were added or removed."
+is_changed = "`True` when the byte at `offset` has changed since the data was loaded or `mark_saved` was called. Raises `ValueError` for an offset outside the data."
+modified = "`True` when the bytes have changed since the data was loaded or `mark_saved` was called."
+insert_bytes = "Inserts `data` at `offset` as one step that `undo` can take back."
+delete_bytes = "Removes `count` bytes from `offset` as one step that `undo` can take back."
+can_undo = "`True` when there is a step that `undo` can take back."
+can_redo = "`True` when there is a step that `redo` can do again."
+undo = "Takes back the last step and returns `True`. Returns `False` when there is no step to take back."
+redo = "Does the step that was taken back last and returns `True`. Returns `False` when there is no such step."
+caret = "The offset of the caret. In insert mode the caret is a place between two bytes."
+insert_mode = "`True` in insert mode. Setting it changes the mode and drops a hex digit that was half typed."
+bytes_per_row = "The number of bytes in a row, from 1 to 64. Setting it redraws the view."
+selected_bytes = "Returns the chosen bytes, or `b\"\"` when nothing is chosen."
+clear_selection = "Drops the selection. The caret stays where it is."
+xview = "Scrolls the rows sideways. The horizontal scroll bar calls it with the arguments that Tk gives. Without arguments it returns the visible part as two fractions."
+focus_set = "Gives the keyboard focus to the editor."
+focus_force = "Gives the keyboard focus to the editor even when the window does not have it."
+on_change = "Called with the editor after the bytes change. The same change also sends `<<Changed>>`."
+"<<Changed>>" = "Sent when the bytes change."
+"<<CaretMoved>>" = "Sent when the caret, the selection or the side of the caret changes."

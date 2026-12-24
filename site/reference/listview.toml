@@ -1,0 +1,74 @@
+[ListView]
+guide = """
+Use a `listview.ListView` for a list of named items that the user browses and chooses, such as the files of a folder. It has four views. `large` and `small` show icons, `list` shows the names in columns, and `details` shows a table with headings. For pictures only, `tiles.TileView` fits better. For nested items, use `tree.DataTree`.
+
+Give the items as text, or as dicts with `text`, `icon` (a name from `tkraft.icons`), `image` (a file name or a `tk.PhotoImage`), `values` and `checked`. In `values`, a dict gives the value of each column by key, and a list gives them in the order of `columns`. `columns` adds the columns of the details view after the name column. A column is a key, or a dict with `key`, `heading`, `width` and `anchor`.
+
+Read the choice with `value`, a list of item indexes, and `cursor` for the item with the keyboard focus. `items` returns copies of the item dicts, and `checked` lists the checked indexes. `on_change` is called after every change of the choice, and `on_activate(index)` is called when the user activates an item with Enter or a double click. `on_rename(index, text)` is called when the user renames an item, and it can refuse the name by returning `False` or a message. `variable` keeps the choice in a Tk variable.
+
+Click chooses an item, Ctrl+click toggles it and Shift+click extends the choice. In the icon views, a drag from empty space draws a rubber band. The arrow keys, Home, End and the page keys move the focus. Typing jumps to an item. F2, or a slow second click when `renamable` is set, renames it. Space toggles the check box of the focus item, or its choice when there are no check boxes. In `details`, a click on a heading sorts the items. From the keyboard, Ctrl+Left and Ctrl+Right mark a column, and Ctrl+Enter sorts by the marked column.
+
+An item is named by its index in `items`, and that index stays the same when the view is sorted. `order` lists the indexes as they show on the screen. Replacing `items` clears the choice and the check boxes. `checked` and `set_checked` raise `ValueError` unless `checkboxes` is set. An `IntVar` as `variable` needs `selectmode="browse"`.
+"""
+sample = """
+from tkraft.listview import ListView
+
+files = [
+    {"text": "Photos", "icon": "folder", "values": ["", "Folder"]},
+    {"text": "budget.xlsx", "icon": "file", "values": ["48 KB", "Spreadsheet"]},
+    {"text": "trip.jpg", "icon": "image", "values": ["2.1 MB", "Image"], "checked": True},
+    {"text": "notes.txt", "icon": "file", "values": ["3 KB", "Text"]},
+]
+listing = ListView(
+    root,
+    items=files,
+    columns=[{"key": "size", "heading": "Size", "width": 90}, {"key": "kind", "heading": "Kind", "width": 120}],
+    view="details",
+    checkboxes=True,
+)
+listing.pack(padx=20, pady=20, fill="both", expand=True)
+
+
+def chosen(indexes: list[int]) -> None:
+    print("Chosen:", [files[i]["text"] for i in indexes])
+
+
+listing.on_change = chosen
+listing.value = [1, 2]
+listing.set_checked(1, True)
+print(listing.checked)
+"""
+
+[ListView.options]
+items = "The items: texts, or dicts with `text`, `icon`, `image`, `values` and `checked`. Any other key in a dict raises `ValueError`."
+columns = "The columns of the details view after the name column. Each is a key, or a dict with `key`, `heading`, `width` (at least 32) and `anchor` (`w`, `center` or `e`). Keys must differ, and `text` is taken."
+view = "`large` and `small` show icons, `list` shows the names in columns, and `details` shows a table with headings. Any other value raises `ValueError`. It can be changed at any time, and the focus item stays."
+selectmode = "`browse` chooses one item, `extended` lets Ctrl and Shift choose more, and `none` chooses nothing. Any other value raises `ValueError`."
+checkboxes = "`True` puts a check box in front of each item."
+renamable = "`True` lets the user rename an item with F2 or with a slow second click."
+heading = "The heading over the name column in the details view."
+name_width = "The width of the name column in pixels, from 32 to 4000."
+tile_width = "The width of an item in the large view in pixels, from 48 to 600."
+icon_size = "The size of an icon or picture in pixels, from 8 to 256. A bigger picture is shrunk by a whole factor."
+variable = "A Tk variable kept in step with the choice: the index for an `IntVar` (-1 for none), or the indexes separated by spaces for a `StringVar`. An `IntVar` needs `selectmode=\"browse\"`."
+loader = "A function that takes a picture file name and returns a `tk.PhotoImage`. Without it the file is opened as an image. A file that cannot be read shows a plain file sign."
+on_rename = "Called with the index and the new text before a rename is kept. Return `False` to refuse it with the message \"That name is not accepted\", or a text to refuse it with that message. An empty name is refused without a call."
+state = "`normal` or `disabled`. A disabled view shows its items and ignores clicks and keys. Any other value raises `ValueError`."
+options = "No other options are accepted. Any other option raises `TypeError`."
+
+[ListView.members]
+items = "A copy of the items as dicts with `text`, `icon`, `image`, `values` and `checked`. Setting it replaces the items and clears the choice and the check boxes."
+sort_state = "The column key and the direction of the sort as `(key, descending)`, or `None` when the items are in the order given. Read only."
+view = "The view that is shown: `large`, `small`, `list` or `details`. Setting it keeps the choice and the focus item."
+select_all = "Chooses every item. Does nothing unless `selectmode` is `extended`."
+clear_selection = "Removes the choice. Calls `on_change` when there was a choice."
+variable = "The Tk variable that is kept in step with the choice, or `None`. Read only."
+checked = "The indexes of the checked items, in order. Setting it checks exactly these items and sends `<<Checked>>`. Needs `checkboxes`."
+set_checked = "Checks or unchecks the item at `index` and sends `<<Checked>>` when the check changes. Needs `checkboxes`."
+focus_set = "Gives the keyboard focus to the list."
+on_rename = "Called with the index and the new text when the user renames an item. Return `False` or a message to refuse the name."
+on_activate = "Called with the index of an item that the user activates with Enter or a double click."
+"<<Checked>>" = "Sent when a check changes, by the user or by `checked` or `set_checked`."
+"<<Activated>>" = "Sent after `on_activate` when the user activates an item."
+"<<Changed>>" = "Sent after `on_change` when the choice changes."
+"<<Renamed>>" = "Sent after an item is renamed. The `renamed` attribute holds the index and the old name."

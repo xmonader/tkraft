@@ -1,0 +1,94 @@
+[Popover]
+guide = """
+Use a popover for a small panel that opens from a control and points at it, such as a form for sharing a file or a set of options. A panel that only lists commands fits `navigation.PopupMenu` better. A panel without an arrow that opens below a button is a `bars.Flyout`. To walk a user through the parts of a window, use `popover.Tour`.
+
+Make the popover once, with the control as its `owner`, and put your widgets in `body`. `open()` shows it, and `toggle` is the command of the button that opens and closes it. The panel opens on the `side` you give when there is room, and turns to another side when there is none. With `at`, it points at a place inside the owner, such as a point in a canvas, instead of at the whole owner.
+
+The popover takes the keyboard when it opens and gives it back when it closes. Escape, a click elsewhere, moving the window, and hiding the owner all close it. `on_close()` runs each time it closes. A list or a dialog that the user opens from inside the panel does not close it.
+"""
+sample = """
+import tkinter as tk
+from tkraft.popover import Popover
+
+people = ["Ada", "Grace", "Linus"]
+shared_with = []
+
+share = tk.Button(root, text="Share", command=lambda: panel.toggle())
+share.pack(padx=40, pady=40)
+
+panel = Popover(share, side="bottom")
+tk.Label(panel.body, text="Share this file with").pack(anchor="w")
+names = tk.Listbox(panel.body, height=3, selectmode="multiple")
+for person in people:
+    names.insert("end", person)
+names.pack(fill="x")
+
+def done():
+    shared_with[:] = [names.get(index) for index in names.curselection()]
+    print("shared with", shared_with)
+    panel.close()
+
+tk.Button(panel.body, text="Done", command=done).pack(anchor="e", pady=(8, 0))
+names.selection_set(0, 1)
+done()
+print(panel.is_open)
+"""
+
+[Popover.options]
+owner = "The widget the panel points at. The panel opens only while the owner can be seen."
+side = "The side of the owner where the panel opens when there is room: `bottom`, `top`, `right` or `left`. It turns to another side when there is no room."
+arrow = "`True` draws the arrow that points at the owner, or at the place `at`. `False` draws a plain panel."
+at = "A place `(x, y)` inside the owner to point at, in pixels. `None` points at the owner as a whole."
+padding = "The space between the content and the edge of the panel, in design pixels, from 0 to 200."
+
+[Popover.members]
+toggle = "Opens the panel when it is closed, and closes it when it is open."
+on_close = "Called with no arguments each time the panel closes, after it is hidden."
+is_open = "`True` while the panel is shown. Read only."
+
+[Tour]
+guide = """
+Use a tour to show a first-time user the parts of a window, one step after another. Each step is a `Coachmark` that points at one widget and shows a title and a text. For a single panel at one control, use `Popover`.
+
+Make the steps as `Coachmark` objects, or as tuples of the same fields, and give them to the `Tour`. `start()` shows the first step whose widget can be seen, and a step whose widget is hidden is left out. Each step has Back, Next and Done buttons and a counter. The Right and Left keys do the same as the buttons, and Escape ends the tour. The widgets must be on the screen before the tour starts. Call `update()` on the window first.
+
+`on_step(coachmark)` runs when a step shows. `on_end(finished)` runs once at the end: `True` when the user reached the last step, and `False` when the tour was stopped early. When the widget of a step is destroyed, the tour goes on with the next step.
+"""
+sample = """
+import tkinter as tk
+from tkraft.popover import Coachmark, Tour
+
+search = tk.Entry(root)
+search.pack(padx=40, pady=(40, 10))
+new_button = tk.Button(root, text="New file")
+new_button.pack(pady=10)
+root.update()
+
+tour = Tour(root, [
+    Coachmark(search, "Search", "Find any file by its name."),
+    Coachmark(new_button, "New file", "Start from an empty page.", side="right"),
+])
+tour.on_step = lambda step: print("step:", step.title)
+tour.on_end = lambda finished: print("finished" if finished else "left early")
+print(tour.start(), tour.running)
+tour.stop()
+"""
+parts = ["popover.Coachmark"]
+
+[Tour.options]
+steps = "The steps: `Coachmark` objects, or tuples of their fields `(widget, title, text, side)`. A step whose widget cannot be seen is left out."
+
+[Tour.members]
+running = "`True` while a step is shown. Read only."
+back = "Shows the previous step that can be seen. Does nothing on the first step."
+on_step = "Called with the step when it shows."
+on_end = "Called with `True` when the tour reached its last step, or `False` when it was stopped early. It is called once for each tour."
+
+[Coachmark]
+about = "One step of a `Tour`: the widget it points at, its title, its text and the side the step opens at. It is a dataclass, so give the fields by name or in order."
+
+[Coachmark.options]
+widget = "The widget the step points at. It must be a widget."
+title = "The heading of the step."
+text = "The text under the heading. It can be empty."
+side = "The side where the step opens: `bottom`, `top`, `right` or `left`. It is checked when the step is made."

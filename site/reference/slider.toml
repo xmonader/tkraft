@@ -1,0 +1,85 @@
+[Slider]
+guide = """
+Use a slider when the user picks one number in a range by dragging a handle. The exact figure matters less than the rough size. For a number that the user types, use a text field. For a small change with plus and minus buttons, use `slider.NumberStepper`. For two ends of one span, use `sliders.RangeSlider`.
+
+Give the range with `minimum` and `maximum`, and the start with `value`. `step` sets the size of each move. The handle snaps to multiples of `step` counted from `minimum`, and `maximum` is always a stop. When the range and the step are whole numbers, `value` is an `int`. Otherwise it is a `float`. A `value` outside the range raises `ValueError`.
+
+Read the number with `value`, and set it the same way. `on_change(value)` runs after every change, whether the user dragged the handle or the program set `value`. To keep the slider in step with a Tk variable, pass a `tkinter` variable as `variable`. A `DoubleVar` is needed when the range or the step has a fraction. An `IntVar` cuts the fraction off, so the slider raises `ValueError` for it.
+
+While the user drags, a bubble shows the value above the handle. The keys are the arrows, which move one step, Page Up and Page Down, which move ten steps, and Home and End, which go to the ends. The mouse wheel moves one step.
+"""
+sample = """
+from tkraft.slider import Slider
+
+volume = Slider(root, minimum=0, maximum=100, value=40, step=5, show_value=True, ticks=5)
+volume.pack(padx=20, pady=(20, 8), fill="x")
+
+def level_changed(level):
+    print("volume", level)
+
+volume.on_change = level_changed
+volume.value = 65
+print(volume.value)
+
+brightness = Slider(root, minimum=0, maximum=1, value=0.5, step=0.05)
+brightness.pack(padx=20, pady=(8, 20), fill="x")
+brightness.value = 0.3
+print(brightness.value)
+"""
+
+[Slider.options]
+minimum = "The lowest value. It must be below `maximum`, and `step` must not be larger than the range."
+maximum = "The highest value. It is always a stop, even when `step` does not land on it."
+value = "The start. `None` (the default) means `minimum`. When `variable` is given, the value of the variable wins."
+step = "The size of one move. It must be above zero and no larger than the range."
+orient = "`horizontal` (the default) or `vertical`. A vertical slider has `minimum` at the bottom."
+show_value = "`True` writes the value at the end of the track. The track leaves room for the widest value."
+ticks = "The number of marks along the track, with one at each end. `0` (the default) draws none. `1` raises `ValueError`. The largest is 101."
+variable = "A `tkinter` variable that is kept in step with the value in both directions. An `IntVar` needs whole numbers for the range and the step."
+state = "`normal` or `disabled`. A disabled slider ignores the mouse, the keys and the wheel. Setting `value` still works."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Slider.members]
+
+[NumberStepper]
+guide = """
+Use a number stepper for a whole or decimal number that the user changes one step at a time, such as a quantity, a count of guests or an age. The minus and plus buttons sit at each end of the field. For a number across a wide range, `slider.Slider` shows the place better. For free typing, use a text field.
+
+Give the range with `minimum` and `maximum`, the start with `value`, and the size of a step with `step`. A step that would pass an end stops at that end, and the button there is drawn dim and does nothing.
+
+Read the number with `value`, and set it the same way. `on_change(value)` runs after every change, from a button, a key or a program. A held button repeats its step: after 0.4 seconds, and then every 70 milliseconds.
+
+The keys are the arrows, which move one step, Page Up and Page Down, which move ten steps, and Home and End, which go to the ends. The keys `minus` and `plus`, the keypad minus and plus, and `equal` also step the number.
+"""
+sample = """
+from tkraft.slider import NumberStepper
+
+guests = NumberStepper(root, minimum=1, maximum=20, value=2, step=1)
+guests.pack(padx=20, pady=20)
+
+def count_changed(count):
+    print("guests:", count)
+
+guests.on_change = count_changed
+guests.value = 5
+guests.value = 20
+print(guests.value)
+"""
+
+[NumberStepper.options]
+minimum = "The lowest value. It must be below `maximum`."
+maximum = "The highest value. It is always a stop."
+value = "The start. `None` (the default) means `minimum`. When `variable` is given, the value of the variable wins."
+step = "The size of one step. It must be above zero and no larger than the range."
+variable = "A `tkinter` variable that is kept in step with the value in both directions. An `IntVar` needs whole numbers for the range and the step."
+state = "`normal` or `disabled`. A disabled stepper ignores the buttons, the keys and the wheel. Setting `value` still works."
+options = "Other options of a Tk canvas, such as `width`."
+
+[NumberStepper.members]
+
+[_Number.members]
+minimum = "The lowest value the control allows, as an `int` when the range is whole."
+maximum = "The highest value the control allows, as an `int` when the range is whole."
+step = "The size of one step, as an `int` when the range and the step are whole."
+variable = "The `tkinter` variable given as `variable`, or `None`. It cannot be changed after the control is made."
+value = "The current number. Setting it moves the handle, updates the bound variable and calls `on_change`. A value outside the range raises `ValueError`."

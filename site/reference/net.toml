@@ -1,0 +1,150 @@
+[TcpServer]
+guide = """
+Use `TcpServer` when a program must accept connections from other programs: a small service that a helper tool talks to, or a test partner for a client. Set `message` to a function that takes `(server, client_id, data)`, and answer with `server.send(client_id, data)`, or with `broadcast(data)` to every client. `client_connected(server, client_id, address)`, `client_disconnected(server, client_id)` and `failed(server, message)` tell the program what else happens. The client numbers are the ones `clients` lists.
+
+The server listens on `127.0.0.1` by default, so only programs on this computer can connect. Set `host` to `0.0.0.0` to accept connections from the network, and do that only on a network you trust. There is no encryption and no login. Anyone who can reach the port can send messages, and the messages travel as plain text. Do not send passwords or private data through it.
+
+`framing` sets what one message is. With `lines`, a message is one line of text, and it cannot contain a line break. With `json`, a message is one JSON value, and a line that is not valid JSON calls `failed` while the connection stays open. With `bytes`, a message is whatever one read of the network brings. A message longer than `max_message` closes that client's connection and calls `failed`.
+
+Call `start()` to listen and `stop()` to close the server and every client. A window that closes stops the server by itself.
+
+Surprises: `port=0` lets the system pick a free port, and `port` then holds the number. Read it after `start()`, before a client uses it. `send` returns `False` when the client has gone, and then nothing is sent. A client that stops reading is disconnected when too many bytes wait for it, which is 8 MB, or twice `max_message` when that is more.
+"""
+sample = """
+import tkinter as tk
+from tkraft.net import TcpClient, TcpServer
+
+status = tk.Label(root, text="Waiting for orders")
+status.pack(padx=20, pady=(20, 4))
+
+def on_order(server, client_id, data):
+    status.config(text=f"Order from client {client_id}: {data}")
+    server.send(client_id, "received")
+
+server = TcpServer(root, name="orders", framing="lines")
+server.message = on_order
+server.start()
+
+client = TcpClient(root, name="shop", port=server.port, framing="lines")
+client.connected = lambda link: link.send("Lisbon 1042")
+client.message = lambda link, reply: status.config(text=f"Server says: {reply}")
+client.connect()
+
+def close_all():
+    client.disconnect()
+    server.stop()
+
+tk.Button(root, text="Close", command=close_all).pack(padx=20, pady=(4, 20))
+"""
+
+[TcpServer.options]
+name = "A name for this server. It is used in the names of its threads and is not sent anywhere."
+host = "The address to listen on. `127.0.0.1` accepts only programs on this computer, and `0.0.0.0` accepts connections from the network. An address that this computer does not have makes `start()` call `failed`."
+port = "The port to listen on, from 0 to 65535. 0 lets the system pick a free port, and `port` then holds the number that was chosen."
+framing = "How one message is cut from the stream: `lines`, `bytes` or `json`. Any other value raises `ValueError`."
+max_clients = "The most clients that may be connected at once, from 1 to 10000. A client above that number is refused, and `failed` is called."
+max_message = "The largest message in bytes that a client may send. A client that sends a larger one is disconnected, and `failed` is called. It must be a whole number from 1 to 2147483648."
+active = "Whether the server starts listening when it is created. With `False` call `start()` yourself."
+
+[TcpServer.members]
+listening = "`True` while the server listens for new clients."
+clients = "The numbers of the clients that are connected now, in order. The numbers are the ones that `message` and `send` use."
+
+[TcpClient]
+guide = """
+Use `TcpClient` to talk to a server program, on this computer or on a network. `connect()` opens the connection in the background. `connected(client)` runs once it is open, and `failed(client, message)` runs when it cannot be opened or breaks. `send(data)` sends one message and returns `False` when there is no connection, so send from `connected` or after it. `message(client, data)` gets each message from the server. `disconnect()` closes the connection, and `disconnected(client)` runs after it is gone, whichever side closed it.
+
+The default host is `127.0.0.1`, so the client connects only to a server on this computer. There is no encryption and no login. Anyone who can see the network path can read the messages and change them, and the server cannot check who you are. Do not send passwords or private data over it, unless the server is on this computer only.
+
+`framing` must match the server. With `lines`, each message is one line of text. With `json`, each message is one JSON value, and a reply that is not valid JSON calls `failed` while the connection stays open. A reply longer than `max_message` closes the connection.
+
+Surprises: `timeout` limits only the time to open the connection. It does not end a connection that is idle. `connect()` does nothing while a connection is open. Each message from the server is handled on the window's thread, one after another, so a slow handler delays the next message.
+"""
+sample = """
+import tkinter as tk
+from tkraft.net import TcpClient, TcpServer
+
+status = tk.Label(root, text="Not connected")
+status.pack(padx=20, pady=(20, 4))
+
+shop = TcpServer(root, name="shop", framing="json", active=True)
+
+def answer(server, client_id, order):
+    server.send(client_id, {"ok": True, "city": order["city"]})
+
+shop.message = answer
+
+checkout = TcpClient(root, name="checkout", port=shop.port, framing="json", timeout=3)
+
+def show_reply(client, reply):
+    status.config(text=f"Shop answered {reply['ok']} for {reply['city']}")
+
+checkout.connected = lambda client: client.send({"city": "Lisbon", "items": 3})
+checkout.message = show_reply
+checkout.connect()
+
+def close_all():
+    checkout.disconnect()
+    shop.stop()
+
+tk.Button(root, text="Close", command=close_all).pack(padx=20, pady=(4, 20))
+"""
+
+[TcpClient.options]
+name = "A name for this client. It is used in the names of its threads and is not sent anywhere."
+host = "The address of the server, such as `127.0.0.1`. The address is looked up when `connect()` runs."
+port = "The port of the server, from 0 to 65535. A connection to port 0 fails, so give the port that the server reports."
+framing = "How one message is cut from the stream. It must match the server: `lines`, `bytes` or `json`. Any other value raises `ValueError`."
+timeout = "How many seconds opening the connection may take, above 0 and at most 600. It does not end a connection that is open."
+max_message = "The largest message in bytes that the server may send. A larger one closes the connection, and `failed` is called."
+
+[TcpClient.members]
+is_connected = "`True` while the connection to the server is open."
+
+[UdpSocket]
+guide = """
+Use `UdpSocket` to send and receive single datagrams: small messages that need no connection, such as a status beacon or a discovery broadcast on a local network. Use `TcpServer` or `TcpClient` when messages must arrive in order, and when each reply must match the request that caused it.
+
+Each datagram is one message. `message(socket, data, address)` gets every datagram that arrives, with the address of the sender as `(host, port)`. `send_to(data, host, port)` sends one, and returns `False` when the socket is not open or the datagram cannot be sent. A datagram can be lost, repeated or arrive out of order, and nothing tells the program. A datagram holds at most 65507 bytes, and a larger one makes `send_to` raise `ValueError`.
+
+Set `broadcast` to send to a network broadcast address, such as `255.255.255.255`. `framing` works as for the other network components: `lines` gives text without the line break, `bytes` gives the raw bytes and `json` gives a JSON value. A datagram that is not valid JSON calls `failed`.
+
+There is no encryption and no login. Anyone who can reach the port can send datagrams to it, and anyone on the network path can read what you send. The default host is `127.0.0.1`, so only this computer can reach the socket until you change `host`.
+
+Surprises: `start()` opens the socket, or `active` does so when the socket is made. `start()` returns `False` when the socket is already open or closed, and `failed` tells the reason when the address cannot be used. `stop()` closes the socket, and datagrams that arrive after that are not received.
+"""
+sample = """
+import tkinter as tk
+from tkraft.net import UdpSocket
+
+status = tk.Label(root, text="Waiting for a parcel report")
+status.pack(padx=20, pady=(20, 4))
+
+def on_report(sock, report, address):
+    status.config(text=f"Depot report: {report}")
+
+depot = UdpSocket(root, name="depot", framing="lines", active=True)
+depot.message = on_report
+
+courier = UdpSocket(root, name="courier", framing="lines", active=True)
+courier.send_to("Lisbon: 12 parcels", "127.0.0.1", depot.port)
+
+def close_all():
+    courier.stop()
+    depot.stop()
+
+tk.Button(root, text="Close", command=close_all).pack(padx=20, pady=(4, 20))
+"""
+
+[UdpSocket.options]
+name = "A name for this socket. It is used in the names of its threads and is not sent anywhere."
+host = "The address to bind to. `127.0.0.1` receives only from this computer, and `0.0.0.0` receives from the network."
+port = "The port to bind to, from 0 to 65535. 0 lets the system pick a free port, and `port` then holds the number that was chosen."
+framing = "How one datagram becomes a message: `lines`, `bytes` or `json`. Any other value raises `ValueError`."
+broadcast = "Whether the socket may send to a broadcast address of the network, such as `255.255.255.255`."
+active = "Whether the socket opens when it is created. With `False` call `start()` yourself."
+
+[UdpSocket.members]
+listening = "`True` while the socket is open and receives datagrams."
+start = "Opens the socket and binds it to `host` and `port`. Returns `True` when it is open. Returns `False` when it is already open or was stopped, and calls `failed` with the reason when the address cannot be used."
+stop = "Closes the socket. Datagrams that arrive after this are not received."

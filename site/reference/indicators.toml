@@ -1,0 +1,205 @@
+[RadialGauge]
+guide = """
+Use a radial gauge for one reading against a range, such as the CPU load or the charge of a battery. The user sees at a glance whether the reading is fine, high or too high. For an exact figure that the user reads closely, use `indicators.SevenSegment`.
+
+The arc fills from `minimum` to `maximum`. It turns amber at `warn_at` and red at `danger_at`. The defaults suit a range from 0 to 100, so set the thresholds when your range is different. `label` is the caption under the arc, and `unit` is written after the number.
+
+Set `value`, or call `set()`, and the gauge redraws. A value outside the range is cut to the nearest end. Read the reading with `value` or `get()`. `level()` returns `ok`, `warn` or `danger`, so your code can react to the state. `on_change(value)` runs after every change.
+"""
+sample = """
+from tkraft.indicators import RadialGauge
+
+cpu = RadialGauge(root, value=42, label="CPU", unit="%", warn_at=70, danger_at=90)
+cpu.pack(padx=20, pady=20)
+
+def load_changed(reading):
+    print(f"CPU {reading:.0f} %, level {cpu.level()}")
+
+cpu.on_change = load_changed
+cpu.value = 75
+cpu.set(120)
+"""
+
+[RadialGauge.options]
+value = "The reading. A value outside `minimum` and `maximum` is cut to the nearest end. Text raises `ValueError`."
+minimum = "The value at the start of the arc. It must be below `maximum`."
+maximum = "The value at the end of the arc. It must be above `minimum`."
+label = "A caption under the arc. Empty (the default) for none."
+unit = "A text written after the number, such as `%`. Empty for none."
+warn_at = "The value from which the arc turns amber. It must not be above `danger_at`."
+danger_at = "The value from which the arc turns red."
+state = "`normal` or `disabled`. A disabled gauge is drawn grey."
+options = "Other options of a Tk canvas, such as `width`."
+
+[RadialGauge.members]
+value = "The reading, as a `float` cut to the range. Setting it redraws the gauge and calls `on_change` when the reading changes."
+get = "The current reading. The same as `value`."
+set = "Sets the reading, as the `value` setter does. Use it where a method is more convenient than an attribute."
+
+[Led]
+guide = """
+Use an LED for a state that is on or off and should be seen at a glance, such as a connection, a sensor or a device that is running. It is a small light with an optional caption beside it.
+
+Light it with `on=True` or with `value`. Both read the same state. `colour` picks the lit colour: `success` (green, the default), `warning`, `danger` or `accent`. The light is drawn dim when it is off. An LED takes no focus and no clicks. It only shows the state.
+"""
+sample = """
+from tkraft.indicators import Led
+
+link = Led(root, on=False, colour="success", text="Connected")
+link.pack(padx=20, pady=20, anchor="w")
+
+def link_changed(lit):
+    print("link is", "up" if lit else "down")
+
+link.on_change = link_changed
+link.value = True
+print(link.on)
+"""
+
+[Led.options]
+on = "`True` lights the LED. `False` (the default) leaves it dim."
+colour = "`success` (the default), `warning`, `danger` or `accent`. Other values raise `ValueError`."
+text = "A caption beside the light. Empty (the default) for none."
+state = "`normal` or `disabled`. A disabled LED is drawn grey, even when it is on."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Led.members]
+value = "`True` when the LED is lit. Setting it lights or darkens the LED and calls `on_change` when the state changes. Text such as `\"off\"` or `\"0\"` counts as `False`."
+on = "The same as `value`. It is read only, so set `value` to change the state."
+
+[SevenSegment]
+guide = """
+Use a seven-segment display for a number or a short code that should look like the readout of a clock, a counter or a meter, such as a price or a time. For a reading on a dial, use `indicators.RadialGauge`.
+
+`digits` is the number of cells. `value` is text, or a number, made of these characters: the digits 0 to 9, a minus sign, a space, the letters A, B, C, D, E, F, H, L, O, P and U, and a dot after a character for a decimal point. The dot takes no cell of its own. The text is right aligned. Text that needs more cells than `digits` raises `ValueError`.
+
+Set a new text with `value`. The display redraws, and `on_change` runs with the new text. The segments that are off are drawn faintly, so the empty cells show as ghosts of the digits.
+"""
+sample = """
+from tkraft.indicators import SevenSegment
+
+price = SevenSegment(root, value="12.50", digits=5, colour="success")
+price.pack(padx=20, pady=20)
+
+def priced(text):
+    print("price shows", text)
+
+price.on_change = priced
+price.value = "7.25"
+print(price.value)
+try:
+    price.value = "123456"
+except ValueError as error:
+    print(error)
+"""
+
+[SevenSegment.options]
+value = "The text shown, or a number. The characters are those of the guide: digits, a minus, a space, some letters and dots. Other characters raise `ValueError`."
+digits = "The number of cells the display has, from 1 to 16."
+colour = "The colour of the lit segments: `accent` (the default), `success`, `warning` or `danger`."
+state = "`normal` or `disabled`. A disabled display is drawn grey."
+options = "Other options of a Tk canvas, such as `width`."
+
+[SevenSegment.members]
+value = "The text shown, in capitals. Setting it checks the characters and the number of cells, redraws the display and calls `on_change` when the text changes."
+
+[Avatar]
+guide = """
+Use an avatar to show a person in a list, a header or a comment. With no picture, it shows the initials of `person` on a coloured disc. The same name always gets the same colour. The initials are the first letter of the first word and the first letter of the last word, so "Ada Lovelace" gives "AL". A single word gives one letter, and an empty name gives "?".
+
+With `picture` set, the avatar shows that image file, cut to a circle. A relative path starts in `base_dir`, which is the current folder by default. When the file is missing or is not an image, the initials stay on screen, and the reason is kept in the `error` attribute. Read `error` after the avatar has been drawn.
+
+An avatar only shows the person. It has no value to read and takes no clicks.
+"""
+sample = """
+from tkraft.indicators import Avatar
+
+ada = Avatar(root, person="Ada Lovelace", colour="accent")
+ada.pack(padx=20, pady=20)
+photo = Avatar(root, person="Grace Hopper", picture="grace.png")
+photo.pack(padx=20, pady=20)
+root.update()
+print(photo.error)
+"""
+
+[Avatar.options]
+person = "The name that the initials and the colour come from. Empty shows `?`."
+picture = "The path of an image file. A relative path starts in `base_dir`. Empty (the default) shows the initials instead."
+colour = "The colour of the disc behind the initials: a colour of the theme or one that Tk knows. Empty (the default) takes a colour from the name. Any other text falls back to the colour of the name."
+base_dir = "The folder that a relative `picture` starts from. Empty (the default) is the current folder."
+state = "`normal` or `disabled`. A disabled avatar is drawn grey."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Badge]
+guide = """
+Use a badge for a count that should catch the eye, such as unread messages or items that wait for the user. A badge is a small pill with the number in it. With `dot` set, it is a small dot that shows presence only.
+
+Attach the badge to a control with `attach(button)`. It then sits at the top right corner of that control, and it follows the control. Pass `corner` (`nw`, `ne`, `sw` or `se`) to choose another corner. The badge and the control must share the same parent.
+
+`count` is the number. Above `max_count`, which is 99 by default, the badge shows `99+`. `text` replaces the number with any text, such as `new`. With `hide_zero` set, which is the default, a count of 0 hides the badge, unless `text` or `dot` is set. Setting `count` updates the badge and calls `on_change`.
+"""
+sample = """
+from tkraft.press import Button
+from tkraft.indicators import Badge
+
+inbox = Button(root, "Inbox")
+inbox.pack(padx=30, pady=30)
+unread = Badge(root, count=0)
+unread.attach(inbox)
+unread.on_change = lambda count: print("unread:", unread.shown_text() or "hidden")
+for count in (3, 120):
+    unread.count = count
+print(unread.hidden())
+"""
+
+[Badge.options]
+count = "The number shown, a whole number of 0 or more. Negative numbers and text raise `ValueError`."
+max_count = "The largest number shown as it is. Above it the badge shows this number followed by `+`. It must be at least 1."
+text = "Text shown instead of the number, such as `new`. Empty (the default) for the number."
+dot = "`True` draws a small dot without a number."
+hide_zero = "`True` (the default) hides the badge when the count is 0, unless `text` or `dot` is set."
+colour = "The colour of the badge: `danger` (the default), `accent`, `success` or `warning`, or a colour that Tk knows. Any other text raises `ValueError`."
+corner = "The corner of the control that `attach` uses: `ne` (the default), `nw`, `sw` or `se`. Any other text raises `ValueError`."
+state = "`normal` or `disabled`. A disabled badge is drawn grey."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Badge.members]
+count = "The number, as a whole number. Setting it updates the badge and calls `on_change` when the number changes."
+shown_text = "The text the badge shows: `text` if it is set, otherwise the number, or the number followed by `+` above `max_count`. It is empty for a dot."
+hidden = "`True` when the badge is not drawn: the count is 0 with `hide_zero` set, and there is no `text` and no `dot`."
+
+[BusySpinner]
+guide = """
+Use a busy spinner beside a control or in a panel to show that work is going on when its end is not known. It turns while it is active. Use `cursor.busy` to show a wait over a whole window, and `feedback.ProgressBar` when you know how far the work has got.
+
+`active` is `True` by default, so the spinner turns as soon as it is shown. Call `start()` and `stop()` to change the state. Each change calls `on_change` with the new state. While it is hidden it does not turn, but its timer keeps running for as long as it is active.
+"""
+sample = """
+import tkinter as tk
+from tkraft.indicators import BusySpinner
+
+row = tk.Frame(root)
+row.pack(padx=20, pady=20)
+spinner = BusySpinner(row, active=False)
+spinner.pack(side="left", padx=(0, 10))
+tk.Label(row, text="Syncing mail").pack(side="left")
+
+def finished():
+    spinner.stop()
+    print("sync done, spinning:", spinner.active)
+
+spinner.on_change = lambda on: print("spinning:", on)
+spinner.start()
+finished()
+"""
+
+[BusySpinner.options]
+active = "`True` (the default) turns the spinner from the start. `False` leaves it still until `start()` is called."
+state = "`normal` or `disabled`. A disabled spinner is drawn grey and does not turn."
+options = "Other options of a Tk canvas, such as `width`."
+
+[BusySpinner.members]
+active = "`True` while the spinner turns. It is read only: call `start()` or `stop()` to change it."
+value = "The same as `active`. Setting it starts or stops the spinner."
+start = "Starts the spinner turning. It calls `on_change` when the spinner was stopped."
+stop = "Stops the spinner. It calls `on_change` when the spinner was turning."

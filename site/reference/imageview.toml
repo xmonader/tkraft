@@ -1,0 +1,47 @@
+[ImageView]
+guide = """
+Use `ImageView` to show a picture that the user can zoom, move, turn and mirror: a photo, a scanned page or a map. A picture that never changes size can be shown with a plain label. Set `source` to a file path, a `tk.PhotoImage` or a Pillow image, and the view shows it upright and fitted to the window. A file path is read in the background, and `on_load` tells the program when the picture is ready or why it cannot be shown.
+
+`zoom` is the number of screen pixels for each pixel of the picture, so `1.0` is the actual size. `fitted` tells whether the picture is kept fitted to the window, and `turns` and `mirrored` tell how it is turned. Read the state from these attributes, and use the methods `zoom_by(steps)`, `actual_size()`, `fit()`, `rotate(turns)`, `mirror()` and `move(across, down)` to change it from the program. `on_zoom(zoom)` runs when the zoom changes, also when the window is resized and a fitted picture is drawn larger or smaller.
+
+The plus and minus keys zoom, 0 shows the actual size, F fits the picture, R turns it right, Shift+R turns it left, M mirrors it and the arrows move it. The mouse wheel zooms at the pointer and dragging moves the picture. The toolbar under the picture has the same buttons; with a narrow window the buttons that do not fit are left out, and their keys still work.
+
+With Pillow every format that it knows opens, the zoom is smooth and a photo is turned upright as the camera held it. Without Pillow only PNG, GIF and PPM files open, the zoom has whole steps and a large file makes the window wait. `reload()` reads a file again, which is how to show a file that has changed.
+
+Surprises: a `zoom` set while a file is still loading is kept and reported when the picture arrives. A new `source` resets the turn and the mirror. A zoom outside 0.01 to 32 raises `ValueError`, and `rotate` needs a whole number of turns.
+"""
+sample = """
+import tkinter as tk
+from tkinter import ttk
+
+from tkraft.imageview import ImageView
+
+photo = tk.PhotoImage(master=root, width=240, height=160)
+photo.put("#0ea5e9", to=(0, 0, 240, 100))
+photo.put("#22c55e", to=(0, 100, 240, 160))
+photo.put("#f8fafc", to=(100, 40, 140, 120))
+view = ImageView(root, photo, width=360, height=240)
+view.pack(padx=20, pady=(20, 8))
+status = ttk.Label(root, text="Zoom 100%")
+status.pack(padx=20, pady=(0, 8))
+view.on_zoom = lambda zoom: status.configure(text=f"Zoom {zoom:.0%}")
+ttk.Button(root, text="Turn right", command=view.rotate).pack(padx=20, pady=(0, 20))
+"""
+
+[ImageView.options]
+source = "What to show: a file path, a `tk.PhotoImage`, a Pillow image, or `None` for nothing. A path is read in the background. Any other type raises `ValueError`."
+toolbar = "`True` shows the buttons under the picture: zoom out, the zoom in per cent, zoom in, fit, turn left, turn right and mirror."
+state = "`normal` or `disabled`. A disabled view still shows the picture, but the keys, the wheel and the buttons do nothing."
+width = "The width of the view in pixels, from 1 to 10000, scaled for the display."
+height = "The height of the view in pixels, from 1 to 10000, scaled for the display."
+options = "Other options of a Tk frame, such as `background`."
+
+[ImageView.members]
+toolbar = "`True` while the buttons under the picture show. Setting it shows or hides them."
+source = "The picture as it was given, or `None`. Setting it shows another picture, upright and fitted to the window."
+loading = "`True` while a file is being read in the background."
+fitted = "`True` while the picture is kept fitted to the window. A zoom set by hand, or `zoom_by`, turns it off."
+can_move = "`True` when the picture is larger than the view, so that it can be moved."
+focus_set = "Gives the keyboard to the picture, so that its keys work."
+on_zoom = "Called with the new zoom, such as `2.0`, when the zoom changes. A change of the zoom made by the view when it is resized also calls it."
+on_load = "Called with `\"\"` when a picture is ready, or with the reason why it cannot be shown. For a file path this can be later than the assignment. It is not called when the source is `None`."

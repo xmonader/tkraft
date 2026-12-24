@@ -1,0 +1,37 @@
+[Engine]
+guide = """
+Use an `Engine` when the cells must be computed without a window: in a test, a report or a program that shows the values in some other widget. A `sheet.Sheet` makes its own `Engine` and shows it, so a program that uses a sheet does not create one.
+
+A cell is a pair of numbers, `(row, column)`, counted from 0. So `(0, 0)` is `A1` and `(2, 1)` is `B3`. `set_many` takes a dict from such a pair to the text that was typed, such as `"12"`, `"Tea"` or `"=SUM(B1:B2)"`. Empty text clears the cell. Each text is read the same way as a typed one: a formula starts with `=`, and a plain text becomes a number, `True`, `False` or text.
+
+`value` returns the result of a cell: a number, text, `True`, `False`, a `CellError` or `None` for an empty cell. `source` returns the text that was typed. `set_many` returns the set of cells whose source or value changed, including the formulas that read the changed cells. A program can use that set to refresh only the cells it shows.
+
+An error is a value and goes on through the formulas that read it. Check for one with `isinstance(value, CellError)`. `code` is the short form, such as `#DIV/0!`, and `reason` is a sentence for people. The codes are `#CYCLE!` (a cell needs its own result), `#DIV/0!`, `#REF!` (the cell is outside the sheet), `#NAME?` (an unknown name or function) and `#VALUE!` (anything else, including a formula that cannot be read).
+
+Surprises: a text longer than 32,767 characters is refused with `ValueError`, and a formula that reads too many cells in one change shows `#VALUE!`. Only the functions SUM, AVERAGE, MIN, MAX, COUNT, IF, ROUND, ABS, LEN and CONCAT exist. Writing a cell outside the sheet raises `ValueError`.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.sheet_formula import Engine
+
+orders = Engine(rows=100, columns=2)
+orders.set_many({(0, 0): "Tea", (0, 1): "2.5", (1, 0): "Milk", (1, 1): "1.2", (2, 0): "Total", (2, 1): "=SUM(B1:B2)"})
+
+shown = tk.Label(root, text=f"Total: {orders.value(2, 1)}")
+shown.pack(padx=20, pady=(20, 5))
+
+def milk_price_up():
+    changed = orders.set_many({(1, 1): "2.4"})
+    shown.config(text=f"Total: {orders.value(2, 1)}")
+    print(sorted(changed))
+
+tk.Button(root, text="Milk costs 2.4", command=milk_price_up).pack(padx=20, pady=(5, 20))
+"""
+
+[Engine.options]
+rows = "How many rows the cells have, from 1 to 1,048,576. A cell in a row outside them is refused."
+columns = "How many columns the cells have, from 1 to 16,384. A cell in a column outside them is refused."
+
+[Engine.members]
+values = "The (cell, value) pairs of the cells that have a value, in no special order."

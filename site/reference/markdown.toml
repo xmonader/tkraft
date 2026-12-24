@@ -1,0 +1,39 @@
+[MarkdownView]
+guide = """
+Use `MarkdownView` to show a Markdown text that the user reads, such as release notes, a help page or a README. The user can select and copy the text and follow its links, but cannot change it. For text that the user writes, use `richtext.RichTextEditor`.
+
+Give the text as `text` when you create the view, or change it later with `set_markdown(text)` or `value`. The view draws the text at once. It supports headings, paragraphs, bold, italic, code, lists nested by indent, quotes, horizontal rules, tables, links and pictures. A table that is too wide wraps the text in its cells.
+
+A link to `http`, `https` or `mailto` opens in the web browser. Set `on_link` to handle the address yourself, for example to show another page of your program. Relative links such as `#setup` are passed to `on_link` only, since a browser cannot follow them. Other schemes, such as `javascript:` or `file:`, do nothing. `opened` lists every address that was sent to the browser or to `on_link`, newest last.
+
+A picture is read from a file below `base_dir`. A picture outside that folder, or one on the web, shows its alt text instead. Nothing is downloaded.
+"""
+sample = """
+from tkraft import markdown
+
+def follow(address):
+    print("link", address)
+
+view = markdown.MarkdownView(root, base_dir=".", on_link=follow)
+view.pack(fill="both", expand=True, padx=16, pady=16)
+view.set_markdown('''# Release notes
+
+Version **2.1** adds a *faster* import. See the [changelog](#changelog) for details.
+
+- Import up to 40 percent faster
+- Fixed the export of dates
+''')
+print(view.value.splitlines()[0])  # # Release notes
+"""
+parts = []
+
+[MarkdownView.options]
+text = "The Markdown text to show when the view is made. It is the same as calling `set_markdown` after making the view."
+base_dir = "The folder that picture paths are read from. A picture outside this folder, or on the web, shows its alt text."
+max_image_width = "The widest that a picture is shown, in design pixels. A wider picture is scaled down and keeps its proportions."
+on_link = "A function that is called with the address of a link instead of the browser. It is called for `http`, `https` and `mailto` links, and for relative links such as `#setup`. `None` opens the first kind in the browser and leaves the second kind alone."
+options = "Other options of a Tk text widget, such as `background` or `font`."
+
+[MarkdownView.members]
+value = "The Markdown text now shown. Setting it shows the new text, the same as `set_markdown`."
+set_markdown = "Shows the given Markdown text in place of the old one."

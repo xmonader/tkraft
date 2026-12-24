@@ -1,0 +1,69 @@
+[debounce]
+guide = """
+Use `debounce` for work that should wait until the user stops: a search that runs when the typing pauses, or a save after the last edit. Use `throttle` when the work must keep going while the event keeps coming, such as the position of the pointer.
+
+`debounce(widget, 300, handler)` returns a function. Bind that function to the events of the widget, or give it as a `command`. Each call cancels the waiting run and starts the wait again. When no call comes for the given time, `handler` runs once, with the arguments of the last call. A call with a Tk event passes the event on, so `handler` should accept it.
+
+A `"break"` result of the handler has no effect, because the event is long over when the handler runs. When the widget is destroyed, a waiting run is cancelled and later calls do nothing.
+"""
+sample = """
+from tkinter import ttk
+
+from tkraft import events
+
+cities = ["Amsterdam", "Berlin", "Cairo", "Dublin", "Lisbon", "Oslo", "Prague", "Vienna"]
+
+box = ttk.Entry(root, width=30)
+box.pack(padx=20, pady=(20, 8))
+result = ttk.Label(root, text="Type part of a city name")
+result.pack(padx=20, pady=(0, 20))
+
+
+def search(event=None):
+    text = box.get().strip().lower()
+    found = [city for city in cities if text and text in city.lower()]
+    result.configure(text=", ".join(found) or "No match")
+
+
+run = events.debounce(box, 300, search)
+box.bind("<KeyRelease>", run)
+"""
+
+[debounce.options]
+widget = "The widget that the wait belongs to. Its `after` timer is used, and when it is destroyed the waiting run is dropped."
+milliseconds = "How long to wait after the last call, in whole milliseconds. It must be at least 1: any other value raises `ValueError`."
+handler = "The function that runs once the wait is over. It is called with the arguments of the last call, and its result is not used."
+
+[throttle]
+guide = """
+Use `throttle` when the work has to follow an event that keeps coming, but must not run for every single one: the position of the pointer, the value of a slider or the size of a window. Use `debounce` when only the final value counts.
+
+`throttle(widget, 100, handler)` returns a function to bind. The first call runs `handler` at once. Calls that come within the window do not run it. The last of them runs when the window ends, with its arguments, so the final state is never lost. The result of `handler` comes back from the call when it ran at once; otherwise the call returns `None`.
+
+The function stops for good when the widget is destroyed, the same as `debounce`.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft import events
+
+pad = tk.Canvas(root, width=320, height=160, background="white")
+pad.pack(padx=20, pady=(20, 8))
+status = tk.Label(root, text="Move the pointer over the pad")
+status.pack(padx=20, pady=(0, 20))
+seen = {"count": 0}
+
+
+def show_position(event):
+    seen["count"] += 1
+    status.configure(text=f"{seen['count']} updates, last at ({event.x}, {event.y})")
+
+
+pad.bind("<Motion>", events.throttle(pad, 100, show_position))
+"""
+
+[throttle.options]
+widget = "The widget that the window belongs to. Its `after` timer is used, and when it is destroyed the waiting run is dropped."
+milliseconds = "The length of the window in whole milliseconds, at least 1. At most one run happens inside each window."
+handler = "The function to run. It is called with the arguments of the call that runs it, and the calls that wait get the newest arguments."
+clock = "A function that gives the time in seconds. The default is `time.monotonic`; leave it out unless a test needs a fixed clock."

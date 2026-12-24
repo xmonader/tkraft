@@ -1,0 +1,11 @@
+[Watchable.members]
+watch = "Calls the function, without arguments, after every change of the value. The same function is added only once."
+unwatch = "Stops calling a function given to `watch`."
+on_change = "Called with the new value after every change."
+enabled = "Whether the user can change the control."
+set_enabled = "Enables the control with `True` and disables it with `False`."
+
+[StateOption.members]
+state = "`normal` or `disabled`; some controls also have `readonly`. Change it with `configure(state=...)`."
+enabled = "`False` while the state is `disabled`."
+set_enabled = "Enables or disables the control. Enabling returns to the state it had before, normal or readonly."

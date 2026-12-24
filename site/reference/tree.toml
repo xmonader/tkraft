@@ -1,0 +1,193 @@
+[DataTree]
+guide = """
+Use a `tree.DataTree` for data that nests, such as folders with their files and sizes, or tasks with subtasks. It shows one tree column and any number of value columns. For flat rows with many columns, `grid.DataGrid` fits better. For a flat list of check boxes, use `tree.CheckedList`.
+
+Give the nodes with `nodes`, a list of dicts, or with `add(parent, text, values)`, which returns the id of the new node. A node has a `text`, a `values` list in the order of `columns` (or a dict by column key), an `id`, the `id` of its `parent`, and the flags `checked` and `open`. To show the rows of a `model.Model`, set `model`. Then `id_key` names each node, `parent_key` gives the parent of each row, and `text_key` gives the text.
+
+Read the checked nodes with `value`, which lists the ids whose box is on, in tree order. `selection` gives the selected ids, and `get(iid)` returns the text, the values and the state of a node. `on_check(iid, state)` is called when the box of a node changes, with `on`, `off` or `mixed`. `on_select(ids)` is called when the selection changes, and `on_activate(iid)` is called when the user double-clicks a node or presses Enter on it.
+
+With `editable` set, F2, a double click or Enter opens an editor on a cell. Tab moves to the next cell, and Escape cancels the edit. `on_validate(iid, key, value)` is asked first. It returns a text to refuse the value with that message, `False` to refuse it without one, or nothing to accept it. Then `on_edit(iid, key, value)` is called. The key is `#text` for the text of the node.
+
+With `tristate` on, a parent's box is `mixed` when only some of its children are on, and checking a parent checks all its children. `set_checked` calls `on_check` for the node it changes only. Ids must be unique, and a repeated id raises `ValueError`. `value` is empty when `checkboxes` is off.
+"""
+sample = """
+from tkraft.tree import DataTree
+
+folders = DataTree(
+    root,
+    columns=[{"key": "size", "heading": "Size (KB)", "type": "int"}],
+    checkboxes=True,
+    heading="Name",
+    nodes=[
+        {"id": "docs", "text": "Documents", "values": [None], "open": True},
+        {"id": "cv", "parent": "docs", "text": "cv.pdf", "values": [120], "checked": True},
+        {"id": "letters", "parent": "docs", "text": "letters.docx", "values": [48]},
+        {"id": "music", "text": "Music", "values": [None]},
+        {"id": "song", "parent": "music", "text": "song.mp3", "values": [4200]},
+    ],
+)
+folders.pack(padx=20, pady=20, fill="both", expand=True)
+
+folders.on_check = lambda iid, state: print(iid, "is", state)
+folders.toggle("song")
+print(folders.value)
+"""
+
+[DataTree.options]
+columns = "The columns after the tree column: `Column` objects, key strings, or dicts with `key`, `heading`, `type` and the other `Column` fields. A `values` list of a node follows this order."
+nodes = "The nodes at the start, as dicts with `text`, `values`, `id`, `parent`, `checked` and `open`. A parent that is not in the list, or a cycle of parents, raises `ValueError`."
+checkboxes = "`True` shows a check box in front of each node."
+tristate = "`True` makes a parent's box show `on`, `off` or `mixed` from its children, and checking a parent checks all of them. `False` gives each node its own box."
+editable = "`True` lets the user edit the text and the cells in place, with F2, a double click or Enter."
+selectmode = "`browse` selects one node, `extended` lets Ctrl and Shift choose more, and `none` selects nothing. Any other value raises `ValueError`."
+heading = "The heading over the tree column. Without a heading and without columns, the tree shows no heading row."
+model = "A model whose rows become the nodes. When it is given, `nodes` is not used, and edits are written to the model."
+id_key = "The model column that gives each row a unique id, which `parent_key` refers to. Without this column the nodes are named by their row position."
+parent_key = "The model column that holds the id of a row's parent. A row whose parent is missing goes to the top of the tree."
+text_key = "The model column that gives the text of each node. An empty text takes the first column that is neither the id nor the parent column."
+state = "`normal` or `disabled`. A disabled tree shows its nodes but cannot be clicked, checked or edited. Any other value counts as `normal`."
+outlined = "`True` draws an edge around the tree."
+options = "`background` sets the colour behind the tree. `foreground` and `font` are ignored. Any other option raises `TypeError`."
+
+[DataTree.members]
+columns = "A copy of the columns after the tree column. Read only."
+clear = "Removes every node. The columns stay."
+child_ids = "The ids of the children of `iid`, in order. An empty `iid` gives the top nodes."
+parent = "The id of the parent of `iid`, or an empty text for a top node."
+set_text = "Changes the text of a node."
+set_value = "Changes the value of one column of a node. Raises `KeyError` when the tree has no such column."
+expand = "Opens the node to show its children, or closes it when `open` is `False`."
+toggle = "Flips the check box of a node, as a click on it does. `on_check` is called when its state changes."
+selection = "The ids of the selected nodes. Read only."
+select = "Selects a node, makes it the focus and scrolls to it. Its check box does not change."
+editor = "The cell editor that is open, or `None`. Read only."
+on_check = "Called with the id and the new state (`on`, `off` or `mixed`) of a node whose box changed by a click or by `set_checked`."
+on_select = "Called with the list of selected ids whenever the selection changes."
+on_edit = "Called with the id, the column key (`#text` for the text of the node) and the new value after an edit is stored."
+on_validate = "Called with the id, the column key and the new value before it is stored. Return a text to refuse it with that message, `False` to refuse it, or nothing to accept it."
+on_activate = "Called with the id when the user double-clicks a node, or presses Enter on it when the tree cannot be edited."
+
+[CheckedTree]
+guide = """
+Use a `tree.CheckedTree` for a tree in which the user picks nodes, such as the features to install or the folders to back up. It is a `tree.DataTree` with its check boxes shown. The nodes, values and parents are given in the same way as for `tree.DataTree`. For a flat list of checks, use `tree.CheckedList`.
+
+Check nodes at the start with `checked` in each node, or set `value` to a list of ids. `value` lists the ids whose box is on. A parent whose children are only partly on is `mixed`, and it is not in `value`. `checked_leaves` lists only the checked nodes that have no children, which is often what a program needs.
+
+`on_check(iid, state)` is called when the user clicks a box or `set_checked` changes it. A click on the box checks the node and the children follow it. Space toggles the box of each selected node.
+"""
+sample = """
+from tkraft.tree import CheckedTree
+
+features = CheckedTree(
+    root,
+    heading="Feature",
+    nodes=[
+        {"id": "ui", "text": "Interface", "checked": True},
+        {"id": "buttons", "parent": "ui", "text": "Buttons", "checked": True},
+        {"id": "tables", "parent": "ui", "text": "Tables"},
+        {"id": "net", "text": "Network"},
+    ],
+)
+features.pack(padx=20, pady=20, fill="both", expand=True)
+
+features.on_check = lambda iid, state: print(f"{iid} is {state}")
+features.set_checked("tables")
+print(features.value)
+"""
+
+[CheckedTree.options]
+checkboxes = "`True` by default. `False` hides the check boxes, and then `value` is empty."
+options = "The same as the options of `tree.DataTree`."
+
+[CheckedList]
+guide = """
+Use a `tree.CheckedList` for a flat list of items in which the user ticks several, such as the channels for alerts or the labels of a message. The same choices in a drop-down fit a form better: use `tree.MultiCombobox`. For nested items, use `tree.CheckedTree`.
+
+Give the items as `items`, a list of different texts, or as the rows of a `model`, read through `column`. `value` checks some items at the start. `set_checked(index)` and `toggle(index)` change one check by its position, and `check_all` checks or unchecks all of them.
+
+Read the result with `value`, the checked texts in list order, or with `checked_indexes`, their positions. `on_check(index, checked)` is called when one item changes through a click, `set_checked` or `toggle`. `on_change(value)` is called after any change of the checks, including from `check_all`. Replacing `items` calls it only when a checked item leaves the list.
+
+A click on the box checks the item, and with `row_toggles` a click anywhere in the row does. Space toggles the focused item. The highlight is separate from the checks: `selection` and `on_select(indexes)` follow the highlight.
+
+Items must be different unless a model is given. A checked item stays checked when `items` changes, if its text is still in the list. `check_all` does not call `on_check`. Setting `value` to a text that is not an item raises `ValueError`.
+"""
+sample = """
+from tkraft.tree import CheckedList
+
+channels = CheckedList(root, items=["Email", "SMS", "Push notifications", "Phone call"],
+                       value=["Email"], height=4, row_toggles=True)
+channels.pack(padx=20, pady=20)
+
+
+def changed(index: int, checked: bool) -> None:
+    print(channels.items[index], "on" if checked else "off")
+
+
+channels.on_check = changed
+channels.set_checked(2)
+print(channels.value)
+"""
+
+[CheckedList.options]
+items = "The items in list order. They must all be different, unless a model is given. Repeated texts raise `ValueError`."
+value = "The items that are checked at the start. Each must be an item, or `ValueError` is raised."
+model = "A model whose rows become the items, read through `column`. Each change to the model updates the list."
+column = "The model column that gives the text of each item. An empty text takes the first column."
+state = "`normal` or `disabled`. A disabled list shows its items and ignores clicks and keys. Any other value counts as `normal`."
+height = "The number of rows shown before the list scrolls. Zero keeps the default height."
+row_toggles = "`True` checks an item when the user clicks anywhere in its row, not only on its check box."
+outlined = "`False` for a list inside a pop-up that has its own edge."
+options = "`background` sets the colour behind the list. `foreground` and `font` are ignored. Any other option raises `TypeError`."
+
+[CheckedList.members]
+items = "A copy of the items. Setting it replaces them, and a checked item stays checked when its text is still in the new list."
+value = "A copy of the checked texts, in list order. Setting it checks exactly these items and calls `on_change` when the checks change. Each must be an item."
+checked_indexes = "The positions of the checked items, in order. Read only."
+set_checked = "Checks or unchecks the item at `index`. Raises `IndexError` for a position that is not in the list. Calls `on_check` when the check changes."
+toggle = "Flips the check of the item at `index`."
+check_all = "Checks every item, or unchecks them all when `checked` is `False`. `on_check` is not called for each item, but `on_change` is called once if anything changed."
+selection = "The positions of the highlighted items. Read only."
+select = "Highlights the item at `index` and makes it the focus. Its check does not change."
+on_check = "Called with the position and the new check (`True` or `False`) of an item whose check changed by a click, `set_checked` or `toggle`."
+on_select = "Called with the list of highlighted positions whenever the highlight changes."
+
+[MultiCombobox]
+guide = """
+Use a `tree.MultiCombobox` in a form where the user picks several choices from a long list, such as labels or tags. The box shows the checked choices joined by `separator`. When they do not fit, it shows how many are checked. For a list that is always on screen, `tree.CheckedList` fits better.
+
+Give the choices as `items`, or from a `model` through `column`. A text given twice counts as one choice. `value` sets the checked choices, and `value` returns them in the order of `items`.
+
+Read the choice with `value`. `on_change(value)` is called when the user checks or unchecks a choice, when the program changes `value`, and when a new `items` list removes a checked choice.
+
+A click on the box or the arrow opens the drop-down, and so do Down, F4, Alt+Down, Space and Enter when the box has the focus. A click on a row checks it. Escape, Enter and Tab close the drop-down. `is_open` tells whether it is open, and `close_list()` closes it from the program.
+
+The box is read only, so typing does nothing. A disabled box cannot be opened. Setting `value` to a text that is not a choice raises `ValueError`. Changing `items` keeps only the checked choices that are still in the list.
+"""
+sample = """
+from tkraft.tree import MultiCombobox
+
+tags = ["bug", "urgent", "docs", "design", "backend", "frontend"]
+labels = MultiCombobox(root, items=tags, value=["bug", "backend"], placeholder="Choose labels")
+labels.pack(padx=20, pady=20, fill="x")
+
+labels.on_change = lambda chosen: print("Labels:", chosen)
+labels.value = ["bug", "docs"]
+print(labels.value)
+"""
+
+[MultiCombobox.options]
+items = "The choices in the drop-down. A text given twice is one choice."
+value = "The choices that are checked at the start. Each must be an item, or `ValueError` is raised."
+placeholder = "The grey text the box shows when no choice is checked."
+max_rows = "The number of rows the drop-down shows before it scrolls, a whole number from 1 to 50. Any other value raises `ValueError`."
+separator = "The text between the checked choices in the box, such as `, ` or `; `."
+model = "A model whose rows become the choices, read through `column`."
+column = "The model column that gives the choices. An empty text takes the first column."
+state = "`normal` or `disabled`. A disabled box cannot be opened or changed. Any other value counts as `normal`."
+options = "`font`, `foreground` and `background` set the look of the box. Any other option raises `TypeError`."
+
+[MultiCombobox.members]
+items = "A copy of the choices. Setting it replaces them, and a checked choice stays checked when it is still in the new list."
+value = "A copy of the checked choices, in the order of `items`. Setting it checks exactly these choices and raises `ValueError` for any text that is not a choice. Calls `on_change` when the checks change."
+is_open = "`True` while the drop-down is open. Read only."
+close_list = "Closes the drop-down if it is open."

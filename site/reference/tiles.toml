@@ -1,0 +1,53 @@
+[TileView]
+guide = """
+Use a tile view for pictures with captions, such as the photos of a library or the icons of a shop. Each tile is a picture over a caption, and the tiles flow to the width of the view. For rows with several columns of text, `listview.ListView` fits better.
+
+Give the tiles as `items`: a plain caption, or a dict with a `text` key and an `image` key. The picture is a file path, or `image:list/name` for a picture in `lists`. A path goes to `loader` when it is given, and otherwise it is opened as an image file. A file that cannot be read shows the caption alone. To take the tiles from a table, set `model` and name the caption and picture columns in `caption` and `image`.
+
+Read the choice with `selection`, the sorted indexes of the selected tiles, or with `selected_items`, copies of the selected dicts. `on_select` is called with the list of selected indexes whenever the selection changes, and `on_activate` is called with one index when the user activates a tile. Set `value` to select tiles from the program.
+
+A click selects a tile, and a click on empty space clears the selection. With `selectmode="extended"`, Ctrl adds or removes one tile and Shift selects a range from the last tile clicked. The arrow keys move over the tiles, Home and End go to the first and last tile, and Page Up and Page Down move a screenful. Enter and a double-click activate, Space toggles a tile, Ctrl+A selects all and Escape clears the selection.
+
+Replacing `items` clears the selection and calls `on_select` with an empty list. Only the tiles in view are drawn, and a picture is loaded when its tile first shows. A disabled view still shows its tiles but ignores clicks and keys.
+"""
+sample = """
+from tkraft.tiles import TileView
+
+cities = ["Amsterdam", "Berlin", "Cairo", "Dublin", "Lisbon", "Nairobi", "Oslo", "Prague"]
+gallery = TileView(root, items=cities, tile_width=120, selectmode="extended", shadow=True)
+gallery.pack(padx=20, pady=20, fill="both", expand=True)
+
+
+def picked(indexes: list[int]) -> None:
+    print("Picked:", ", ".join(cities[i] for i in indexes) or "nothing")
+
+
+gallery.on_select = picked
+gallery.select(2)
+gallery.select(5, toggle=True)
+print(gallery.value)
+"""
+
+[TileView.options]
+items = "The tiles: captions, or dicts with a `text` key and an `image` key. Any other kind of item raises `TypeError`."
+model = "A table whose rows become the tiles, read through `caption` and `image`. When it is given, `items` is not used."
+caption = "The model column that gives the captions. An empty text takes the first text column, or the first column."
+image = "The model column that gives the picture paths. An empty text, or a name that is not a column, shows no pictures."
+tile_width = "The width of a tile in pixels, a whole number from 32 to 600. Any other value raises `ValueError`."
+icon_size = "The largest side of a picture in pixels, a whole number from 8 to 256. A bigger picture is shrunk by a whole factor."
+selectmode = "`browse` selects one tile, `extended` lets Ctrl and Shift choose more, and `none` selects nothing. Any other value raises `ValueError`."
+loader = "A function that takes a picture path and returns a `tk.PhotoImage`. Without it the path is opened as an image file."
+lists = "A dict of image lists for `image:list/name` paths. Each list is a dict from a name to a `tk.PhotoImage`."
+state = "`normal` or `disabled`. A disabled view still shows its tiles but ignores clicks and keys. Any other value counts as `normal`."
+shadow = "`True` draws each tile as a raised card with a shadow."
+options = "`background` sets the colour behind the tiles. `foreground` and `font` are ignored. Any other option raises `TypeError`."
+
+[TileView.members]
+items = "A copy of the tiles, each a dict with `text` and `image`. Setting it replaces the tiles and clears the selection."
+selection = "The indexes of the selected tiles, in order. Read only."
+selected_items = "A copy of the selected tiles, each a dict with `text` and `image`. Read only."
+cursor = "The index of the tile with the keyboard focus, or -1 when there is none. Read only."
+value = "The indexes of the selected tiles. Setting it selects them and raises `ValueError` for an index that is not a tile. In `browse` mode only the lowest index stays selected."
+select = "Selects the tile at `index`, as a click does. With `extend`, the tiles from the last tile clicked or selected to `index` are selected. With `toggle`, this tile is added or removed. Both are ignored in `browse` mode. An index out of range does nothing."
+on_select = "Called with the list of selected indexes when the selection changes, and when the tiles are replaced."
+on_activate = "Called with the index of a tile when the user double-clicks it, or presses Enter on the tile with the keyboard focus."

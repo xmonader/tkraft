@@ -1,0 +1,42 @@
+[Validator]
+guide = """
+Use a validator when a form must not be accepted until its fields hold valid values. It shows a message next to each field that breaks a rule, and it can keep a button disabled while the form is invalid. Call `attach(form)` for the form's validator, which is kept on the form as `form.validator`.
+
+Attach rules to a control with `add(widget, ...)`. `required=True` rejects an empty value. `minimum` and `maximum` set the range of a number. `pattern` is a regular expression that must match the whole text. `message` replaces the default message of the first rule that fails. `trigger="key"` checks on every key, and the default `"focus_out"` checks when the user leaves the field. A control can also have an `on_validate` function, which is called with the value. It returns `True` or `None` when the value is fine, `False` for the default message, or text to show as the message.
+
+A message goes away as soon as the value is valid again. Read the state without showing anything with `valid`, or get the message of each invalid field with `errors()`, which is keyed by the widget's name. `validate_all()` checks every field, shows the messages and gives the focus to the first invalid one.
+
+`guard(button, "disable")` keeps the button disabled until every field is valid. `guard(button, "refuse")` shows all the messages and does not run the button's command while a field is invalid. `on_change(callback)` calls the callback when the form turns valid or invalid.
+
+Surprises: an exception raised by an `on_validate` function is reported through the application's error path, and that field counts as invalid. A pattern must match the whole text, so `"[0-9]+"` rejects `"12a"`. The validator reads each control's value the way `value.read` does, so check boxes and scales can have rules too.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.validate import Validator, attach
+
+checker: Validator = attach(root)
+
+name = tk.Entry(root, width=24)
+name.pack(padx=20, pady=(20, 5))
+checker.add(name, required=True, message="Enter a name.")
+
+age = tk.Entry(root, width=8)
+age.pack(padx=20, pady=5)
+checker.add(age, minimum=0, maximum=120, message="Enter an age from 0 to 120.", trigger="key")
+
+def save():
+    print(name.get(), age.get())
+
+send = tk.Button(root, text="Save", command=save)
+send.pack(padx=20, pady=(5, 20))
+checker.guard(send, "refuse")
+"""
+
+[Validator.options]
+form = "The window or frame whose fields are checked. The validator is kept on it as `form.validator`."
+
+[Validator.members]
+field = "The rules of the control `widget`, as a `Field`, or `None` when it has no rules."
+check = "Checks the control `widget` and returns `True` when it is valid. `show` decides whether its message is shown."
+changed = "Runs the check of the guarded buttons again and calls the `on_change` callbacks when the form turns valid or invalid. The validator calls it after its own changes. A program calls it after a change the validator cannot see."

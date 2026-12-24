@@ -1,0 +1,133 @@
+[NodeGraph]
+guide = """
+Use `NodeGraph` for the data of a node editor: the nodes, the links between their ports and the rules that decide which links are allowed. A graph needs no window, so a program can build, test and save it without showing it. Show it with a `NodeEditor`. The classes `Node` and `Port` are described below.
+
+Build the graph with nodes, then join ports with `connect(source, output, target, input)`. It returns a `Link`, or it raises `LinkError` with the reason: a missing port, a type that does not fit, a second link into an input that takes one, or a loop. `add(node)`, `remove(key)`, `disconnect(link)` and `replace(node)` change the graph too. A `Node` never changes; `replace` puts a new one in the place of the old one, and drops the links that no longer fit.
+
+Read the graph with `nodes`, `links`, `incoming(key)` and `outgoing(key)`, and `order()` gives the nodes so that each one comes after the nodes it gets data from. `watch(callback)` calls the function with a `GraphChange` after every change. The changes inside `with graph.batch("Load"):` are told once, and none is made when an error leaves the block.
+
+Surprises: a graph refuses a loop unless `cycles=True`, and the type `any` fits every port. `casts` lists pairs such as `("int", "float")` that fit in that direction only. `to_dict()` and `from_dict()` save the nodes and the links with version 1, but not the rules; `from_dict` raises `ValueError` and names the first entry that is wrong.
+"""
+sample = """
+from tkraft.nodes import LinkError, Node, NodeGraph, Port
+
+graph = NodeGraph([
+    Node("photo", "Photo", outputs=[Port("image", "image")], rows=["beach.png"]),
+    Node("blur", "Blur", inputs=[Port("image", "image")], outputs=[Port("image", "image")], x=260),
+    Node("save", "Save", inputs=[Port("image", "image")], x=520, rows=["out.png"]),
+])
+graph.connect("photo", "image", "blur", "image")
+graph.connect("blur", "image", "save", "image")
+print([node.id for node in graph.order()])  # ['photo', 'blur', 'save']
+try:
+    graph.connect("save", "image", "photo", "image")
+except LinkError as error:
+    print(error)  # Save has no output 'image'
+"""
+parts = ["nodes.Node", "nodes.Port"]
+
+[NodeGraph.options]
+nodes = "The nodes at the start, as `Node` values. Each id must be different from the others."
+links = "The links at the start, as `Link` values. A link that breaks a rule raises `LinkError`."
+cycles = "`True` allows links that make a loop. By default a loop is refused."
+casts = "Pairs of type names, such as `(\"int\", \"float\")`, that fit in that direction only, although the names differ."
+
+[NodeGraph.members]
+nodes = "The nodes, as a new list, in the order they were added."
+links = "The links, as a new list."
+incoming = "The links that come into the node with this id. It raises `ValueError` when there is no such node."
+outgoing = "The links that leave the node with this id. It raises `ValueError` when there is no such node."
+add = "Puts a node in the graph. It raises `ValueError` when its id is taken or the graph is full."
+disconnect = "Removes a link. It raises `ValueError` when the link is not in the graph."
+unwatch = "Stops calling a function that was given to `watch`."
+
+[NodeEditor]
+guide = """
+Use `NodeEditor` to show a `NodeGraph` and let the user change it: move nodes, make and remove links, add nodes from a menu and undo the changes. The graph holds the data and its rules, so the program can change the graph at any time and the picture follows. Use a `NodeGraph` alone when no picture is needed.
+
+Read the selection with `selection` (the ids of the chosen nodes) and `selected_links`, and change it with `choose(nodes)`. `on_select(nodes)` is called with the chosen `Node` values when the choice changes. `on_change(change)` is called with a `GraphChange` before each change that the user makes, and returning `False` refuses it. `on_open(node)` runs when a node is opened by a double click or by Return. `insert`, `paste`, `duplicate`, `cut`, `delete_selection` and `arrange` make changes as the user does, and they ask `on_change` as well.
+
+Mouse: a click chooses a node or a link. Holding Control or Shift adds it to the choice, or takes it away when it is already chosen. Dragging from a port makes a link, and the ports that may take it are marked. Dragging the middle button moves the view. The right button opens the `menu`. Keys: the arrows go to the next node in that direction, L starts a link, Delete removes the selection, Control+C, Control+X, Control+V and Control+D copy, cut, paste and duplicate, Control+A chooses all, Control+Z undoes, and Control+Shift+Z or Control+Y redoes.
+
+Surprises: `state` can be `readonly`, which allows looking and choosing but no change. A new graph given to `graph` clears the editor's own undo steps. Undo and redo do not ask `on_change`. `variable` holds the id of the current node. Use a `tk.StringVar` for it: integer, double and boolean variables are refused.
+"""
+sample = """
+import tkinter as tk
+
+from tkraft.nodes import Node, NodeEditor, NodeGraph, Port
+
+graph = NodeGraph([
+    Node("photo", "Photo", outputs=[Port("image", "image")], rows=["beach.png"]),
+    Node("blur", "Blur", inputs=[Port("image", "image")], outputs=[Port("image", "image")], x=260),
+])
+graph.connect("photo", "image", "blur", "image")
+status = tk.Label(root, text="Choose a node")
+status.pack(padx=20, pady=(20, 4))
+
+
+def blur_node(x, y):
+    return Node("blur", "Blur", inputs=[Port("image", "image")], outputs=[Port("image", "image")])
+
+
+editor = NodeEditor(root, graph, width=520, height=260, menu=lambda x, y: [("Add a blur", lambda: editor.insert(blur_node(x, y), x, y))])
+editor.pack(padx=20, pady=(4, 20), fill="both", expand=True)
+editor.on_select = lambda nodes: status.configure(text=", ".join(node.title for node in nodes) or "Choose a node")
+editor.on_change = lambda change: not any(node.id == "photo" for node in change.removed)
+"""
+
+[NodeEditor.options]
+graph = "The `NodeGraph` that is shown. Setting another graph clears the editor's own undo steps, but not the steps of a `history` of the program."
+zoom = "The zoom: `1` is the actual size. It must be from 0.1 to 3."
+snap = "`True` puts the nodes that are moved or added on the grid."
+grid = "The distance of the grid lines in design pixels, from 1 to 1000."
+show_grid = "`True` draws the grid lines."
+overview = "`True` shows the small map of the whole graph in a corner."
+menu = "The items of the right button menu: a list of menu items, or a function that gets the place in the graph as `x, y` and returns the list. `\"-\"` is a separator."
+colours = "A dict from a port type to a colour, given as a palette name or a Tk colour. A port of a type that is not in the dict uses the default colour of the text."
+variable = "A `tk.StringVar` that holds the id of the current node. Setting it chooses that node, and an empty text chooses none."
+history = "An `undo.UndoManager` that takes the steps of the changes. Leave it out to use the editor's own."
+on_change = "Called with a `GraphChange` before each change that the user makes. Return `False`, or a text with the reason, to refuse the change."
+on_select = "Called with the list of chosen `Node` values when the choice changes."
+on_open = "Called with the `Node` when it is opened by a double click, or by Return on the current node."
+state = "`normal`, `readonly` to look, choose and copy without a change, or `disabled` to do nothing."
+options = "Other options of a Tk frame. `width` and `height` are the size of the view in pixels."
+
+[NodeEditor.members]
+redo = "Makes the last undone change again. Returns `False` when there is nothing to redo, or the editor is not `normal`."
+selected_links = "The links that are chosen, as `Link` values. Setting it chooses these links."
+select_all = "Chooses every node of the graph."
+open_current = "Opens the node that the keys are on, as a double click does, and calls `on_open`."
+unlink = "Removes these links, as the user does. Returns `False` when the change is refused or nothing changes."
+cut = "Copies the chosen nodes to the clipboard and removes them. Returns `False` when nothing is chosen or the editor is not `normal`."
+menu = "The items of the right button menu, as in the option of the same name."
+show_grid = "`True` while the grid lines are drawn. Setting it draws the view again."
+focus_set = "Gives the keyboard to the editor, so that its keys work."
+"<<GraphChanged>>" = "Generated after every change of the graph, whoever made it. `last_change` then holds the `GraphChange`."
+"<<NodeSelected>>" = "Generated after the choice of nodes changes."
+
+[Node]
+about = "A box in a graph, with ports on its left and on its right, and lines of text under them. A node never changes: to change one, put a new `Node` in its place."
+
+[Node.options]
+id = "The id that links name. It is text of 1 to 200 characters and must be unique in the graph."
+title = "The text in the title bar. Empty shows the id."
+inputs = "The ports on the left, as `Port` values or as text. Text is a port of the type `any`."
+outputs = "The ports on the right, in the same forms as `inputs`."
+x = "The place of the node across the graph, in graph units."
+y = "The place of the node down the graph, in graph units."
+rows = "Lines of text shown under the ports, each one at most 2000 characters."
+kind = "A name for the kind of node, given by the program. It is saved with the graph."
+width = "The width of the node in graph units, from 60 to 2000."
+data = "A flat dict of at most 200 entries, with text, numbers, `True`, `False` or `None`. The program keeps it with the node, and it is saved and copied."
+
+[Node.members]
+port = "The `Port` with this name on the side `in` or `out`, or `None` when there is none."
+
+[Port]
+about = "A place on a node where a link starts or ends. `type` decides which links fit."
+
+[Port.options]
+name = "The name that a link uses. It is text of 1 to 200 characters and must be unique on its side of the node."
+type = "The type of the values that pass through, such as `image`. A link fits when the types are equal, when one of them is `any`, or when the pair is in the graph's `casts`."
+label = "The text shown in place of the name, or empty to show the name."
+many = "`True` lets an input take more than one link. An output always can."

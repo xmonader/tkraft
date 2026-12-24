@@ -1,0 +1,75 @@
+[DomainSpinner]
+guide = """
+Use a domain spinner to pick one value from a short list in order, such as a size (Small, Medium, Large) or a month. The chosen value is shown as text, and the up and down buttons step through the list. For a long list that the user searches, a combo box fits better.
+
+`values` is the list. `value` is the chosen item, or `None` when the list is empty. The items may be any objects. `show` turns each item into the text that is shown. Use it when the items are not text yourself. `on_change(value)` receives the chosen item, not its text.
+
+Typing jumps to the first value that starts with the letters typed, ignoring case. After a pause of one second, typing starts a new word. With `wrap` set, the up button after the last value goes to the first one, and the down button before the first goes to the last. Without it, the buttons stop at the ends.
+"""
+sample = """
+from tkraft.spin import DomainSpinner
+
+sizes = DomainSpinner(root, ["Small", "Medium", "Large", "Extra large"], value="Medium", wrap=True)
+sizes.pack(padx=20, pady=(20, 8), fill="x")
+
+def size_chosen(size):
+    print("size:", size)
+
+sizes.on_change = size_chosen
+sizes.value = "Large"
+print(sizes.value)
+sizes.values = ["Small", "Medium", "Large", "Extra large", "XXL"]
+print(sizes.value)
+"""
+
+[DomainSpinner.options]
+values = "The list of values, in order. Any iterable of values, except a text. Setting it again keeps the chosen value when it is still in the list. Otherwise the spinner chooses the first value, or the one that its `variable` holds when that is in the list."
+value = "The value chosen at the start. It must be one of `values`, or `ValueError` is raised. The default is the first value."
+show = "A function that turns each value into the text shown. It must return text, or `TypeError` is raised. It is called again when `values` is set."
+wrap = "`True` makes the buttons go round: the up button after the last value goes to the first. `False` (the default) stops the buttons at the ends."
+variable = "A `StringVar` that holds the shown text. A change on either side moves the spinner to the value with that text."
+state = "`normal` or `disabled`. A disabled spinner ignores the mouse, the keys and the typing. Setting `value` still works."
+options = "Other options of a Tk canvas, such as `width`."
+
+[DomainSpinner.members]
+value = "The chosen item, or `None` when there are no values. Setting it moves to that item and calls `on_change` when the item changes. An item that is not in `values` raises `ValueError`."
+variable = "The `StringVar` given as `variable`, or `None`. It cannot be changed after the spinner is made."
+
+[ScrollBar]
+guide = """
+Use a scroll bar to show which part of a long thing is visible, and to move to another part. It works in two ways.
+
+With a Tk widget such as a `text` widget or a list box, create the bar with `command=widget.yview`, or `xview` for a horizontal one. Then give the widget `yscrollcommand=bar.set`. The widget reports which part it shows, and the bar follows it.
+
+Without a widget, the bar is a value control. `value` is where the visible part starts, from 0 to `1-page`. `page` is the visible share of the whole, from above 0 up to 1. The user drags the thumb or uses the arrows, and `on_change(value)` runs with the new start. Each arrow click moves by `step`, or by a tenth of `page` when `step` is `None`.
+
+The keys are the arrows, which move one unit, Page Up and Page Down, which move one page, and Home and End, which go to the ends. The mouse wheel moves three units. A click in the empty part of the trough moves by one page.
+"""
+sample = """
+from tkraft.spin import ScrollBar
+
+offset = ScrollBar(root, orient="horizontal", page=0.25, step=0.05)
+offset.pack(padx=20, pady=20, fill="x")
+
+def offset_changed(first):
+    print(f"visible from {first:.2f}")
+
+offset.on_change = offset_changed
+offset.value = 0.5
+print(offset.get())
+"""
+
+[ScrollBar.options]
+orient = "`vertical` (the default) or `horizontal`."
+command = "A function that the bar calls, as Tk does: `command(\"moveto\", fraction)` or `command(\"scroll\", n, \"units\")` or `command(\"scroll\", n, \"pages\")`. With a command, the thumb moves only when the widget reports its new view through `set`."
+value = "Where the visible part starts, from 0 to `1-page`. Setting it calls `command` with `\"moveto\"` when there is a command."
+page = "The visible share of the whole, above 0 and at most 1. At 1 there is nothing to scroll, and the thumb and the arrows rest."
+step = "The size of one arrow click or arrow key, as a fraction above 0. `None` (the default) takes a tenth of `page`."
+variable = "A `DoubleVar` or a `StringVar` that is kept in step with `value` in both directions."
+state = "`normal` or `disabled`. A disabled bar ignores the mouse, the keys and the wheel."
+options = "Other options of a Tk canvas, such as `width`."
+
+[ScrollBar.members]
+value = "The start of the visible part, from 0 to `1-page`. Setting it moves the bar and calls `on_change` when the position changes. With a `command`, it also calls the command with `\"moveto\"`."
+variable = "The variable given as `variable`, or `None`. It cannot be changed after the bar is made."
+get = "The start and the end of the visible part as a pair of fractions, `(first, last)`. This is the same pair that the widget gives to `set`."

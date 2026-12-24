@@ -1,0 +1,170 @@
+[FlowPanel]
+guide = """
+Use a `FlowPanel` for a short row of buttons or labels that should wrap onto a second line when the window is narrow, such as a button bar. Use `layouts.UniformGrid` when every child should have the same size, and `layouts.FormLayout` for label and field pairs.
+
+Make each child with the panel as its master, then call `add`. Children are placed in the order they were added. Give `before` to put one in front of another child. The panel places its children with `place`, so do not `pack` or `grid` them. Pack the panel itself.
+
+With `direction="column"` the children run downwards and wrap into more columns. `align` moves each line to the start, the centre or the end. The panel reads the size of its children when it arranges, so a child that changes its size is placed again soon after. `height_for_width(width)` tells how tall a row panel must be for a given width.
+"""
+sample = """
+from tkraft import layouts, press
+
+bar = layouts.FlowPanel(root, gap=8, align="end")
+bar.pack(fill="x", padx=16, pady=16)
+
+def open_city(city):
+    print("open", city)
+
+for city in ("Berlin", "Lagos", "Lima", "Osaka"):
+    bar.add(press.Button(bar, text=city, command=lambda name=city: open_city(name)))
+
+bar.hide(bar.items()[1])
+bar.show(bar.items()[1])
+print([button.text for button in bar.items()])  # ['Berlin', 'Lagos', 'Lima', 'Osaka']
+"""
+parts = []
+
+[FlowPanel.options]
+direction = "`row` puts the children side by side. `column` puts them one under another. Another value raises `ValueError`."
+align = "Where each line sits in the panel: `start`, `center` or `end`."
+gap = "Space between two children on a line, in design pixels. A whole number of 0 or more."
+line_gap = "Space between two lines, in design pixels. `None` uses `gap`."
+width = "A fixed width of the panel in screen pixels. `None` asks for the width of its children, up to 480 design pixels or the widest child, whichever is wider."
+height = "A fixed height of the panel in screen pixels. `None` makes it as tall as its lines need."
+options = "Other options of a Tk frame, such as `background`."
+
+[FlowPanel.members]
+add = "Adds a child at the end, or in front of `before`, and returns it. The child must have the panel as its master and must not be in the panel already."
+direction = "`row` or `column`. Setting it arranges the children again."
+align = "`start`, `center` or `end`, for every line. Setting it arranges the children again."
+gap = "The space between two children, in design pixels. Setting it arranges the children again."
+
+[_Layout.members]
+hide = "Takes a child out of the layout, but keeps it alive and keeps its place for `show`. A hidden child is not drawn and takes no room."
+show = "Brings back a hidden child in the place it had. Nothing happens if the child is not hidden."
+"<<Reflowed>>" = "Sent when the positions of the children change, or the size that the container needs."
+
+[_Gridded.members]
+refresh = "Arranges the children now and then fits the height of the container to them. Use it only to read positions before Tk is idle."
+
+[UniformGrid]
+guide = """
+Use a `UniformGrid` for buttons, cards or thumbnails that should all have the same size, such as a keypad. Use `layouts.FlowPanel` when the children have different sizes.
+
+Give `columns` for a fixed number of columns. Give `min_width` to get as many columns as fit, each at least that wide. Give neither and the minimum width is 160 design pixels. Giving both raises `ValueError`. Each cell is as wide as the widest child, and every row has the same number of cells.
+
+Add the children with `add`, then pack the grid. The grid places its children with `grid`, so do not place them yourself. A hidden child leaves its cell, and the other children move up. `column_count` is the number of columns in use now, and it changes when the window is resized.
+"""
+sample = """
+from tkraft import layouts, press
+
+grid = layouts.UniformGrid(root, min_width=120, gap=8)
+grid.pack(fill="x", padx=16, pady=16)
+
+for city in ("Berlin", "Lagos", "Lima", "Osaka", "Oslo", "Quito"):
+    grid.add(press.Button(grid, text=city))
+
+grid.columns = 3
+grid.refresh()
+print(grid.column_count)  # 3
+"""
+parts = []
+
+[UniformGrid.options]
+columns = "The number of columns, from 1 up. `None` takes as many columns as fit in `min_width`. Setting it arranges the children again."
+min_width = "The narrowest a cell may be, in design pixels, when `columns` is `None`. Must be 1 or more. Giving it together with `columns` raises `ValueError`."
+gap = "The space between cells, in design pixels."
+width = "A fixed width of the grid in screen pixels. `None` takes the width the grid gets."
+options = "Other options of a Tk frame, such as `background`."
+
+[UniformGrid.members]
+add = "Adds a child at the end, or in front of `before`, and returns it. The child must have the grid as its master and must not be in the grid already."
+columns = "The number of columns, or `None` when it follows the width. Setting it arranges the children again."
+
+[FormLayout]
+guide = """
+Use a `FormLayout` for a settings page or a sign-in form: a label beside each field, help and error text under a field, a `*` for a required field, and headings over groups. Use `layouts.FlowPanel` for buttons and labels that have no pairs.
+
+Add a row with `add(label, field, help, error, required, stretch, before)`, and a heading with `section(title)`. The form keeps the labels in one column. When the form is narrower than `narrow` design pixels, each label goes above its field instead. Clicking a label moves the focus to its field. The rows are in Tab order in the order they were added.
+
+The form does not store values. Read them from the fields, for example with `name.get()`. Show a problem with `set_error(field, text)`, and clear it with an empty text. The error text is shown in the danger colour. A field that has an `invalid` property also gets it set, which draws its error outline. `set_help` and `set_required` change the help text and the `*` mark of a field later on. The form sends no event when a value changes, so bind the field itself to react to the user.
+
+`state="disabled"` greys the labels and disables every field at once. A field that was disabled before stays disabled when the form is enabled again.
+"""
+sample = """
+import tkinter as tk
+from tkraft import layouts
+
+form = layouts.FormLayout(root, narrow=0)
+form.pack(fill="both", padx=16, pady=16)
+
+form.section("Contact")
+name = form.add("Name", tk.Entry(form), required=True)
+email = form.add("Email", tk.Entry(form), help="We send the receipt here.")
+form.section("Delivery")
+city = form.add("City", tk.Entry(form), stretch=False)
+
+name.insert(0, "Maria Lopez")
+form.set_error(email, "Enter an address like ana@museo-lima.org")
+print(form.row_of(name).required)  # True
+"""
+parts = ["layouts.FormRow"]
+
+[FormRow]
+about = "The widgets that `FormLayout` made for one field or heading. `row_of(field)` gives it."
+
+[FormRow.options]
+label = "The label widget, which shows the caption."
+field = "The field widget, or `None` for a section heading."
+mark = "The `*` widget that is shown after the label of a required field."
+help = "The label that shows the help text under the field."
+error = "The label that shows the error text under the field. Its text is empty when there is no error."
+rule = "The separator line of a section heading. `None` for a field."
+stretch = "`True` makes the field fill the width of its column. `False` leaves it at its own width."
+required = "`True` when the field is required, which shows the `*` mark."
+lit = "`True` when the layout has turned on the invalid outline of the field. The program does not set it."
+
+[FormRow.members]
+made = "Returns the widgets of the row that exist, in the order label, mark, help, error and rule, without the ones that are `None`."
+
+[FormLayout.options]
+narrow = "Design pixels under which each label goes above its field. `0` keeps every label beside its field."
+gap = "The space between two rows, in design pixels."
+label_gap = "The space between a label and its field, in design pixels."
+width = "A fixed width of the form in screen pixels. `None` takes the width the form has when it is shown."
+state = "`normal` or `disabled`. Disabled greys the labels and disables the fields. Fields that were disabled before stay disabled."
+options = "Other options of a Tk frame, such as `background`."
+
+[FormLayout.members]
+row_of = "Returns the `FormRow` of a field or heading. It holds the label, the help, the error and the mark widgets. Raises `ValueError` for a widget that is not in the form."
+set_help = "Sets the help text under a field. Raises `ValueError` for a section heading."
+set_required = "Shows the `*` mark after the label of a field when `required` is true, and hides it when false. Raises `ValueError` for a section heading."
+remove = "Takes a field or heading out of the form and forgets it. The widget stays alive. A field that the form disabled is enabled again."
+
+[anchor]
+guide = """
+Use `anchor` to keep a widget at fixed distances from the edges of its parent, for example a Save button that stays in the bottom right corner when the window is resized. The widget is placed with `place`, so the parent does not grow to fit it.
+
+Give one, two or all four sides in design pixels. If two opposite sides are given, the widget stretches between them. If one side is given, the widget keeps its own size. If no side of an axis is given, the widget is centred on that axis.
+
+The function returns an `Anchor`. Change the distances with `set`, which replaces all four. Its `hide` and `show` take the widget out of the window and back. The widget must be inside a window, not a window itself.
+"""
+sample = """
+from tkraft import layouts, press
+
+def save():
+    print("saved")
+
+save_button = press.Button(root, text="Save", command=save)
+held = layouts.anchor(save_button, right=16, bottom=16)
+held.set(right=24, bottom=16)
+print(held.distances)  # {'left': None, 'top': None, 'right': 24, 'bottom': 16}
+"""
+parts = []
+
+[anchor.options]
+widget = "The widget to hold. It must be inside a window, not a window itself."
+left = "Design pixels between the left edge of the parent and the widget. `None` does not hold the left side."
+top = "Design pixels between the top edge of the parent and the widget. `None` does not hold the top side."
+right = "Design pixels between the right edge of the parent and the widget. `None` does not hold the right side."
+bottom = "Design pixels between the bottom edge of the parent and the widget. `None` does not hold the bottom side."

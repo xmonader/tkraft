@@ -87,7 +87,7 @@ The programs that keep data write it under your configuration folder (`~/.config
 
 ## Website
 
-The pages are in `site/pages`, one file each; `make site` puts them together with the shared header, menu and search in `build/site`, where `index.html` opens in a browser. `python3 scripts/site_shots.py` takes the pictures again. `.github/workflows/pages.yml` builds and publishes the website when `main` or `master` changes, once GitHub Pages is set to "GitHub Actions" in the settings of the repository.
+The website has a guide and a reference page for each of the 184 components. The pages are in `site/pages`, one file each. Names, types and defaults in the reference are read from the source, and the descriptions are in `site/reference/<module>.toml`; `python3 scripts/api.py <module>` lists what is not described yet or no longer exists. `make site` puts them together with the shared header, menu and search in `build/site`, where `index.html` opens in a browser. `python3 scripts/site_shots.py` takes the pictures again. `.github/workflows/pages.yml` builds and publishes the website when `main` or `master` changes, once GitHub Pages is set to "GitHub Actions" in the settings of the repository.
 
 ## Test
 

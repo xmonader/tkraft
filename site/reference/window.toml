@@ -1,0 +1,208 @@
+[AppWindow]
+guide = """
+Use `AppWindow` for the main window of a program that has a menu bar, a toolbar, a body for its own widgets and a status bar. It builds these from the top down, on a `Tk` root or a `Toplevel`. Put the widgets of the program into `body`.
+
+The menu bar, the toolbar and the status bar are made the first time you use them, so a window that never uses one has no gap where it would be. Add menus to `menu_bar`, buttons to `toolbar`, and panels to `status_bar`. Set `title` to the name of the program. Set `modified` to `True` when there is unsaved work, and the title then starts with an asterisk.
+
+`on_close()` runs before the window closes, from its close button or from `close()`. Return `False` to keep the window open. F11 and `toggle_full_screen()` fill the screen and leave it again. With `settings`, the window comes back to the place it had last time.
+"""
+sample = """
+import tkinter as tk
+from tkraft.window import AppWindow, MenuItem
+
+recent = []
+app = AppWindow(root, "Notes", size=(640, 400), min_size=(360, 240))
+
+def open_note(name):
+    recent.append(name)
+    app.modified = True
+
+app.menu_bar.add_menu("&File", [
+    MenuItem("Open Oslo", lambda: open_note("oslo.txt"), shortcut="Ctrl+O"),
+    "-",
+    MenuItem("Quit", app.close, shortcut="Ctrl+Q"),
+])
+app.toolbar.add_button("save", "Save", lambda: print("saved"))
+app.status_bar.add_panel("Ready", width="stretch")
+tk.Label(app.body, text="Your notes go here").pack(padx=20, pady=20)
+
+def leaving():
+    print("closing with", recent)
+    return True
+
+app.on_close = leaving
+print(app.title, app.modified)
+"""
+parts = []
+
+[AppWindow.options]
+window = "The `Tk` root or `Toplevel` that becomes the main window."
+title = "The name of the program. The title bar shows it, and an empty text keeps the title the window already has."
+settings = "A `Settings` object made for this window. With its `remember_window` the window returns to its last place, and `size` then counts only the first time."
+size = "The width and height of the window at its first showing, in design pixels."
+min_size = "The least width and height, in design pixels, that the user can make the window."
+on_close = "Called with no arguments before the window closes. Return `False` to keep it open."
+
+[AppWindow.members]
+menu_bar = "The menu bar, which sits at the top of the window. It is made the first time it is used."
+status_bar = "The status bar, which sits at the bottom of the window. It is made the first time it is used, and it has a grip for resizing."
+toggle_full_screen = "Fills the screen, or returns to the normal size when it fills it. F11 does the same."
+
+[MenuBar]
+guide = """
+A menu bar is a row of menus across the top of a window, such as File and Edit. `AppWindow.menu_bar` is the menu bar of an application window, and a `MenuBar` can also be put into any other frame.
+
+`add_menu(text, items)` adds a menu and returns it as a `window.BarMenu`. Its items are `MenuItem` objects, `ActionItem` or `RadioItem` objects, `Action` objects, or the text `"-"` for a line. A `&` in the text marks the letter that opens the menu with Alt, as in `&File`. A shortcut written in an item is also bound in the window, so it runs before the widget that has the keyboard.
+
+F10, or Alt pressed alone, gives the keyboard to the menu bar. A menu title that does not fit goes into the menu behind the three dots at the end. After you change the `shortcut` of an item, call `refresh()` so that the new key is bound.
+"""
+sample = """
+import tkinter as tk
+from tkraft.actions import Action
+from tkraft.window import ActionItem, MenuBar, MenuItem, RadioItem
+
+bar = MenuBar(root)
+bar.pack(fill="x")
+save = Action(root, "&Save", shortcut="<Control-s>")
+size = tk.IntVar(value=10)
+wrap = tk.BooleanVar(value=True)
+
+file = bar.add_menu("&File", [ActionItem(save, icon="save"), "-",
+                              MenuItem("Close", lambda: print("close"))])
+view = bar.add_menu("&View", [
+    MenuItem("Word wrap", checked=wrap, command=lambda: print("wrap", wrap.get())),
+    RadioItem("Small", variable=size, value=10),
+    RadioItem("Large", variable=size, value=14),
+])
+size.set(14)
+print(len(file.items), [item.on for item in view.items if isinstance(item, RadioItem)])
+"""
+parts = ["window.BarMenu", "window.RadioItem", "window.ActionItem"]
+
+[MenuBar.options]
+options = "Other options of a Tk frame, such as `background`."
+
+[MenuBar.members]
+menus = "The menus in order, as a list copy. Read only."
+remove_menu = "Removes a menu from the bar and destroys its title. A menu that is not in this bar raises `ValueError`."
+
+[BarMenu]
+about = "One menu of a `window.MenuBar`, such as File. `MenuBar.add_menu` makes it. Its `items` can be read, replaced and added to at any time."
+
+[BarMenu.options]
+bar = "The menu bar the menu is in."
+text = "The title of the menu. A `&` before a letter makes that letter the Alt key that opens the menu, and `&&` is a plain ampersand."
+items = "The entries: `MenuItem`, `ActionItem`, `RadioItem` or `Action` objects, dicts of their fields, tuples, or `\"-\"` for a line."
+enabled = "`False` greys out the title, and the menu cannot be opened."
+icon = "The name of an icon from `tkraft.icons`, shown before the title. `\"\"` for none."
+
+[BarMenu.members]
+text = "The title of the menu. Setting it changes the title on the bar."
+enabled = "`True` when the menu can be opened. Setting it to `False` closes the menu if it is open."
+is_open = "`True` while the menu is open. Read only."
+
+[RadioItem]
+about = "An item of a `window.MenuBar` menu that belongs to a group of choices sharing one Tk variable. Choosing it stores its `value` in `variable`, and the item whose value is stored shows a mark. It is a `navigation.MenuItem`, so the fields of that class also apply."
+
+[RadioItem.options]
+variable = "The Tk variable that holds the chosen value. It is required, and it must be a Tk variable."
+value = "The value that this item stores in `variable` when it is chosen. The two are compared as text."
+
+[RadioItem.members]
+on = "`True` when `variable` holds the value of this item. Read only."
+
+[ActionItem]
+about = "A menu item made from an `actions.Action`. The action gives the text, the shortcut, the enabled state and the check mark, and choosing the item invokes the action."
+
+[ActionItem.options]
+action = "The `actions.Action` that the item shows and runs."
+icon = "The name of an icon from `tkraft.icons`, shown before the text. `\"\"` for none."
+danger = "`True` draws the item in the danger colour, for an action that deletes something or cannot be undone."
+
+[ActionItem.members]
+enabled = "`True` when the action is enabled. It follows the action."
+shortcut = "The shortcut of the action, shown at the right of the item. Read only."
+
+[StatusBar]
+guide = """
+A status bar is a row of panels along the bottom of a window, for short facts such as the position in a file, the encoding and a message. `AppWindow.status_bar` is the status bar of an application window, and `StatusBar(master)` can also be put into any other frame.
+
+`add_panel(text, width, icon, command)` adds a panel and returns it as a `window.StatusPanel`. Change its `text` and `icon` later. A panel with a `command` works as a button, so a click, Space or Enter runs it. A `width` of `"text"` makes the panel as wide as its text, `"stretch"` gives it the room that is left, and a number is a width in pixels. When the window is narrow, the last panels are left out first.
+
+`show_message(text, timeout_ms)` shows a message over the first stretching panel and takes it away after the time given. `clear_message()` takes it away at once. A panel whose text is cut shows the whole text as a tooltip.
+"""
+sample = """
+import tkinter as tk
+from tkraft.window import StatusBar
+
+bar = StatusBar(root)
+bar.pack(side="bottom", fill="x")
+position = bar.add_panel("Ln 1, Col 1", width=120,
+                         command=lambda: print("go to line"))
+bar.add_panel("UTF-8", width=60)
+bar.add_panel("", width="stretch", icon="check")
+bar.add_widget(tk.Label(bar, text="Oslo"), width=80)
+
+bar.show_message("Saved", 3000)
+position.text = "Ln 4, Col 12"
+print([panel.shown for panel in bar.panels])
+"""
+parts = ["window.StatusPanel"]
+
+[StatusBar.options]
+grip = "`True` puts a grip in the bottom right corner. Dragging it resizes the window."
+options = "Other options of a Tk frame, such as `background`."
+
+[StatusBar.members]
+panels = "The panels in order, as a list copy. Widgets added with `add_widget` are not in it. Read only."
+
+[StatusPanel]
+about = "A panel of a `window.StatusBar`: a text, with an icon before it when it has one. `StatusBar.add_panel` makes it. With a `command` it works as a button."
+
+[StatusPanel.options]
+bar = "The status bar the panel is in."
+text = "The text shown. A line break in it is replaced by a space."
+width = "`\"text\"` for the width of the text, `\"stretch\"` for the room that is left, or a width in design pixels."
+icon = "The name of an icon from `tkraft.icons`, shown before the text. `\"\"` for none."
+command = "Called with no arguments when the user clicks the panel, or presses Space or Enter on it."
+tooltip = "The text shown when the pointer rests on the panel. Without it, a cut text is shown in full."
+state = "`normal` or `disabled`. A disabled panel does not run its command."
+
+[StatusPanel.members]
+icon = "The icon shown before the text. Setting it changes the panel."
+command = "The function that a click runs. `None` makes the panel plain text, which a click does not run."
+clickable = "`True` when the panel has a command and is enabled. Read only."
+
+[SplashScreen]
+guide = """
+Use a splash screen while a program starts and loads things that take a moment, such as settings, files or a database. It is a small window without a frame in the middle of the screen, with a title, a line of text, an optional picture and a bar. The main window stays hidden until the start is done.
+
+Make the splash screen before the slow work begins. Call `update(text, fraction)` between the steps: the text says what is being done, and a `fraction` from 0.0 to 1.0 fills the bar. Until the first fraction the bar runs to and fro. The constructor and `update` draw at once, even before the event loop starts.
+
+When the program is ready, call `close()`. The splash screen stays at least `min_ms` milliseconds, then it goes, and `on_close()` runs, for example `root.deiconify` to show the main window. If the program ends first, `on_close()` does not run.
+"""
+sample = """
+from tkraft.window import SplashScreen
+
+root.withdraw()
+splash = SplashScreen(root, "Notes", text="Starting", min_ms=0)
+steps = ["settings", "notes", "fonts"]
+for number, step in enumerate(steps, 1):
+    splash.update(f"Loading {step}", number / len(steps))
+
+splash.on_close = root.deiconify
+splash.close()
+print(splash.is_open)
+"""
+
+[SplashScreen.options]
+title = "The name of the program, shown at the top of the splash screen."
+text = "The line under the title. Change it with `update`."
+image = "A `PhotoImage`, or the path of a picture, shown above the title. A picture is scaled down to fit a box of 320 by 160 pixels, and it is never scaled up."
+min_ms = "The least time in milliseconds that the splash screen stays up, counted from its start. `0` lets it go at once."
+width = "The width of the splash screen in design pixels, at least 160."
+on_close = "Called with no arguments after the splash screen has gone. It is not called when the program ends first."
+
+[SplashScreen.members]
+is_open = "`True` while the splash screen is shown. Read only."
+on_close = "Called with no arguments after the splash screen has gone, the same as the option."

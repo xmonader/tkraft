@@ -1,0 +1,31 @@
+[busy]
+guide = """
+Use `cursor.busy` around work that makes the window wait. Write `with cursor.busy(root):` and put the slow work in the block. The wait cursor then shows on every widget of the window, so the user knows to wait.
+
+The cursor of each widget comes back at the end of the block, also when the work raises an error. Blocks may be nested, and the cursors come back after the outermost block ends. Use `begin(widget)` and `end(widget)` when the start and the end of the wait are in different functions. `is_busy(widget)` says whether a wait is open.
+
+Widgets made during the wait keep the normal cursor, because only the widgets that exist at the start get the wait cursor. The change is drawn at once, so a handler that blocks the event loop still shows it.
+
+`auto(widget)` does this for you. While it is on, the wait cursor shows during every button, menu and other command of the program, and during the click handlers of the program. Key presses and mouse movement do not count.
+"""
+sample = """
+import tkinter as tk
+from tkraft import cursor
+from tkraft.press import Button
+
+status = tk.Label(root, text="Ready")
+status.pack(padx=20, pady=20)
+
+def rebuild_index():
+    with cursor.busy(root):
+        total = sum(number * number for number in range(200_000))
+    status.configure(text=f"Index built, checksum {total}")
+    print(status.cget("text"))
+
+Button(root, "Rebuild index", command=rebuild_index).pack(padx=20, pady=(0, 20))
+rebuild_index()
+"""
+
+[busy.options]
+widget = "Any widget of the window that is waiting. The wait applies to every widget of its root window."
+cursor = "The name of the cursor that Tk knows. The default is `watch`."

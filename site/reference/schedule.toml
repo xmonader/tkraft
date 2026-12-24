@@ -1,0 +1,43 @@
+[Scheduler]
+guide = """
+Use `Scheduler` to run a job again and again without the user asking: a refresh every 30 seconds, a backup at 02:30 each day, a save when the user has been away for five minutes. Set `mode` to `every`, `daily`, `at` (once, at a date and time) or `idle`, and give the matching value: `seconds`, `at` as `HH:MM` or `YYYY-MM-DD HH:MM`, or `idle_seconds`. Assign the function to `run`. It takes no arguments and is called on the window's thread. An `async def` handler must be given as `asyncs.wrap(root, handler)`: assigned as it is, its body never runs. A handler wrapped that way counts as busy while it runs, so a run that falls due during it is skipped.
+
+The handler runs in the window's thread, so it must stay short. A long job, such as a copy of many files, should start a `tasks.BackgroundTask` from inside the handler. A schedule that is not needed any more is stopped with `stop()`, and `start()` begins it again. `run_now()` calls the handler at once without moving the next run. The counters `runs`, `missed_runs` and `skipped_runs` tell what happened.
+
+Surprises: `enabled` is `True` by default, so the schedule starts when it is created. A run that is more than five seconds late, for example after the computer slept, is dropped with `missed="skip"`, the default. Use `missed="run_once"` to run it once at once instead. Missed runs are never made up one after another. A handler that is still busy at the next time is skipped, not started a second time. `every` and `idle` measure real time, so a change of daylight saving time does not move them, while `daily` and `at` follow the local clock. A clock set back never repeats a run that already happened.
+"""
+sample = """
+import tkinter as tk
+from tkraft.schedule import Scheduler
+
+CITIES = ["Lisbon", "Oslo", "Kyoto"]
+
+status = tk.Label(root, text="No report yet")
+status.pack(padx=20, pady=(20, 4))
+
+def write_report():
+    status.config(text=f"Report {report.runs} for {', '.join(CITIES)}")
+
+report = Scheduler(root, name="report", mode="every", seconds=0.2)
+report.run = write_report
+
+tk.Button(root, text="Stop", command=report.stop).pack(padx=20, pady=(4, 20))
+"""
+
+[Scheduler.options]
+name = "A name for this schedule. The schedule does not use it."
+mode = "`every` runs at each `seconds`, `daily` runs at the time in `at` each day, `at` runs once at the date and time in `at`, and `idle` runs once each time the user has been away for `idle_seconds`. Any other value raises `ValueError`."
+seconds = "The interval in seconds for `every`. It must be greater than 0. The other modes do not use it."
+at = "For `daily`, a time as `HH:MM` on the local clock, such as `02:30`. For `at`, a date and time as `YYYY-MM-DD HH:MM`. Other modes ignore it."
+idle_seconds = "For `idle`, how long the user must be away from the keyboard and the mouse before the handler runs. It must be greater than 0."
+missed = "`skip` drops a run that is more than five seconds late, for example after the computer slept, and waits for the next regular time. `run_once` runs the handler once at once for it. Any other value raises `ValueError`."
+enabled = "Whether the schedule starts when it is created. With `False` call `start()` to begin."
+wall = "A function that returns the local time as a `datetime`. It replaces the system clock for `daily` and `at`. Tests use it to choose the time."
+mono = "A function that returns seconds on a clock that never goes back, used by `every` and `idle`. The default is `time.monotonic`."
+utc = "A function that returns seconds since 1970, used to notice that the computer slept. The default is `time.time`."
+watcher = "For `idle`, an object whose `last` is the time of the last user action on the same clock as `mono`. Empty means the `IdleWatcher` of the application."
+
+[Scheduler.members]
+enabled = "`True` while the schedule runs. Setting it to `True` starts the schedule and setting it to `False` stops it."
+stop = "Stops the schedule. Nothing runs again until `start()` or `enabled = True`."
+run = "The handler, called with no arguments at each run. An `async def` handler must be wrapped with `asyncs.wrap`. An error in it goes to the error path of the application."

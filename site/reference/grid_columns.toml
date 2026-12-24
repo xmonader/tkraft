@@ -1,0 +1,2 @@
+[ColumnTools.members]
+on_columns_changed = "Called with the layout of the columns after a change, such as a move, a hidden or shown column, a frozen column, a width or a sort. The layout is a dict that JSON can hold. Give it back to `apply_column_layout` to restore the columns."

@@ -1,0 +1,81 @@
+[Agenda]
+guide = """
+Use an `Agenda` for a calendar that people read and change: appointments seen by day, by work week, by week, by month or as a list. Each appointment is an `agenda.Event`. Its `id` must be unique and hashable. Its `title` is the text shown, and `start` and `end` are datetimes. For an all-day event, `start` and `end` are dates, and `end` is the last day. `colour` is a colour, or one of `accent`, `success`, `warning` and `danger`, which follow the theme. `location` is a line of text, `data` is free for the program, and `editable=False` keeps the event from being moved or deleted, while it can still be opened.
+
+Give the events as a list with `events`, or add them later with `add(event)`, which needs a new id. `update(id, title="New")` changes some fields of an event, and `remove(id)` takes it out. `get(id)` returns the event, or `None`. A large calendar can give `source(start, end)` instead of a list. It returns the events of the range on show, and the agenda calls it again whenever the range changes. `refresh()` asks again at any time.
+
+The user drags over free time to choose a range, and `on_create(start, end)` is called. Enter does the same for the range at the cursor. Dragging an event moves it, and dragging its edge changes its length. Before each of these, `on_move(event, start, end)` is called. Returning `False` refuses the change, and any other result lets the agenda store the new times. Changes that the program makes with `add`, `update` and `remove` call no callback. A double click calls `on_open(event)`. The Delete key calls `on_delete(event)`, and the program removes the event with `remove` if it wants to.
+
+`on_select(event)` is called with the chosen event, or with `None`, and `on_range(start, end)` with the range on show when it changes. `view` chooses the view, and `date` the day that is shown.
+
+Times are either all without a time zone or all with one. Times with a zone are shown in `tz`, or in the zone of the computer when `tz` is not given. For a calendar that people only read, use `state="readonly"`.
+
+Surprises: `events` cannot be set while a `source` is given, and events cannot be given in the list together with a `source`. Day and month names come from the locale of the program. The other words can be replaced with `texts`.
+"""
+sample = """
+import datetime as dt
+import itertools
+import tkinter as tk
+
+from tkraft.agenda import Agenda, Event
+
+meetings = [
+    Event(1, "Stand-up", dt.datetime(2026, 12, 22, 9, 0), dt.datetime(2026, 12, 22, 9, 30), colour="success"),
+    Event(2, "Review", dt.datetime(2026, 12, 22, 14, 0), dt.datetime(2026, 12, 22, 15, 0), location="Room 3"),
+    Event(3, "Trade fair", dt.date(2026, 12, 22), dt.date(2026, 12, 24), all_day=True),
+]
+new_ids = itertools.count(100)
+
+def opened(event):
+    print(event.title, event.location or "no location")
+
+agenda = Agenda(
+    root,
+    meetings,
+    view="week",
+    date="2026-12-22",
+    day_start=8,
+    day_end=18,
+    width=640,
+    height=360,
+    on_create=lambda start, end: agenda.add(Event(next(new_ids), "New event", start, end)),
+    on_open=opened,
+)
+agenda.pack(fill="both", expand=True, padx=20, pady=20)
+"""
+
+[Agenda.options]
+events = "The events at the start, as `Event` objects. Give either these or a `source`, not both."
+view = "The view shown first: `day`, `work_week`, `week`, `month` or `agenda` (the list)."
+date = "The day shown first, as a date or as text such as `2026-12-22`. `None` is today."
+first_weekday = "The first day of the week, from 0 (Monday) to 6 (Sunday)."
+day_start = "The first hour shown in the day and week views, from 0 to 23."
+day_end = "The hour at which the day and week views end, from 1 to 24. It must be after `day_start`."
+slot_minutes = "The length of a slot in minutes, from 5 to 60. It must divide an hour evenly."
+work_days = "The days of the week that are working days, from 0 (Monday) to 6 (Sunday). The other days are shaded."
+views = "The views the user can choose, in the order of their buttons. Each one is one of `day`, `work_week`, `week`, `month` and `agenda`."
+show_header = "`True` shows the header with the navigation buttons and the names of the views."
+all_day_limit = "How many rows of all-day events the views show before a `more` line, from 1 to 20."
+time_format = "The `strftime` pattern for the times, such as `%H:%M`."
+tz = "The zone that times with a zone are shown in: a `tzinfo`, or a name such as `Europe/Berlin`. `None` is the zone of the computer."
+source = "A function `source(start, end)` that returns the events from `start` to `end`. It is called again for each new range and by `refresh`."
+texts = "A dict that replaces some of the words of the agenda, by name, for another language. Each view must keep a different name."
+on_create = "Called with the start and the end of a new range, when the user asks for a new event."
+on_open = "Called with the `Event` when the user opens it."
+on_move = "Called with the `Event`, the new start and the new end before an event is moved or resized. Returning `False` refuses the change."
+on_delete = "Called with the `Event` when the user asks to delete it. The event stays until the program calls `remove`."
+on_select = "Called with the chosen `Event`, or with `None`, when the selection changes."
+on_range = "Called with the start and the end of the range on show when it changes."
+state = "`normal`, `readonly` or `disabled`. A read-only agenda shows its events and opens them, but creates, moves and deletes nothing. A disabled agenda takes no input."
+options = "Other options of a Tk frame, such as `width` and `height`."
+
+[Agenda.members]
+clock_text = "The text of a time in `time_format`, such as `09:30`."
+span_text = "The text of a range of times: the start and the end with a dash between them, or one time when both are equal."
+now = "The present moment, in the zone of `tz` or of the computer."
+show_header = "`True` when the header with the navigation buttons is shown."
+version = "A tuple that changes when the events, the options or the first weekday change. A program that keeps a copy of what the agenda shows compares it with this value to see whether the copy is still right."
+can_change = "`True` when the agenda is `normal` and the event can be moved or deleted."
+create = "Asks for a new event for the range at the cursor, by calling `on_create`. Nothing happens unless the agenda is `normal`."
+open_day_view = "Shows the day `day`. The day view is shown too when it is among the `views`."
+ask_delete = "Calls `on_delete` for the event, when it can be changed. The event is not removed. The program removes it with `remove`."

@@ -1,0 +1,42 @@
+[CodeEditor]
+guide = """
+Use `CodeEditor` to show or edit program source. It has line numbers, colours, automatic indentation, folding, suggestions and markers for errors. For text with formats use `richtext.RichTextEditor`, and for Markdown that is only read use `markdown.MarkdownView`.
+
+The source is `value`, and `get_source()` returns the same text. `line_count()` gives the number of lines. The user's changes are reported to `on_change`, which is called with the whole text after each edit. Setting `value` does not call it. For a long text the whole-text call costs time, so keep its work small. `read_only=True` lets the user read, select and copy the text, but not type in it.
+
+The language is set by `highlighter`, `folder` and `completer`. The default is Python. Use `code_language.JSON` or `code_language.SQL` for those languages. `set_markers` puts markers from `code_marker.Marker` on lines, such as errors, and F8 goes to the next marker. A `completer` function gets the context of the cursor and returns the suggestions. An error in one of these hooks is reported to the application's `report_callback_exception`, and typing goes on.
+
+Tab indents, and Shift+Tab removes an indent. Enter keeps the indent of the line. Ctrl+Space opens the suggestions. Ctrl+Shift+[ folds the lines under the cursor and Ctrl+Shift+] unfolds them.
+"""
+sample = """
+from tkraft import codeview
+
+def changed(source):
+    print("changed, now", len(source), "characters")
+
+editor = codeview.CodeEditor(root, value="def total(prices):\\n    return sum(prices)\\n")
+editor.pack(fill="both", expand=True, padx=16, pady=16)
+editor.on_change = changed
+editor.value = "def total(prices):\\n    return sum(prices) / len(prices)\\n"
+print(editor.line_count())  # 3
+editor.text.insert("end", "print(total([4.5, 2.0]))\\n")
+"""
+parts = []
+
+[CodeEditor.options]
+value = "The source text shown. Setting it replaces the text and clears its undo steps, folds and markers. It does not call `on_change`."
+tab_width = "The number of spaces that a Tab inserts, from 1 to 16. Another value raises `ValueError`."
+line_numbers = "`True` shows the line numbers in a column on the left, and `False` hides it."
+read_only = "`True` lets the user read, select and copy the text, but not change it."
+highlighter = "The colours of the text, from `code_language`: `PYTHON`, `JSON`, `SQL`, a `RegexHighlighter` or a function. `None` shows the text without colours."
+folder = "The function that finds the blocks that can be folded, `python_folds` for Python. `None` takes the fold arrows away."
+completer = "The source of the suggestions. The value `default` suggests the words of the text, and Python names for Python. A function gets the context of the cursor and returns the suggestions. `None` turns the list off."
+complete_after = "How many letters of a word the user types before the list opens by itself. `0` means it opens only with Ctrl+Space."
+complete_on = "Characters that open the list by themselves when they are typed, such as `.`. An empty text means none."
+options = "Other options of a Tk frame, such as `background`."
+
+[CodeEditor.members]
+value = "The whole text, as a string. Setting it shows another text, the same as `set_source`."
+get_source = "Returns the whole text as one string, with the line ends `\\n`."
+line_count = "Returns the number of lines in the text. A text that ends with a line break counts the empty line after it."
+on_change = "Called with the whole text after the user changes it. Changes made by setting `value` do not call it."

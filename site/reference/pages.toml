@@ -1,0 +1,166 @@
+[PageStack]
+guide = """
+Use a page stack when a window has several pages and only one is shown at a time, and the program switches between them with buttons of its own. Without tabs, the user does not see the pages as a list. For a row of tabs that the user can close and reorder, use `pages.DocumentTabs`. For steps in a fixed order with Back and Next buttons, use `pages.Wizard`.
+
+Make each page a frame with the stack as its master, and add it with `add(page, text)`. The first page added is shown at once. `show(page)` shows a page, given as the widget or as its number from 0. `next()` and `back()` move one page and return `False` at the end.
+
+`on_changed(stack, index)` runs each time the page shown changes, whoever changed it. A stack does not draw tabs, so a title is only kept for the program, or for a wizard.
+"""
+sample = """
+import tkinter as tk
+from tkraft.pages import PageStack
+
+cities = ["Oslo", "Lagos", "Lima"]
+stack = PageStack(root)
+stack.pack(fill="both", expand=True)
+
+for city in cities:
+    page = tk.Frame(stack)
+    tk.Label(page, text=f"Weather in {city}").pack(padx=20, pady=20)
+    stack.add(page, city)
+
+stack.on_changed = lambda s, index: print("showing", index, s.title(s.current))
+stack.next()
+stack.show(2)
+print(stack.index(), stack.title(stack.pages[0]))
+"""
+
+[PageStack.options]
+theme = "Kept on the widget for the program's own use. The colours come from the attached theme, not from this value."
+options = "Other options of a Tk frame, such as `background`."
+
+[PageStack.members]
+add = "Adds `page` at the end with `text` as its title. The page must have the stack as its master. The first page added is shown at once."
+insert = "Adds `page` at `index` with `text` as its title. It raises `ValueError` when the page is in the stack already, or when it was not made with the stack as its master."
+remove = "Takes `page` out of the stack. The widget is not destroyed. When it was the page shown, the page that takes its place is shown, or the last page."
+title = "The title that the page was given with `add` or `set_title`."
+set_title = "Changes the title of `page`. A wizard shows the title in its row of steps."
+move = "Moves `page` to `index`. The page that is shown stays the same."
+show = "Shows `page`, given as the widget or as its number from 0. A number out of range raises `IndexError`, and a widget that is not in the stack raises `ValueError`."
+next = "Shows the next page. Returns `False` when the page shown is the last one."
+back = "Shows the previous page. Returns `False` when the page shown is the first one."
+on_changed = "Called with the stack and the index of the page now shown, or -1 when there is none, each time the page shown changes."
+
+[Wizard]
+guide = """
+Use a wizard for a task in fixed steps, such as an order or a setup, where each step must be finished before the next one. Each step is a page. For pages that the user moves between freely, use `pages.PageStack`.
+
+Make each page a frame with the wizard as its master, and add it with `add(page, text)`. The text is the name of the step. A wizard shows Back, Next and Finish buttons under the page, and a row of the numbered steps above it when there is room. On the last page, Finish takes the place of Next. A click on a finished step goes back to it.
+
+Before Next or Finish moves on, the wizard calls `on_check()` of the page, if the page has one. Return `True` or nothing to go on. Return `False` to stay on the page, or a text to stay and show the text above the buttons. Finish runs `on_finish(wizard)` after the last check has passed. `go_next()`, `back()` and `finish()` do the same as the buttons and return whether the wizard moved or finished.
+
+A press on Finish within 400 milliseconds of a Next press is ignored, so a double click on Next does not finish the wizard.
+"""
+sample = """
+import tkinter as tk
+from tkraft.pages import Wizard
+
+order = {}
+wizard = Wizard(root, finish_text="Place order")
+wizard.pack(fill="both", expand=True)
+
+items = tk.Frame(wizard)
+tk.Label(items, text="Two lamps and a desk").pack(padx=16, pady=8)
+wizard.add(items, "Items")
+
+address = tk.Frame(wizard)
+tk.Label(address, text="City").pack(anchor="w", padx=16, pady=8)
+city = tk.Entry(address)
+city.pack(anchor="w", padx=16)
+
+def check_city():
+    if not city.get().strip():
+        return "Enter the city of the order."
+    order["city"] = city.get().strip()
+    return True
+
+address.on_check = check_city
+wizard.add(address, "Address")
+wizard.on_finish = lambda w: print("placed", order)
+
+print(wizard.go_next(), wizard.index())
+print(wizard.go_next(), wizard.index())
+city.insert(0, "Oslo")
+print(wizard.finish())
+"""
+
+[Wizard.options]
+back_text = "The label of the Back button."
+next_text = "The label of the Next button."
+finish_text = "The label of the Finish button on the last page."
+bar_height = "The height of the bar with the buttons. It is scaled with the display, as other sizes are."
+theme = "Kept on the widget for the program's own use. The colours come from the attached theme, not from this value."
+show_steps = "`True` shows the row of numbered steps above the page when there are several pages and the width has room for them. `False` never shows it."
+options = "Other options of a Tk frame, such as `background`."
+
+[Wizard.members]
+back = "Shows the previous page and removes the message above the buttons. Returns `False` on the first page."
+refresh = "Updates the buttons, the row of steps and the step label to match the pages. It runs by itself after each change, so a program rarely calls it."
+on_finish = "Called with the wizard when Finish is pressed on the last page and the check of that page passes. Not called when the check stops the wizard."
+
+[DocumentTabs]
+guide = """
+Use document tabs for several documents that the user edits at once, such as files in an editor. Each document is a page with a tab in a strip above it. The user switches with a click or with Left and Right, closes a tab with its cross or with Middle-click, and reorders tabs by dragging. For a few pages without tabs, use `pages.PageStack`.
+
+Make each document with the tabs as its master, or with `page_master` when the tabs have a `group`, and add it with `add(page, text)`. `open_document(factory, text)` makes the page with a frame class and adds it in one call. `text` is the title on the tab, and `set_modified(page, True)` puts an asterisk before the title when the document has unsaved work.
+
+`on_close(page)` runs before a tab closes. Return `False` to keep the document open, for example to ask about unsaved work first. `on_changed(tabs, page)` runs when the document shown changes.
+
+Drag a tab out of the strip, or use the menu entry Move to new window, and the document becomes a window of its own. A document in a window can return to the strip by dragging its title bar over a strip, by Dock back, or by a double click on the title bar. Tabs with the same `group` can take documents from each other. `windows` lists the documents in windows, as `pages.TornOff` objects, so a program can save its session and call `detach` with the saved place to restore them.
+"""
+sample = """
+import tkinter as tk
+from tkraft.pages import DocumentTabs
+
+tabs = DocumentTabs(root)
+tabs.pack(fill="both", expand=True)
+
+def on_close(page):
+    print("closing", tabs.text(page))
+
+tabs.on_close = on_close
+
+def open_note(title, body):
+    page = tk.Frame(tabs)
+    tk.Label(page, text=body, anchor="w").pack(fill="both", padx=12, pady=12)
+    tabs.add(page, title)
+    return page
+
+oslo = open_note("oslo.txt", "Rain expected on Monday.")
+lima = open_note("lima.txt", "Fog until noon.")
+tabs.set_modified(lima, True)
+tabs.select(oslo)
+
+print(tabs.text(lima), tabs.modified(lima), tabs.index())
+tabs.close(lima)
+print(len(tabs.pages))
+"""
+parts = ["pages.TornOff"]
+
+[DocumentTabs.options]
+tab_height = "The height of the strip with the tabs, in pixels."
+theme = "Kept on the widget for the program's own use. The colours come from the attached theme, not from this value."
+group = "A name that lets tabs take documents from each other, also across windows. Tabs without a group, `\"\"`, keep their documents to themselves."
+tear_off = "`True` lets the user drag a tab out of the strip, and offers Move to new window in the menu of a tab. `False` takes both away; `detach` still works."
+options = "Other options of a Tk frame, such as `background`."
+
+[DocumentTabs.members]
+add = "Adds `page` at the end of the strip with `text` as its title. `closable=False` takes away its cross and the Close entry of its menu. The page must be made with these tabs or with `page_master` as its master."
+text = "The title of the document, without the mark of unsaved work."
+set_text = "Changes the title of the document."
+modified = "`True` when the document has unsaved work."
+index = "The position of `page` in the strip, or of the document shown when no page is given. `-1` when there is none, or when the document is in a window."
+move = "Moves a document in the strip to `index`. A document in a window must be attached to the strip first."
+on_changed = "Called with the tabs and the document now shown, or `None` when no document is left. Called after the document shown changes, for any reason."
+on_close = "Called with the document before it closes, from its cross, from Delete or from `close`. Return `False` to keep it open; any other result lets it close."
+on_detached = "Called with the tabs and the document when a document leaves the strip for a window of its own."
+on_attached = "Called with the tabs and the document when a document comes into the strip, from a window or from another strip."
+
+[TornOff]
+about = "One document in a window of its own, as `DocumentTabs.windows` lists it. It is a frozen dataclass: read its fields, and pass `place` to `detach` to put the window back where it was."
+
+[TornOff.options]
+page = "The document, a widget that is a page of the tabs."
+text = "The title of the document."
+modified = "`True` when the document has unsaved work."
+place = "The place of its window on the screen: left, top, width and height in pixels."

@@ -1,0 +1,96 @@
+[attach_placeholder]
+guide = """
+Use a placeholder for a grey hint, such as "City name", that is shown in an empty entry until the user types. The hint is a label drawn over the entry, so it is never part of the value: `get()` returns an empty text while the hint shows. It disappears when the entry has the focus or holds text.
+
+Call `attach_placeholder(entry, text)` with a `tk.Entry`. The function returns a `Placeholder`, whose `text` can be changed later. Calling it again on the same entry changes the text of the first hint and returns that same object, so a second hint is never made. An empty text shows no hint.
+"""
+sample = """
+import tkinter as tk
+from tkraft.input import attach_placeholder
+
+city = tk.Entry(root, width=30)
+city.pack(padx=20, pady=20)
+attach_placeholder(city, "City name")
+
+print(repr(city.get()))
+city.insert(0, "Porto")
+print(repr(city.get()))
+"""
+
+[attach_placeholder.options]
+entry = "The `tk.Entry` that gets the hint. A hint already on it is changed instead of a new one being made."
+text = "The hint text. An empty text shows no hint."
+
+[attach_mask]
+guide = """
+Use a mask for a value of fixed shape, such as a telephone number or a date. The user types only the places that take a character, and the other characters are added as the user passes them. The text of the entry is always the rendered mask, so `get()` returns "(212) 555-0147" with its brackets and dashes.
+
+In the pattern, `#` takes a digit, `A` a letter and `*` a letter or a digit. Every other character is a literal. A backslash makes the next character a literal, so `\\#` shows a hash sign. A pattern with no place to type raises `ValueError`, and so does a pattern that ends with a backslash.
+
+For an amount with fixed decimals or a range, use `attach_number`. For a grey hint over an empty entry, use `attach_placeholder`.
+"""
+sample = """
+import tkinter as tk
+from tkraft.input import attach_mask
+
+phone = tk.Entry(root, width=20)
+phone.pack(padx=20, pady=20)
+attach_mask(phone, "(###) ###-####")
+phone.focus_force()
+root.update()
+
+for digit in "2125550147":
+    phone.event_generate(f"<KeyPress-{digit}>")
+    root.update()
+print(phone.get())
+"""
+
+[attach_mask.options]
+entry = "The entry that the user types into. Its text is replaced by the rendered mask as the user types."
+pattern = "The mask, such as `(###) ###-####`. The characters are described in the guide. A pattern with no place to type raises `ValueError`."
+
+[attach_number]
+guide = """
+Use a number field for an amount, a price or a count. While the user types, only the characters that a number can hold are accepted. When the entry loses the focus, the number is shown with fixed decimals, and with a currency sign and thousands separators in `currency` mode. When the focus comes back, the plain number is shown and selected. A pasted text such as "$1,234.50" is cleaned to 1234.50, and a paste that is not a number is refused.
+
+The function returns a `NumberBehaviour` object, which holds the settings and checks them. Its `value` is an `int` in `integer` mode, a `Decimal` otherwise, and `None` for an empty or invalid field. Its `set(number)` shows a number, and `problem()` returns the message for a field that is out of range or does not hold a number, or an empty text when it is fine.
+"""
+sample = """
+import tkinter as tk
+from tkraft.input import attach_number
+
+price = tk.Entry(root, width=12)
+price.pack(padx=20, pady=20)
+money = attach_number(price, mode="currency", minimum=0, maximum=1000)
+
+money.set(19.5)
+print(money.value)
+"""
+
+[attach_number.options]
+entry = "The entry to turn into a number field. Its text is changed to the shown number when the focus leaves it."
+options = "The settings as keyword arguments: `mode` (`integer`, `decimal`, `currency` or `percent`, `decimal` by default), `minimum`, `maximum`, `decimals` (from 0 to 12), `thousands` and `symbol` (the currency sign, `$` by default)."
+
+[install]
+guide = """
+Call `install(widget)` once in an application to give every text field of the application the same editing behaviour. Ctrl+A selects all the text. A right click opens a menu with Cut, Copy, Paste, Select all and Undo. The mouse wheel scrolls a `Text`, and it steps a `Spinbox` or a `Combobox` when that field has the focus.
+
+The function does its work only once for each application, so calling it again does nothing. The `widget` may be any widget of the application, since the function finds the main window from it.
+"""
+sample = """
+import tkinter as tk
+from tkraft.input import install
+
+install(root)
+customer = tk.Entry(root, width=30)
+customer.insert(0, "Ada Lovelace")
+customer.pack(padx=20, pady=(20, 6))
+notes = tk.Text(root, width=30, height=4)
+notes.insert("1.0", "Deliver to the second floor.")
+notes.pack(padx=20, pady=(6, 20))
+
+print(customer.get())
+"""
+
+[install.options]
+widget = "Any widget of the application. The function uses the main window that holds it."

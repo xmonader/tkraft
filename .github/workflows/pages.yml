@@ -3,7 +3,7 @@ name: pages
 on:
   push:
     branches: [main, master]
-    paths: ["site/**", "scripts/build_site.py", ".github/workflows/pages.yml"]
+    paths: ["site/**", "scripts/build_site.py", "scripts/api.py", "src/tkraft/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:

@@ -1,0 +1,54 @@
+[BackgroundTask]
+guide = """
+Use `BackgroundTask` when work takes long enough to freeze the window: reading a large file, a search over many items, a request to a service. The work runs in a worker thread, and the window keeps answering the user. For a delay of a few seconds or a timer that repeats, use `schedule.Scheduler`. For a function written with `async def`, `asyncs.wrap` fits better.
+
+Put the work in `work`. It is called as `work(run, *args)` in the worker thread, so it must not touch a widget. Start it with `start(*args)` from the Tk thread. The handlers `started`, `progress`, `done`, `error` and `cancelled` run on the Tk thread and get the same `run` first, then `(run, value, message)` for progress, `(run, result)` for done and `(run, exception)` for error. The result of the last finished work is also in `result`.
+
+The worker reports with `run.progress(value, message)`. Only the newest report that the window has not shown yet is kept, so a fast loop does not flood the window. A worker that must change a widget calls `run.ui(fn)` or, to wait for the answer, `run.ui_call(fn)`.
+
+Cancellation is a request, not a kill. Call `cancel()`, then the work stops at its next `run.check()` or `run.sleep(seconds)`, which raise `Cancelled`. Work that never calls one of them runs to its end. An error that no `error` handler takes is reported like any other exception of the window, with a note that names the task.
+
+Surprises: `start` returns False while the work runs, with the default `when_started_again="ignore"`, and nothing is queued. Set `restart` to replace the running work, or `queue` to run every request in order. Closing the window cancels its task, so `done` is not called after that.
+"""
+sample = """
+import tkinter as tk
+from tkraft.tasks import BackgroundTask
+
+CITIES = ["Lisbon", "Oslo", "Kyoto", "Nairobi", "Lima", "Hanoi"]
+
+status = tk.Label(root, text="Ready")
+status.pack(padx=20, pady=(20, 4))
+
+def upper_case_names(run, names):
+    found = []
+    for number, name in enumerate(names, 1):
+        run.check()
+        run.sleep(0.05)
+        found.append(name.upper())
+        run.progress(number / len(names), f"{name} done")
+    return found
+
+def show_progress(run, value, message):
+    status.config(text=f"{value:.0%}: {message}")
+
+def show_done(run, result):
+    status.config(text=", ".join(result))
+
+convert = BackgroundTask(root, name="cities", busy_cursor=True)
+convert.work = upper_case_names
+convert.progress = show_progress
+convert.done = show_done
+convert.start(CITIES)
+
+tk.Button(root, text="Stop", command=convert.cancel).pack(padx=20, pady=(4, 20))
+"""
+
+[BackgroundTask.options]
+name = "A name for the task. It appears in the thread name and in the note of an error that no `error` handler takes."
+when_started_again = "What `start()` does while the work runs: `ignore` refuses the new request and returns False, `restart` cancels the running work and runs the newest request next, `queue` runs every request in order. Any other value raises `ValueError`."
+wait_on_exit = "Whether closing the application waits for the worker to return, for at most `exit_wait` seconds. With `False` the application does not wait."
+exit_wait = "The longest time in seconds that closing waits for the work. All tasks share one deadline. A negative value raises `ValueError`."
+busy_cursor = "Whether the window shows the busy cursor from the start of the work until it is done, fails or is cancelled."
+
+[BackgroundTask.members]
+running = "`True` while a request runs in the worker thread. Requests that wait in a queue do not count."

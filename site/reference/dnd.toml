@@ -1,0 +1,79 @@
+[DragSource]
+guide = """
+Use `DragSource` and `DropTarget` to move things between widgets of one program with the mouse: a city from a list into a trip plan, or a row from a table into a folder panel. A drag starts when the mouse moves more than a few pixels after a press. A press without that movement is a click, and the widget gets it as before.
+
+Without any code, a drag carries the selected text of the widget: the selected rows of a Listbox or a Treeview, one line for each row, the selection of an Entry or a Text, or the text of a Label or a Button. To send something else, set `data` in the handler `dragged`, which is called as `dragged(source, event)` before the drag starts. A list of strings is a drop of kind `files`. Call `source.cancel()` in `dragged` to refuse the drag. Once a drop is accepted, `dropped_on(source, target, data)` is called. `cancelled(source)` is called when the mouse is released over no widget that takes the drag.
+
+`kind` tells what the source carries, and a `DropTarget` takes only the kinds it accepts. Use `DropTarget` for the receiving widget. Files from the desktop, such as from a file manager, need `DropTarget`, not this class.
+
+Surprises: the drag works with the mouse only, not with the keyboard. The pointer changes to a hand while the drag runs, and a small label with the text follows it. A drag of an empty selection does nothing.
+"""
+sample = """
+import tkinter as tk
+from tkraft.dnd import DragSource, DropTarget
+
+CITIES = ["Lisbon", "Oslo", "Kyoto", "Nairobi"]
+
+cities = tk.Listbox(root, height=5)
+for city in CITIES:
+    cities.insert(tk.END, city)
+cities.pack(side="left", padx=20, pady=20)
+
+trip = tk.Listbox(root, height=5)
+trip.pack(side="left", padx=20, pady=20)
+
+def add_to_trip(target, data, kind):
+    for line in str(data).splitlines():
+        trip.insert(tk.END, line)
+
+DragSource(root, name="cities", source=cities)
+target = DropTarget(root, name="trip", attach_to=trip, accepts="text")
+target.dropped = add_to_trip
+"""
+
+[DropTarget]
+guide = """
+Use `DropTarget` to take a drop on a widget. Attach it with `attach_to`, and set `dropped` to a function that takes `(target, data, kind)`. `kind` is `text` for a drag of text, and `files` for file names. `data` is a string for text, and a list of file paths for files. Drops on a child of the attached widget count as drops on it too.
+
+Files from the desktop, such as from a file manager, arrive as a drop of kind `files` when the optional Tcl package `tkdnd` is installed. `os_drop_available` tells whether it was found. When it is not, the same `dropped` call comes from `browse()`, which opens a file dialog, or from `paste_files()`, which takes the file names on the clipboard. Call `browse()` from a button, not when the program starts, because the dialog waits for the user. Desktop names with spaces and `file://` addresses are read. An address on another computer is skipped, and at most 1000 files are taken at once.
+
+Set `entered` and `left` to show that a drag is over the target, and `highlight` draws a blue outline for it by itself. An error in `dropped` is reported to the application, and the other drops go on.
+
+Surprises: with `accepts` set to `text`, a drop of files is refused and `dropped` is not called. `entered` only runs for a drag the target accepts, because a target that does not take the drag is never offered it.
+"""
+sample = """
+import os
+import tkinter as tk
+from tkraft.dnd import DropTarget
+
+box = tk.Label(root, text="Drop files here", width=32, height=6, relief="ridge")
+box.pack(padx=20, pady=(20, 4))
+names = tk.Label(root, text="No files yet")
+names.pack(padx=20, pady=4)
+
+def received(target, data, kind):
+    names.config(text=", ".join(os.path.basename(path) for path in data))
+
+target = DropTarget(root, name="upload", attach_to=box, accepts="files")
+target.dropped = received
+tk.Button(root, text="Choose files", command=target.browse).pack(padx=20, pady=(4, 20))
+"""
+
+[DropTarget.options]
+name = "A name for this target. The drop does not use it."
+attach_to = "The widget that receives drops, such as a Frame or a Listbox. A drop on one of its children counts as a drop on it. Empty means no widget yet: set `attach_to` later."
+accepts = "The kinds the target takes: `text`, `files` or `any`. A drag of another kind is not offered the target. Any other value raises `ValueError`."
+highlight = "Whether the widget gets a blue outline while a drag is over it. The outline is removed when the drag leaves."
+os_drop = "Whether files dropped from the desktop are taken when the optional Tcl package `tkdnd` is installed. Without it, `browse()` and `paste_files()` still give files."
+
+[DropTarget.members]
+attach_to = "The widget that receives drops. Setting it moves the target to another widget, and the old widget gets no more drops from it."
+find = "Returns the target under the screen position `x` and `y` that takes a drag of the source kind and payload kind, or `None`. The drag code calls it on each move, so a program does not need it."
+
+[DragSource.options]
+name = "A name for this source. The drag does not use it."
+source = "The widget to drag from, such as a Listbox. Setting it again moves the drag to another widget. Empty means no widget yet."
+kind = "The kind the drag carries: `text`, `files` or `any`. Any other value raises `ValueError`."
+
+[DragSource.members]
+source = "The widget the drag starts on. Setting it moves the drag to another widget, as the option does."

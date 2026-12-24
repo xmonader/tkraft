@@ -1,0 +1,147 @@
+[InfoBar]
+guide = """
+Use an info bar for one message about the page that the user should see, such as a lost connection or a failed upload, with buttons for the next step, such as Retry. A question that the program needs answered before it goes on fits a dialog better.
+
+Create the bar with its message and kind, then show it with `show()`. The kind sets the icon and the colour: `info`, `success`, `warning` or `danger`. Each action is a label, or a `(response, label)` pair when the answer should be a different word from the label. The response `close` belongs to the cross button, so it cannot be an action.
+
+An action button leaves the bar on the page and calls `on_response` with its response. The cross, and Escape while the keyboard is in the bar, hide the bar and send `close`. The last answer stays in `response`, and `<<Response>>` is raised with it.
+"""
+sample = """
+from tkraft.bars import InfoBar
+
+uploads = {"report.pdf": "failed", "budget.xlsx": "done"}
+
+def answer(response):
+    if response == "retry":
+        uploads["report.pdf"] = "queued"
+    print("response:", response)
+    print("report.pdf is", uploads["report.pdf"])
+
+bar = InfoBar(root, "The upload of report.pdf failed: no connection.",
+              kind="danger", actions=[("retry", "Retry")], on_response=answer)
+bar.show()
+
+bar.respond("retry")
+bar.respond("close")
+print(bar.response, bar.shown)
+"""
+
+[InfoBar.options]
+message = "The text of the bar. It wraps onto more lines when the page is narrow."
+kind = "`info`, `success`, `warning` or `danger`. It sets the icon and the colour of the bar."
+actions = "The buttons, as labels such as `Retry`, or as `(response, label)` pairs. Each response must be different from the others and cannot be `close`."
+closable = "`True` shows a cross button. With `False` there is no cross and Escape does nothing, but `hide()` still works."
+on_response = "Called with the response text, `close` included, after the bar has been hidden for `close`."
+state = "`normal` or `disabled`. Disabled, the buttons are disabled and `respond` does nothing."
+options = "Other options of a Tk canvas, such as `width`."
+
+[InfoBar.members]
+hide = "Removes the bar from the page. The place of the bar is kept, so `show()` puts it back there."
+show = "Puts the bar back where it was. A bar that was never placed goes at the top of its page, with pack. On a page that uses grid this raises `ValueError`: grid the bar first."
+"<<Response>>" = "Sent when a response is given, before `on_response` runs. `response` holds the answer."
+
+[HeaderBar]
+guide = """
+Use a header bar at the top of a window or a page, with a title in the middle and controls at both ends, such as a back button at the start and a share button at the end. For a row of commands without a title, use `navigation.Toolbar`.
+
+Give it the title and, if you like, a smaller subtitle. Make the controls with the bar as their master, then add them with `pack_start` or `pack_end`. `pack_start` puts a control after the ones already at the start, so the first one added is the leftmost. `pack_end` puts a control before the ones at the end, so the first one added is the rightmost. `remove` takes a control out of the bar and keeps the control itself.
+
+The title stays in the middle. When the controls leave no room for it, it moves aside, and when that is not enough it is cut with an ellipsis.
+"""
+sample = """
+import tkinter as tk
+from tkraft.bars import HeaderBar
+
+head = HeaderBar(root, "Photos", "12 albums")
+head.pack(fill="x")
+head.pack_start(tk.Button(head, text="Back", command=lambda: print("back")))
+head.pack_end(tk.Button(head, text="Share", command=lambda: print("share")))
+
+head.title = "Holiday photos"
+print(head.title, head.subtitle, len(head.start), len(head.end))
+"""
+
+[HeaderBar.options]
+title = "The text in the middle of the bar. An empty text shows nothing there."
+subtitle = "A smaller text under the title. An empty text shows none."
+state = "`normal` or `disabled`, as the other controls. Setting it enables or disables the bar, as with the other controls."
+options = "Other options of a Tk canvas, such as `width`."
+
+[HeaderBar.members]
+
+[Revealer]
+guide = """
+Use a revealer to show and hide a part of a page with a short slide, such as the details under a row. Its content is in `body`, and the frame grows or shrinks around it as it slides. For a panel that covers the window use `navigation.Drawer`, and for a small panel that opens from a button use `bars.Flyout`.
+
+Put your widgets in `body`. `reveal()` slides the content in, `conceal()` slides it out and `toggle()` does the opposite of the current state. `revealed` does the same as `reveal()`. With `variable`, the state is kept in step with a Tk variable: a change of either side moves the revealer.
+
+`on_done(revealed)` runs when a change has ended, and the `<<Done>>` event is sent then too. A change in progress turns back from where it is when the state is reversed. With `duration=0`, or while the revealer is not visible on the screen, the change happens at once.
+"""
+sample = """
+import tkinter as tk
+from tkraft.bars import Revealer
+
+details = Revealer(root, direction="down", duration=200)
+details.pack(fill="x", padx=20)
+tk.Label(details.body, text="Size 2.4 MB, saved at 9:40").pack(anchor="w")
+tk.Button(root, text="Details", command=details.toggle).pack(pady=10)
+
+details.on_done = lambda shown: print("details shown:", shown)
+details.reveal()
+print(details.revealed)
+"""
+
+[Revealer.options]
+direction = "The way the content moves as it comes in: `down`, `up`, `left` or `right`."
+duration = "The length of the slide in milliseconds, from 0 to 10000. `0` changes at once."
+revealed = "`True` shows the content when the revealer is made. It does not slide at the start."
+variable = "A Tk variable that holds the state. Its value wins over `revealed`, and the revealer sets it when the state changes."
+on_done = "Called with `True` or `False` when a change has ended: `True` for shown, `False` for hidden."
+options = "Other options of a Tk frame, such as `background`."
+
+[Revealer.members]
+animating = "`True` while the content is sliding. Read only."
+toggle = "Shows the content when it is hidden, and hides it when it is shown."
+conceal = "Slides the content out. Does nothing when it is hidden already."
+on_done = "Called with `True` or `False` when a change has ended, the same as the option."
+"<<Done>>" = "Sent when a change has ended, after the frame has taken its final size."
+
+[Flyout]
+guide = """
+Use a flyout for a small panel of controls that opens from a button and closes when the user is done, such as zoom settings or a colour choice. For a list of commands use `navigation.PopupMenu`. A panel with an arrow that points at the control is a `popover.Popover`.
+
+Create the flyout with the button as `owner` and put your widgets in `body`. It opens below the owner, or above it when the screen has no room below. With `side="top"` it opens above the owner. `open()` shows it and `close()` hides it. Make the button's command `toggle`, which opens the flyout when it is closed and closes it when it is open.
+
+Escape, a click elsewhere and the owner being hidden or destroyed all close it. Each close sends `<<Closed>>` and runs `on_close()`. `set_enabled(False)` closes it and keeps it from opening again.
+"""
+sample = """
+import tkinter as tk
+from tkraft.bars import Flyout
+
+zoom = tk.IntVar(value=100)
+button = tk.Button(root, text="Zoom")
+button.pack(padx=20, pady=20)
+
+panel = Flyout(button, side="bottom",
+               on_close=lambda: print("zoom is", zoom.get(), "%"))
+tk.Scale(panel.body, from_=50, to=200, orient="horizontal",
+         variable=zoom, label="Zoom in per cent").pack()
+button.configure(command=panel.toggle)
+
+print(panel.enabled, panel.is_open)
+"""
+
+[Flyout.options]
+owner = "The widget the panel opens below, or above when `side` is `top`. It also decides when the panel closes."
+side = "`bottom` or `top`: the side of the owner the panel opens on."
+padding = "The space in pixels between the panel and its `body`."
+state = "`normal` or `disabled`. Disabled, the panel does not open. See `set_enabled`."
+on_close = "Called with no arguments each time the panel closes."
+
+[Flyout.members]
+enabled = "`True` while the panel can open. Read only."
+set_enabled = "Sets whether the panel can open. `False` closes it if it is open."
+open = "Shows the panel below the owner, or at the point `at` given in screen pixels. Does nothing while the flyout is disabled."
+close = "Hides the panel and sends `<<Closed>>`. Does nothing when it is closed already."
+on_close = "Called with no arguments when the panel closes, after the panel is hidden. The same as the option."
+"<<Closed>>" = "Sent when an open panel closes, after `on_close` has run."

@@ -1,0 +1,67 @@
+[Notifier]
+guide = """
+Use `Notifier` to tell the user about something that finished while the window was not in front: a download, a long export, a reminder. `notify(title, body, urgency)` shows the message through the desktop of the system. `urgency` is `low`, `normal` (the default) or `critical`. The call returns at once, and the message is sent by a program that runs in the background.
+
+On Linux the notifier uses `notify-send`, and when that is missing, it calls the notification service with `gdbus`. On macOS it uses `osascript`, and on Windows PowerShell with a balloon tip. The return value of `notify` is the way the message was sent: `notify-send`, `gdbus`, `osascript`, `powershell`, `toast` or `none`. When no system way exists, or one fails, the message is shown in the `Toast` given as `toast`, and the way is then `toast`. With no `Toast` either, the way is `none`, and `failed` is called with the reason, so a message is never lost without a word.
+
+Set `notified` to a function that takes `(notifier, backend)` to hear that the message went out. A `notified` call means the program that shows the message ended without an error. It does not mean the user saw the message. Set `failed` to a function that takes `(notifier, message)` to hear about a message that could not be shown. Title and body are cut to 2000 characters.
+
+Surprises: a program that does not answer within eight seconds is stopped, and the message counts as failed. When the window closes, the notifier waits up to one second for messages on their way. The macOS and Windows paths, and the tray icon, have not been run on those systems.
+"""
+sample = """
+import tkinter as tk
+from tkraft.tray import Notifier
+from tkraft.toast import Toast
+
+status = tk.Label(root, text="Ready")
+status.pack(padx=20, pady=20)
+
+notifier = Notifier(root, app_name="Orders", toast=Toast(root))
+notifier.notified = lambda _notifier, backend: status.config(text=f"Shown by {backend}")
+notifier.failed = lambda _notifier, message: status.config(text=message)
+
+notifier.notify("Download finished", "orders-2026-12.csv is ready")
+"""
+
+[Notifier.options]
+name = "A name for this notifier. It is used in the name of the worker threads that start the programs."
+app_name = "The name that the system shows as the sender, such as `Orders`. Empty means the title of the window, or `TKraft` when the title is empty too."
+timeout_ms = "How long the system shows the message, in milliseconds, from 0 to 600000. Any other value raises `ValueError`."
+toast = "The `Toast` component that shows the message inside the window when the system has no way to show it. Without one, `failed` is called instead."
+
+[TrayIcon]
+guide = """
+Use `TrayIcon` for a program that keeps running in the background and should stay reachable from the system tray, the area of the desktop with the clock. A click on the icon calls `clicked`, and a menu entry calls `menu_chosen` with the text of the entry. For a single message, use `Notifier`.
+
+The icon needs the optional packages `pystray` and `Pillow`. Without them, `available` is `False`, `reason` says which package is missing, `show()` returns `False`, and `unavailable(tray, reason)` is called once. The program can then fall back to `Notifier`, so nothing else depends on the icon. When the desktop refuses the icon, `show()` returns `False` and `unavailable` is called with the reason. `hide()` removes the icon, and it is removed by itself when the window closes.
+
+Give `items` as a list of text, one line of the menu for each. The icon is drawn from `image`, a picture file, and a plain blue square is drawn when the file cannot be read.
+
+Surprises: the tray and the notifications have not been run on macOS or Windows. Whether the icon shows also depends on the desktop: a desktop without a tray host can refuse it.
+"""
+sample = """
+import tkinter as tk
+from tkraft.tray import TrayIcon
+
+status = tk.Label(root, text="Tray icon not shown yet")
+status.pack(padx=20, pady=20)
+
+def on_choice(tray, item):
+    status.config(text=f"Menu: {item}")
+
+tray = TrayIcon(root, name="orders", title="Orders", items=["Open orders", "Quit"])
+tray.menu_chosen = on_choice
+tray.unavailable = lambda tray, reason: status.config(text=f"No tray icon: {reason}")
+if tray.show():
+    status.config(text="Tray icon shown")
+"""
+
+[TrayIcon.options]
+name = "A name for the tray icon, which the system may show. Empty means `tkraft`."
+title = "The text that appears when the mouse rests on the icon. Empty means the title of the window, or `TKraft` when the title is empty too."
+image = "A picture file for the icon, such as `orders.png`. A relative name is taken from `base_dir`. When the file cannot be read, a plain blue square is used and `reason` says why."
+items = "The menu entries, as text, one for each entry. Empty or blank entries are left out. A chosen entry calls `menu_chosen`."
+base_dir = "The folder that a relative `image` is taken from. Empty means the current folder."
+
+[TrayIcon.members]
+hide = "Removes the icon from the tray. Nothing happens when the icon is not shown."

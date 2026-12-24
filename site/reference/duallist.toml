@@ -1,0 +1,50 @@
+[DualList]
+guide = """
+Use a dual list when a user picks several items from a list and should see the picked ones beside the rest, such as the cities of a trip or the columns of a report. For a short set of yes or no choices in a form, `tree.CheckedList` takes less room.
+
+Give the names with `items`, and the names that start in the selected list with `selected`. Both are lists of text. `set_items(items, selected)` replaces both at once. To take the names from a table, set `model` and name the column in `column`. A selected name that the table no longer has is dropped.
+
+Read the picks with `value`, a list of the selected names. `on_change` is called with that list after every change of the selection, whether the user or the program made it. `value` returns a copy, so changing that copy changes nothing.
+
+The buttons between the lists move the chosen items. A double-click, Enter or Right moves an item from the left list to the right list. In the right list, Left, Delete, Enter or a double-click takes it back. The arrow keys move the focus, Shift and Ctrl choose more than one item, and a letter jumps to the next item that starts with it.
+
+With `keep_order` left on, the selected list follows the order of `items`, not the order in which the items were moved. A disabled list still shows its items but ignores clicks and keys. With `searchable` set, `add all` and `remove all` move only the items the search leaves.
+"""
+sample = """
+from tkraft.duallist import DualList
+
+cities = ["Amsterdam", "Berlin", "Cairo", "Dublin", "Lisbon", "Nairobi", "Oslo", "Prague"]
+trip = DualList(root, items=cities, selected=["Berlin", "Oslo"],
+                available_title="Cities", selected_title="On the trip",
+                searchable=True)
+trip.pack(padx=20, pady=20, fill="both", expand=True)
+
+
+def report(stops: list[str]) -> None:
+    print("Stops:", ", ".join(stops))
+
+
+trip.on_change = report
+trip.value = ["Berlin", "Lisbon", "Oslo"]
+print(trip.available)
+"""
+
+[DualList.options]
+items = "The names in the left list, in the order they are shown. A name given twice raises `ValueError`."
+selected = "The names that start in the right list. Each must be one of `items`, and each can appear only once. Otherwise `ValueError` is raised."
+available_title = "The heading over the left list."
+selected_title = "The heading over the right list."
+keep_order = "`True` keeps the right list in the order of `items`. `False` keeps it in the order in which the items were moved."
+column = "The model column that gives the names when `model` is set. An empty text takes the first column."
+state = "`normal` or `disabled`. A disabled list still shows its items but ignores clicks, keys and buttons. Any other value raises `ValueError`."
+searchable = "`True` puts a search field over each list. The search filters the names the list shows."
+options = "Other options of a Tk frame, such as `width`."
+
+[DualList.members]
+items = "A copy of all the names, in order. Read only: use `set_items` to change them."
+available = "A copy of the names that are not selected, in the order of `items`. Read only."
+value = "A copy of the selected names. Setting it replaces the selection and calls `on_change` if the selection changed. Each name must be one of `items`."
+add_selected = "Moves the chosen names of the left list to the right list, as the add button does."
+add_all = "Moves every name the left list shows to the right list. With a search in place, only the names the search leaves."
+remove_selected = "Moves the chosen names of the right list back to the left list, as the remove button does."
+remove_all = "Moves every name the right list shows back to the left list."

@@ -1,0 +1,315 @@
+[Sidebar]
+guide = """
+Use a sidebar for the main sections of a program that the user moves between, such as the pages of a settings window. For a row of commands use a `navigation.Toolbar`. For a short list of choices that are not sections, a selection control fits better.
+
+Give it the entries as a list of `navigation.NavItem` objects. A plain text in the list is a heading. An entry with `items` is a group that opens and closes, and groups can be one level deep only. Each entry has a `value`, which is its key: `value` holds the key of the chosen entry, and `""` means none.
+
+`on_select(value)` runs when the user chooses an entry. `on_change(value)` runs whenever `value` changes, and that includes a change the program makes. A program change does not run `on_select`, so a page that the program opens does not run twice. Set `on_change` when the program also changes the page.
+
+Up and Down move through the entries. Enter or Space chooses one. Right and Left open and close a group. The fold button at the top, or `collapsed`, shows the icons only, and the text of each icon then shows as a tooltip.
+"""
+sample = """
+from tkraft.navigation import NavItem, Sidebar
+
+side = Sidebar(root, [
+    "Workspace",
+    NavItem("home", "Home", icon="home"),
+    NavItem("inbox", "Inbox", icon="mail", badge="12"),
+    NavItem("reports", "Reports", icon="chart",
+            items=[NavItem("sales", "Sales"), NavItem("costs", "Costs")]),
+], title="Acme", value="home")
+side.pack(side="left", fill="y")
+
+def show_page(value):
+    print("the user chose", value)
+
+side.on_select = show_page
+side.set_badge("inbox", "3")
+side.value = "costs"
+print(side.value)
+"""
+parts = ["navigation.NavItem"]
+
+[Sidebar.options]
+items = "The entries: `NavItem` objects, dicts of their fields, or a text for a heading. Each `value` must be unique. Setting it replaces the list, and `value` becomes `\"\"` when the chosen entry is no longer there."
+title = "The caption at the top. An empty text shows no caption."
+width = "The width in pixels while the sidebar is open, from 120 to 2000. Folded it is 60 pixels wide."
+collapsed = "`True` shows the icons only. Changing it calls `on_collapse`."
+value = "The key of the chosen entry, or `\"\"` for none. An unknown key raises `ValueError`. Choosing an entry in a group opens that group."
+collapsible = "Whether the fold button is shown. With `False` the user cannot fold the sidebar, but `collapsed` still works."
+state = "`normal` or `disabled`. Disabled, no entry can be chosen and the fold button does nothing."
+options = "Other options of a Tk frame, such as `background`."
+
+[Sidebar.members]
+items = "The entries as a list copy. Setting it replaces them, as the option does."
+value = "The key of the chosen entry. Setting it chooses that entry and calls `on_change` if the value changed, but does not call `on_select`."
+collapsed = "`True` while the sidebar shows only the icons. Setting it calls `on_collapse` if the state changed."
+on_select = "Called with the key of the entry when the user chooses it, even if it is the chosen one already. Not called when the program sets `value`."
+on_collapse = "Called with `True` or `False` when the sidebar is folded or unfolded, by the user or by the program."
+
+[Toolbar]
+guide = """
+Use a toolbar for the commands of a window that a user needs often, such as save, undo and bold. Each command is a button with an icon, a text or both. A command that is only in a menu belongs in `navigation.PopupMenu` or `window.MenuBar`.
+
+Add the buttons with `add_button` and `add_toggle`. Each returns the button, so you can change it later. `add_button` needs an icon or a text. A button with only an icon needs a `tooltip`, which is the only sign of what it does. A toggle stays down after a click; its `command` gets `True` or `False`.
+
+When the window is narrow, the buttons that do not fit move into a menu behind the three dots at the end. Widgets that you add with `add_widget` always stay in the bar.
+
+Tab reaches the bar once, and the arrow keys move between its buttons.
+"""
+sample = """
+from tkraft.navigation import Toolbar
+
+saved = []
+bar = Toolbar(root)
+bar.pack(fill="x")
+bar.add_button("save", "Save", lambda: saved.append("saved"), tooltip="Save the file")
+bar.add_separator()
+bold = bar.add_toggle("bold", "Bold", lambda on: print("bold is", on))
+bar.add_spacer()
+bar.add_button("settings", tooltip="Settings", command=lambda: print("settings"))
+
+bold.invoke()
+print(bold.checked)
+"""
+
+[Toolbar.options]
+options = "Other options of a Tk frame, such as `background`."
+
+[Toolbar.members]
+add_separator = "Adds a thin vertical line after the last item and returns it."
+
+[Stepper]
+guide = """
+Use a stepper to show where the user is in a process of a few named steps, such as account, address and payment. The steps are drawn in a row: a tick on the finished ones, the current one filled and the rest outlined. A list of many items, or a form that is not in steps, does not need one.
+
+`value` is the number of the current step, counted from 0. When `value` is the number of steps, all of them are finished. The steps are a list of names, from 1 to 50 of them. When the names do not fit into the width, only the current name is written.
+
+By default the user cannot change the step. With `interactive=True` the user can choose a finished step again, with a click, with Left and Right and then Enter. Then `on_select(index)` runs with the number of the step. The program moves the stepper with `value`, and `on_change` runs then.
+"""
+sample = """
+from tkraft.navigation import Stepper
+
+steps = Stepper(root, ["Account", "Address", "Payment"], current=1,
+                interactive=True)
+steps.pack(padx=20, pady=20)
+
+def back_to(index):
+    print("back to step", index)
+    steps.value = index
+
+steps.on_select = back_to
+steps.value = 2
+print(steps.value, steps.steps)
+"""
+
+[Stepper.options]
+steps = "The names of the steps, from 1 to 50. Each one is made into text. Setting it keeps `value`, but no higher than the number of steps."
+current = "The number of the current step, from 0 up to the number of steps. The number of steps means all of them are done."
+interactive = "`True` lets the user choose a finished step again, with a click or with the keys. Only steps before the current one can be chosen."
+state = "`normal` or `disabled`. Disabled, the user cannot choose a step."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Stepper.members]
+steps = "The names as a list copy. Setting it replaces them."
+value = "The number of the current step, from 0. Setting it calls `on_change` if the number changed."
+on_select = "Called with the number of a step that the user chose. It runs only when `interactive` is `True`."
+
+[Pagination]
+guide = """
+Use pagination to move through a long list that is loaded one page at a time, such as orders or search results. The control shows the previous and next buttons, the page numbers and a text such as `1 to 20 of 340`. The program loads the items of the page; the control only counts them.
+
+Give it the number of items with `total` and the number of items on a page with `page_size`. `value` is the page shown, from 1. Setting `value` to a page that does not exist raises `ValueError`. Left and Right turn a page, Home goes to the first and End to the last.
+
+`on_change(page)` runs when the page changes, whether the user or the program changed it. Load the items of that page there. When `total` falls so that the page is past the last one, the page moves back to the last one.
+"""
+sample = """
+from tkraft.navigation import Pagination
+
+orders = [f"Order {number:04d}" for number in range(1, 341)]
+shown = []
+
+def load(page):
+    start = (page - 1) * pages.page_size
+    shown[:] = orders[start:start + pages.page_size]
+    print(pages.summary, "first:", shown[0])
+
+pages = Pagination(root, total=len(orders), page_size=20)
+pages.pack(padx=20, pady=20)
+pages.on_change = load
+load(pages.value)
+
+pages.value = 17
+print(pages.pages, len(shown))
+"""
+
+[Pagination.options]
+total = "The number of items, 0 or more. Changing it keeps the page, or moves it back to the last page when that page is gone."
+page_size = "The number of items on one page, at least 1. Changing it keeps the first item that is shown."
+page = "The page shown at the start, from 1 to the number of pages."
+state = "`normal` or `disabled`. Disabled, the user cannot turn a page with the mouse or the keys."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Pagination.members]
+value = "The page shown, from 1. Setting a page that does not exist raises `ValueError`. Setting it calls `on_change` if the page changed."
+total = "The number of items. Setting it works as the option does."
+page_size = "The number of items on a page. Setting it works as the option does."
+summary = "The text beside the buttons, such as `1 to 20 of 340`, or `No items` when the total is 0. It is read only."
+
+[Drawer]
+guide = """
+Use a drawer for a panel of options or details that slides over the content of a window and goes away again, such as filters for a list. For a panel that stays beside the content use a `navigation.Sidebar` or a pane. For a question that must be answered before the program goes on, use a dialog.
+
+Put your widgets in `body`. `open()` slides the panel in and gives it the keyboard. `close()` slides it out. Escape, the cross button and a click outside the panel also close it. A click outside still reaches the widget it hits, so a button under the drawer works.
+
+`on_close()` runs after the drawer has closed, whatever closed it. Read the values of your widgets in a function you give to a button inside the drawer, or in `on_close`.
+"""
+sample = """
+import tkinter as tk
+from tkraft.navigation import Drawer
+
+city = tk.StringVar(value="Oslo")
+filters = Drawer(root, side="right", size=320, title="Filters")
+tk.Label(filters.body, text="City").pack(anchor="w")
+tk.Entry(filters.body, textvariable=city).pack(fill="x", pady=(0, 12))
+
+def apply():
+    print("filter by", city.get())
+    filters.close()
+
+tk.Button(filters.body, text="Apply", command=apply).pack(anchor="e")
+filters.on_close = lambda: print("drawer closed")
+tk.Button(root, text="Filters", command=filters.toggle).pack(padx=20, pady=20)
+
+print(filters.is_open)
+"""
+
+[Drawer.options]
+side = "The edge the panel comes from: `left`, `right`, `top` or `bottom`."
+size = "The width of a left or right panel, or the height of a top or bottom one, in pixels, from 80 to 10000. A panel is never larger than the window."
+title = "The text in the header."
+animated = "`True` slides the panel in and out. `False` shows and hides it at once."
+
+[Drawer.members]
+title = "The text in the header. Setting it changes the caption."
+is_open = "`True` while the panel is shown or sliding in."
+close = "Slides the panel out and gives the keyboard back. Does nothing when the drawer is already closed."
+toggle = "Opens the drawer when it is closed and closes it when it is open."
+on_close = "Called with no arguments after the drawer has closed. It is not called when the drawer was already closed."
+
+[CommandPalette]
+guide = """
+Use a command palette when a program has many commands and the user knows what to type, such as open file or export. For a few commands that are always visible, a toolbar or a menu fits better.
+
+Give it the commands as `navigation.Command` objects. The palette opens with the shortcut, which is Ctrl+K by default, from anywhere in the window, including from a text field. The user types a few letters of the name, and the list narrows to the commands that match. Up and Down choose a command and Enter runs it. Escape or a click outside closes the palette.
+
+The palette runs the `callback` of a command with no arguments, after it has closed. Show the shortcut of a command with its `shortcut` field, which is only a text. Bind the key yourself, or use `actions.Action`, which does both.
+"""
+sample = """
+from tkraft.navigation import Command, CommandPalette
+
+log = []
+palette = CommandPalette(root, [
+    Command("Open file", lambda: log.append("open"), icon="folder",
+            shortcut="Ctrl+O", group="File"),
+    Command("Save file", lambda: log.append("save"), icon="save",
+            shortcut="Ctrl+S", group="File"),
+    Command("Show the log", lambda: print(log), icon="terminal", group="View"),
+])
+palette.set_commands(palette.commands + [
+    Command("Clear the log", log.clear, group="View"),
+])
+
+print(len(palette.commands), palette.is_open)
+"""
+parts = ["navigation.Command"]
+
+[CommandPalette.options]
+root = "A widget of the window that the palette belongs to. The shortcut works in that window, and the palette is drawn over it."
+commands = "The commands: `Command` objects or dicts of their fields. The `callback` of each must be a function, else `ValueError`."
+shortcut = "The key that opens the palette in Tk notation, such as `<Control-k>`. An empty text makes no shortcut."
+placeholder = "The text in the search field while it is empty."
+
+[CommandPalette.members]
+is_open = "`True` while the palette is shown."
+toggle = "Opens the palette when it is closed and closes it when it is open."
+open = "Shows the palette with an empty search field. Does nothing when it is open already or the window is gone."
+close = "Hides the palette and gives the keyboard back to the widget that had it. Does nothing when it is closed."
+
+[PopupMenu]
+guide = """
+Use a pop-up menu for the commands of one widget or of one place, such as the menu of a button or the right click menu of a list. A command that belongs to the whole window goes in `window.MenuBar`.
+
+Create it with the widget it belongs to as `owner`, and the items. `open()` shows it below the owner, and calling `open()` again closes it, so a button's command can be `menu.open`. `attach(widget)` makes it the context menu of another widget, shown on a right click, with the Menu key and with Shift+F10.
+
+The menu keeps an item's command and state. Choosing an item closes the menu, flips its `checked` variable if it has one, and then runs its `command`. `on_close()` runs when the menu closes.
+"""
+sample = """
+import tkinter as tk
+from tkraft.navigation import MenuItem, PopupMenu
+
+files = tk.Listbox(root, height=5)
+for name in ["Oslo.txt", "Lagos.txt", "Lima.txt"]:
+    files.insert("end", name)
+files.pack(padx=20, pady=20)
+
+menu = PopupMenu(files, [
+    MenuItem("Rename", lambda: print("rename"), icon="edit", shortcut="F2"),
+    "-",
+    MenuItem("Delete", lambda: print("delete"), icon="trash", danger=True),
+])
+menu.attach(files)
+
+print(len(menu.items), menu.is_open)
+"""
+parts = ["navigation.MenuItem"]
+
+[PopupMenu.options]
+owner = "The widget the menu opens below and the widget `attach` uses. The menu closes when this widget is destroyed."
+items = "The items: `MenuItem` objects, dicts of their fields, `(text, command)` tuples, or `\"-\"` for a separator. A submenu can be one level deep."
+
+[PopupMenu.members]
+items = "The items as a list, with `None` for each separator. Setting it replaces them and closes the menu."
+add_separator = "Adds a separator line at the end."
+is_open = "`True` while the menu is shown."
+on_close = "Called with no arguments when the menu closes, after an item was chosen, after Escape or when the program closed it."
+
+[NavItem]
+about = "One entry of a `navigation.Sidebar`. It is a dataclass, so give its fields by name or in order. The `value` is the key the sidebar works with."
+
+[NavItem.options]
+value = "The key of the entry. It is unique in the sidebar and is what `value` and `on_select` give back."
+text = "The caption. Without it the key is the caption."
+icon = "The name of an icon from `tkraft.icons`, such as `home`, or `\"\"` for none."
+badge = "A short text at the right, such as a count. `\"\"` shows nothing. Change it with `Sidebar.set_badge`."
+items = "The entries of a group. A group opens and closes, and it cannot be chosen itself. Its entries can be one level deep only."
+enabled = "`False` shows the entry dimmed, and the user cannot choose it."
+
+[NavItem.members]
+caption = "The text shown: `text`, or the key when `text` is empty. Read only."
+
+[MenuItem]
+about = "One item of a `navigation.PopupMenu`. It is a dataclass, so give its fields by name or in order."
+
+[MenuItem.options]
+text = "The text of the item."
+command = "Called with no arguments when the user chooses the item, after the menu has closed. `None` means the item does nothing."
+icon = "The name of an icon from `tkraft.icons`, or `\"\"` for none."
+shortcut = "A text shown at the right, such as `Ctrl+O`. It does not bind the key."
+checked = "`True` or `False` shows a check mark. A Tk variable does too, and choosing the item sets it to the opposite. A plain value is not changed by a choice."
+enabled = "`False` shows the item dimmed, and it cannot be chosen."
+items = "The items of a submenu, given in the same form as the items of the menu. The submenu opens when the pointer rests on the item, or with Right. It can be one level deep only."
+danger = "`True` draws the item in the danger colour, for an action that deletes something or cannot be undone."
+
+[MenuItem.members]
+on = "`True` when the item is checked, from `checked` or from its variable."
+
+[Command]
+about = "One command of a `navigation.CommandPalette`. It is a dataclass, so give its fields by name or in order."
+
+[Command.options]
+name = "The text the user searches for and sees in the list."
+callback = "The function to run with no arguments. It is called after the palette has closed."
+icon = "The name of an icon from `tkraft.icons`, or `\"\"` for none."
+shortcut = "A text shown at the right of the command, such as `Ctrl+S`. It does not bind the key."
+group = "The heading the command is listed under. Commands with the same group are listed together. `\"\"` lists the command with no heading."

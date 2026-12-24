@@ -1,0 +1,80 @@
+[DataGrid]
+guide = """
+Use a `grid.DataGrid` for a table of many rows that the user sorts, filters and edits, such as orders or log lines. The grid draws only the rows on screen, so a long table shows as quickly as a short one. For rows nested in a tree, use `treetable.TreeTable`. For one list of names, `listview.ListView` fits better.
+
+Give the grid its `columns` and `rows`, or give it a `model` of rows. A column is a key, or a dict with the fields of `model.Column`, such as `key`, `heading` and `type`. A row is a dict by key, an object, or a tuple in the order of `columns`. `footer` adds totals under the rows, for example `{"key": "total", "function": "sum", "label": "Sum"}`.
+
+A row is named by its position in `grid.view`, which counts the rows that the filters keep, in their current order. Read the choice with `value` (or `selection`), the list of positions. `selected_rows` gives the model's rows for those positions, and `cursor` gives the row with the focus. `on_select(rows)` is called when the selection changes. `on_activate(row)` is called on a double click on a cell that cannot be edited, or on Enter when the grid is not editable. `on_sort(key, descending)` is called when the sort changes.
+
+A click on a heading sorts the rows: ascending, then descending, then the order of the model. With `filter_row`, a box under each heading keeps only the rows whose column contains the typed text. With `editable`, a double click, F2 or Enter edits a cell. Tab goes to the next cell, and Escape cancels the edit. A check box column toggles with a click or with Space. `on_validate(row, key, value)` can refuse a value, and `on_edit(row, key, value)` is called after it is stored. Ctrl+C copies the rows. A right click on a heading opens a menu to sort, group, freeze, move, fit and hide columns.
+
+A row position changes when the rows are sorted or filtered. If you need a row later, keep the model's row, not its position. A filter that hides a selected row takes it out of the selection. Setting `value` to a position that is not in the grid raises `ValueError`.
+"""
+sample = """
+from tkraft.grid import DataGrid
+
+orders = [
+    {"customer": "Ana Costa", "city": "Lisbon", "items": 3, "total": 84.5},
+    {"customer": "Ben Hart", "city": "Dublin", "items": 1, "total": 19.0},
+    {"customer": "Chen Wei", "city": "Oslo", "items": 5, "total": 212.0},
+    {"customer": "Dara Okafor", "city": "Nairobi", "items": 2, "total": 45.25},
+]
+table = DataGrid(
+    root,
+    columns=[
+        {"key": "customer", "heading": "Customer"},
+        {"key": "city", "heading": "City"},
+        {"key": "items", "heading": "Items", "type": "int"},
+        {"key": "total", "heading": "Total", "type": "float", "format": ",.2f"},
+    ],
+    rows=orders,
+    filter_row=True,
+    footer=[{"key": "total", "function": "sum", "label": "Sum"}],
+)
+table.pack(padx=20, pady=20, fill="both", expand=True)
+
+
+def picked(rows: list[int]) -> None:
+    print("Picked:", [row["customer"] for row in table.selected_rows])
+
+
+table.on_select = picked
+table.value = [2]
+print(table.value, table.row_count)
+"""
+
+[DataGrid.options]
+columns = "The columns, each a key or a dict with the fields of `model.Column`, such as `key`, `heading`, `type`, `format`, `width`, `editable` and `sortable`. Used only when `model` is not given."
+rows = "The rows at the start, as dicts by key, objects, or tuples in the order of `columns`. Used only when `model` is not given."
+model = "The rows to show, as a `model.Model`, or as a list of rows that becomes a table model. When it is given, `columns` and `rows` are not used."
+sortable = "`True` lets a click on a heading sort the rows."
+filter_row = "`True` puts a box under each heading. The rows that contain the typed text in that column are kept."
+editable = "`True` lets the user edit the cells of the columns that allow it. A check box column toggles with a click or with Space."
+selectmode = "`browse` chooses one row, `extended` lets Ctrl and Shift choose more, and `none` chooses nothing. Any other value raises `ValueError`."
+first_weekday = "The first day of the week in a date editor: 0 for Monday up to 6 for Sunday."
+state = "`normal` or `disabled`. A disabled grid shows its rows but ignores clicks and keys. Any other value counts as `normal`."
+footer = "Totals under the rows, as dicts with `key`, `function` (`sum`, `count`, `avg`, `min` or `max`) and `label`. A column can have one total."
+zebra = "`True` shades every other row."
+empty_text = "The text shown when there are no rows. A filter that keeps no rows shows \"No matching rows\" instead."
+outlined = "`True` draws an edge around the grid."
+frozen = "How many columns stay in sight at the left while the others scroll sideways: a number, the key of the last such column, or a list of keys, which are moved to the left first. Zero freezes none."
+column_menu = "`True` opens a menu on a right click on a heading. Alt+Down, the Menu key and Shift+F10 open it from the keyboard."
+movable_columns = "`True` lets the user drag a heading to another place."
+options = "`background` sets the colour behind the grid. `foreground` and `font` are ignored. Any other option raises `TypeError`."
+
+[DataGrid.members]
+model = "The model the grid shows, or `None`. Setting it replaces the rows and the columns and clears the selection."
+clear_filters = "Removes every filter, including the text in the filter boxes."
+footer = "A copy of the footer totals. Setting it replaces them."
+sort = "Sorts the rows by the column `key`, descending when `descending` is true. `None` returns to the order of the model. Calls `on_sort`."
+view_index_of = "The position in the grid of the model's row `source_index`, or `None` when a filter hides that row."
+row_count = "The number of rows that show, after the filters. Read only."
+cursor = "The position of the row with the focus, or -1 when there is none. Read only."
+clear_selection = "Removes the selection and calls `on_select` when there was one."
+value = "The positions of the selected rows. Setting it selects exactly these rows, and a position that is not in the grid raises `ValueError`. In `browse` mode only the lowest position stays selected."
+editor = "The cell editor that is open, or `None`. Read only."
+on_select = "Called with the list of selected row positions when the selection changes."
+on_activate = "Called with the row position when the user double-clicks a cell that cannot be edited, or presses Enter in a grid that is not editable."
+on_sort = "Called with the column key (or `None`) and whether it is descending, after the sort changes by a click or by `sort`."
+on_edit = "Called with the row position, the column key and the new value after a value is stored."
+on_validate = "Called with the row position, the column key and the new value before it is stored. Return a text to refuse it with that message, `False` to refuse it, or nothing to accept it."

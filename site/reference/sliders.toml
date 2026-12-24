@@ -1,0 +1,112 @@
+[RangeSlider]
+guide = """
+Use a range slider to pick two numbers that form one span, such as a price band with a low and a high end. For one number, use `slider.Slider`. The two handles never cross: the low handle stops at the high one, and the high handle stops at the low one.
+
+`value` is a pair `(low, high)`. Read it, or set it with a pair. `low` and `high` give each end. `on_change(value)` receives the pair. A click on the track moves the handle that is nearer. When both handles stand on the same spot, the first movement decides which one moves.
+
+The keys move the active handle, which is the one that `active` names. The arrows move it by one step, Page Up and Page Down by ten steps, and Home and End as far as it can go. Space makes the other handle the active one.
+"""
+sample = """
+from tkraft.sliders import RangeSlider
+
+prices = RangeSlider(root, minimum=0, maximum=500, low=50, high=250, step=10)
+prices.pack(padx=20, pady=20, fill="x")
+
+def band_changed(pair):
+    low, high = pair
+    print(f"from {low} to {high}")
+
+prices.on_change = band_changed
+prices.value = (120, 300)
+print(prices.low, prices.high)
+
+try:
+    prices.value = (400, 200)
+except ValueError as error:
+    print(error)
+"""
+
+[RangeSlider.options]
+minimum = "The lowest value of the range. Both handles stay within it."
+maximum = "The highest value of the range. Both handles stay within it."
+low = "The start of the low handle. It must not be above `high`."
+high = "The start of the high handle. It must not be below `low`."
+step = "The size of one key move, and the grid that the handles snap to."
+orient = "`horizontal` (the default) or `vertical`. A vertical range slider has `minimum` at the bottom."
+state = "`normal` or `disabled`. A disabled range slider ignores the mouse and the keys. Setting `value` still works."
+options = "Other options of a Tk canvas, such as `width`."
+
+[RangeSlider.members]
+minimum = "The lowest value the control allows, as an `int` when the range is whole."
+maximum = "The highest value the control allows, as an `int` when the range is whole."
+low = "The value of the low handle. Change it with `value`."
+high = "The value of the high handle. Change it with `value`."
+value = "The pair `(low, high)`. Setting it moves both handles. It raises `ValueError` for a pair that is not two numbers, a value outside the range, or a low value above the high one. `on_change` runs only when a value really changes."
+
+[Dial]
+guide = """
+Use a dial for a setting that the user turns, such as a volume knob or a pan control. The place on the dial matters more than an exact figure. For a number that the user reads as a bar, use `slider.Slider`.
+
+Drag round the knob with the mouse, turn the wheel, or use the keys. The arc covers 270 degrees, and the gap is at the bottom. A pointer in the gap at the bottom sets the value to the nearer end of the arc. The number in the middle is `value`, which is shown when `show_value` is set and the knob is large enough to hold it.
+
+Read and set `value` as with the other controls. The value snaps to `step`. `on_change(value)` runs after every change. The keys are the arrows, which move one step, Page Up and Page Down, which move ten steps, and Home and End, which go to the ends.
+"""
+sample = """
+from tkraft.sliders import Dial
+
+volume = Dial(root, minimum=0, maximum=10, value=3, step=0.5)
+volume.pack(padx=20, pady=20)
+
+def turned(level):
+    print("volume is", level)
+
+volume.on_change = turned
+volume.value = 7.5
+print(volume.value)
+"""
+
+[Dial.options]
+minimum = "The value at the start of the arc, at the lower left of the knob. It must be below `maximum`."
+maximum = "The value at the end of the arc, at the lower right of the knob."
+value = "The start value. The default is `0`, which must lie between `minimum` and `maximum`, so set it when `minimum` is above 0."
+step = "The size of one move. The mouse, the wheel and the keys all snap to it."
+show_value = "`True` (the default) writes the value in the middle of the knob, when the knob is large enough. A fraction is written in short form, such as `0.5`."
+state = "`normal` or `disabled`. A disabled dial ignores the mouse, the wheel and the keys. Setting `value` still works."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Dial.members]
+minimum = "The lowest value the control allows, as an `int` when the range is whole."
+maximum = "The highest value the control allows, as an `int` when the range is whole."
+value = "The current value. Setting it snaps the value to `step`. A value outside the range raises `ValueError`. `on_change` runs only when the snapped value differs from the old one."
+
+[Rating]
+guide = """
+Use a rating for a score that the user gives with stars, such as the stars of a product review. For a number on a continuous scale, use `slider.Slider`. `value` is the number of stars, from 0 up to `maximum`. With `allow_half` set, a half star is a valid value too.
+
+Click a star to choose the count of stars up to it. Clicking the star that is already the value sets the rating to 0. Moving the pointer over the stars shows a preview, and leaving them shows the real value again. With `allow_half`, a click on the left half of a star gives the half star.
+
+The keys are Left and Right, which move by one star or by half a star, Home, which clears the rating, End, which gives all the stars, and a digit, which gives that many stars. A digit above `maximum` does nothing. `on_change(value)` runs after every change.
+"""
+sample = """
+from tkraft.sliders import Rating
+
+stars = Rating(root, maximum=5, value=3.5, allow_half=True)
+stars.pack(padx=20, pady=20)
+
+def rated(score):
+    print("score:", score)
+
+stars.on_change = rated
+stars.value = 4
+print(stars.value)
+"""
+
+[Rating.options]
+maximum = "The number of stars, from 1 to 20."
+value = "The number of stars chosen, from 0 to `maximum`. It must be a whole number, or a multiple of 0.5 when `allow_half` is set. Other values raise `ValueError`."
+allow_half = "`True` lets the user choose half stars. The value may then end in .5."
+state = "`normal` or `disabled`. A disabled rating shows faded stars and ignores the mouse and the keys. Setting `value` still works."
+options = "Other options of a Tk canvas, such as `width`."
+
+[Rating.members]
+value = "The number of stars chosen. A whole number comes back as an `int`, and a half star as a `float`. Setting it checks the range and the halves, redraws the stars and calls `on_change` when the value changes."

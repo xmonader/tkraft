@@ -1,0 +1,32 @@
+[Document]
+guide = """
+Use `Document` to make a report, a list or an invoice that runs over several pages, with headings, paragraphs, bullet and numbered lists, tables, pictures and rules. The same document can be shown in `printing.PrintPreview`, sent to a printer with `printing.PrintDialog`, or written to a PDF file with `save(path)`. To place each thing at an exact position on a page, draw with `pdf.Pdf` instead.
+
+Make the document, then add its blocks in order. Each method adds one block and returns the document, so the calls can be chained. The text of a block is a string, or a list of runs. A run is a string, or a dictionary with `text` and any of `bold`, `italic`, `underline`, `colour`, `size` and `link`. `Document.from_markdown(text)` and `Document.from_text(text)` make a document from text, and `Document.from_model(source)` makes one from a `model.Model`, a list of dictionaries or a `DataGrid`, as it shows.
+
+The pages are placed when the document is shown, saved or printed, and the result is kept until the document changes. `layout()` gives the pages, `to_bytes()` gives the PDF as bytes, and `save(target)` writes the file to a path or an open binary file. A file that exists is replaced only when the new one is complete. A page ends where the content no longer fits, and `page_break()` ends it at once. Text runs from left to right only, so Arabic, Hebrew and other scripts that need shaping are not supported.
+"""
+sample = """
+from tkraft import print_layout
+
+report = print_layout.Document(title="Sales in March", footer="{page} / {pages}")
+report.heading("Sales in March")
+report.paragraph(["The north sold ", {"text": "1 204 units", "bold": True}, ", more than ever."])
+report.bullets(["Prices went up on the 12th", "Two new shops"])
+report.table(["Shop", {"title": "Units", "align": "right"}], [["Cairo", 804], ["Giza", 400]])
+report.save("sales-march.pdf")
+print(len(report.layout().pages))
+"""
+parts = []
+
+[Document.options]
+title = "The title of the document. It goes into the information of the PDF, and it fills in `{title}` in a header or footer."
+paper = "A name from `pdf.PAGE_SIZES`: `A3`, `A4`, `A5`, `Letter` or `Legal`, in any capitals. Or a width and a height in points, as a list of two numbers. Another name raises `ValueError`."
+landscape = "`True` turns the page on its side, so that it is wider than it is high."
+margins = "One length in points for all four sides, or four lengths for the left, top, right and bottom sides. Each one is 0 or more, and the text must have at least 72 points (an inch) of room in both directions. Otherwise the function raises `ValueError`."
+family = "The font family of the text. The standard names, such as `Helvetica`, need no installed font. The name of an installed TrueType font uses that font."
+size = "The size of the text in points, from 1 to 1000."
+header = "The header: one text, or three texts for the left, middle and right parts. `{page}`, `{pages}`, `{title}` and `{date}` are filled in. The header is empty by default."
+footer = "The footer, given in the same way as `header`. By default it shows the page number and the number of pages, as in `2 / 5`."
+author = "The name of the author, written into the information of the PDF."
+date = "The text that `{date}` shows in a header or footer. An empty text means today's date, written as `YYYY-MM-DD`."
