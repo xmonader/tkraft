@@ -795,3 +795,207 @@ def test_the_line_has_the_colour_of_the_focus_and_follows_a_change_of_style(wind
     assert head.cget("background") == head.backdrop()
     let_go(head)
     assert docs.windows == []
+
+
+# -- defects found in review --------------------------------------------------------------------------------------------
+
+
+def second_window() -> tuple[tk.Tk, tk.Toplevel, DocumentTabs, list[Any]]:
+    """An application of its own, which a test may close, with the tabs in its second window."""
+    root = tk.Tk()
+    second = tk.Toplevel(root)
+    second.geometry("500x400+10+10")
+    docs, pages = tabs(second)
+    return root, second, docs, pages
+
+
+def test_closing_the_application_asks_the_torn_off_documents_of_a_second_window() -> None:
+    root, _, docs, pages = second_window()
+    answers = [False, True]
+    asked: list[Any] = []
+    docs.on_close = lambda page: (asked.append(page), answers.pop(0))[1]
+    pages[0].editor.insert("1.0", "unsaved")
+    docs.detach(pages[0])
+    settle(root)
+    press_close(root)
+    assert asked == [pages[0]], "asked before anything goes"
+    assert is_window(pages[0]) and pages[0].editor.get("1.0", "end-1c") == "unsaved"
+    press_close(root)
+    assert asked == [pages[0]] * 2 and not look.alive(root)
+
+
+def test_a_window_further_down_is_asked_through_every_window_above_it() -> None:
+    root, second, docs, pages = second_window()
+    third = tk.Toplevel(tk.Frame(second))
+    deep, inner = tabs(third)
+    asked: list[Any] = []
+    docs.on_close = deep.on_close = lambda page: (asked.append(page), page is not inner[0])[1]
+    docs.detach(pages[0])
+    deep.detach(inner[0])
+    for window, expected in ((third, [inner[0]]), (second, [pages[0], inner[0]]), (root, [pages[0], inner[0]])):
+        asked.clear()
+        press_close(window)
+        assert asked == expected and is_window(inner[0]) and is_window(pages[0])
+    root.destroy()
+
+
+def test_a_program_whose_first_window_closes_the_second_does_not_ask_twice() -> None:
+    root, second, docs, pages = second_window()
+    asked: list[Any] = []
+    docs.on_close = lambda page: asked.append(page)
+
+    def leave() -> None:
+        press_close(second)
+        if docs not in root.__dict__["_tkraft_document_tabs"]:
+            root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", leave)
+    docs.detach(pages[0])
+    press_close(root)
+    assert asked == [pages[0]] and not look.alive(root)
+
+
+@pytest.mark.parametrize("callback", ["on_detached", "on_changed"])
+def test_an_error_in_a_callback_of_the_program_is_reported_when_the_user_tears_off(window: tk.Tk, callback: str) -> None:
+    docs, pages = tabs(window)
+    errors: list[str] = []
+    window.report_callback_exception = lambda _kind, error, _trace: errors.append(str(error))  # type: ignore[method-assign]
+
+    def fail(*_args: Any) -> None:
+        raise ValueError("bug in the program")
+
+    held = label(docs, pages[2])
+    pull(held, outside(docs))
+    setattr(docs, callback, fail)
+    let_go(held)
+    assert errors == ["bug in the program"] and is_window(pages[2])
+
+
+@pytest.mark.parametrize(("out", "back"), [((1, 2), (1, 2)), ((1, 2), (2, 1)), ((2, 1), (1, 2)), ((2, 1), (2, 1)),
+                                           ((0, 1, 2, 3, 4), (3, 0, 4, 2, 1)), ((3, 4), (3, 4)), ((1, 0, 2), (2, 1, 0))])
+def test_neighbours_return_to_their_old_order(window: tk.Tk, out: tuple[int, ...], back: tuple[int, ...]) -> None:
+    docs, pages = tabs(window, count=5)
+    for number in out:
+        docs.detach(pages[number])
+    for number in back:
+        docs.attach(pages[number])
+    assert [pages.index(page) for page in docs.pages] == [0, 1, 2, 3, 4]
+
+
+def test_a_window_returns_beside_its_neighbours_when_the_strip_has_changed(window: tk.Tk) -> None:
+    docs, pages = tabs(window, count=5)
+    docs.detach(pages[2])
+    docs.move(pages[4], 0)
+    docs.close(pages[1])
+    docs.attach(pages[2])
+    assert docs.pages == [pages[4], pages[0], pages[2], pages[3]]
+
+
+@pytest.mark.parametrize("where", ["strip", "window"])
+def test_a_document_is_not_asked_about_again_while_its_question_is_open(window: tk.Tk, where: str) -> None:
+    docs, pages = tabs(window)
+    asked: list[Any] = []
+    answers = [False, True]
+
+    def ask(page: tk.Widget) -> bool:
+        asked.append(page)
+        if len(asked) == 1:
+            assert docs.close(page) is False
+            if where == "window":
+                press_close(page)
+        return answers.pop(0) if answers else False
+
+    docs.on_close = ask
+    if where == "window":
+        docs.detach(pages[2])
+    assert docs.close(pages[2]) is False
+    assert len(asked) == 1 and pages[2].winfo_exists()
+    assert docs.close(pages[2]) is True, "the next request asks as ever"
+    assert len(asked) == 2 and not pages[2].winfo_exists()
+
+
+def test_the_close_button_is_ignored_while_the_programs_own_quit_asks(window: tk.Tk) -> None:
+    main = tk.Toplevel(window)
+    docs, pages = tabs(main)
+    asked: list[Any] = []
+
+    def ask(page: tk.Widget) -> bool:
+        asked.append(page)
+        if page is pages[1] and len(asked) < 5:
+            press_close(main)
+        return page is pages[0]
+
+    docs.on_close = ask
+    docs.detach(pages[0])
+    docs.detach(pages[1])
+    assert docs.may_close_windows() is False
+    assert asked == [pages[0], pages[1]] and main.winfo_exists()
+
+
+def test_an_error_in_on_close_does_not_block_the_next_question(window: tk.Tk) -> None:
+    docs, pages = tabs(window)
+    docs.on_close = lambda _page: 1 // 0
+    with pytest.raises(ZeroDivisionError):
+        docs.close(pages[0])
+    docs.on_close = None
+    assert docs.close(pages[0]) is True
+    docs.on_close = lambda _page: 1 // 0
+    with pytest.raises(ZeroDivisionError):
+        docs.close(pages[1])
+    docs.on_close = lambda _page: True
+    assert docs.close(pages[1]) is True
+
+
+def test_a_document_that_the_program_destroys_in_the_strip_leaves_the_books(window: tk.Tk) -> None:
+    docs, pages = tabs(window)
+    seen: list[Any] = []
+    docs.on_changed = lambda _docs, page: seen.append(page)
+    pages[2].destroy()
+    assert docs.pages == docs.documents == pages[:2] and list(docs._tabs) == pages[:2]
+    settle(window)
+    assert docs.current is pages[1] and pages[1].winfo_ismapped() and seen == [pages[1]], "a neighbour, as after close"
+    docs.select(pages[0])
+    pages[1].destroy()
+    settle(window)
+    assert docs.current is pages[0] and seen == [pages[1], pages[0]], "one that was not selected changes nothing"
+    pages[0].destroy()
+    settle(window)
+    assert docs.current is None and docs.documents == [] and seen[-1] is None
+    assert docs.open_document(text_page, "New") is docs.current
+
+
+@pytest.mark.parametrize("group", ["", "editors"])
+def test_the_end_of_the_tabs_is_no_change_of_document(window: tk.Tk, group: str) -> None:
+    docs, _ = tabs(window, group=group)
+    seen: list[Any] = []
+    docs.on_changed = lambda _docs, page: seen.append(page)
+    docs.destroy()
+    settle(window)
+    main = tk.Toplevel(window)
+    docs, _ = tabs(main, group=group)
+    docs.on_changed = lambda _docs, page: seen.append(page)
+    window.tk.call("destroy", main)
+    settle(window)
+    assert seen == []
+
+
+def test_a_window_has_its_least_size_again_after_a_drag(window: tk.Tk) -> None:
+    docs, pages = tabs(window)
+    docs.detach(pages[2], (300, 350, 300, 200))
+    settle(window)
+    least = window.tk.call("wm", "minsize", pages[2])
+    head = bar(docs, pages[2])
+    pull(head, middle(docs._tabs[pages[0]]), outside(docs))
+    assert window.tk.call("wm", "minsize", pages[2]) != least
+    let_go(head)
+    assert is_window(pages[2]) and window.tk.call("wm", "minsize", pages[2]) == least
+
+
+def test_the_main_window_has_the_keyboard_after_a_window_with_it_closes(window: tk.Tk) -> None:
+    docs, pages = tabs(window)
+    docs.detach(pages[2])
+    pages[2].editor.focus_force()
+    settle(window)
+    docs.close(pages[2])
+    settle(window)
+    assert window.focus_get() is window

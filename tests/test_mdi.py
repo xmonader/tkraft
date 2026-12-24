@@ -640,6 +640,197 @@ def test_tabs_ask_before_they_close_and_take_new_children(root: tk.Tk) -> None:
     assert area.active is new and tabs.current is tabs.pages[1] and new.winfo_ismapped()
 
 
+def tab_label(area: MdiArea, title: str) -> tk.Label:
+    """The label on the tab of a child in the tabbed view."""
+    assert area.tabs is not None
+    found: list[tk.Misc] = [area.tabs.tabs]
+    for widget in found:
+        found.extend(widget.winfo_children())
+    return next(widget for widget in found if isinstance(widget, tk.Label) and str(widget.cget("text")) == title)
+
+
+def pull_tab(label: tk.Label, across: int, down: int, release: bool = True) -> None:
+    """Press on a tab, move the pointer that far in two steps and let go."""
+    x, y, when = label.winfo_rootx() + 5, label.winfo_rooty() + 5, next(CLOCK)
+
+    def at(kind: str, part: int) -> None:
+        left, top = x + across * part // 2, y + down * part // 2
+        label.event_generate(kind, x=left - label.winfo_rootx(), y=top - label.winfo_rooty(), rootx=left, rooty=top, time=when + part)
+        settle(label)
+
+    at("<ButtonPress-1>", 0)
+    at("<B1-Motion>", 1)
+    at("<B1-Motion>", 2)
+    if release:
+        at("<ButtonRelease-1>", 2)
+
+
+def test_a_tab_of_the_area_cannot_be_torn_off(root: tk.Tk) -> None:
+    area = make(root, view="tabs")
+    tabs = area.tabs
+    assert tabs is not None
+    last = area.windows[2]
+    pull_tab(tab_label(area, "Letter 3"), 0, 250)
+    assert tabs.windows == [] and len(tabs.pages) == 3, "the content would stay behind"
+    assert area.active is last and tabs.current is tabs.pages[2] and text_of(last).winfo_viewable()
+
+
+def test_a_menu_entry_follows_a_child_that_took_the_place_of_one_with_its_title(root: tk.Tk) -> None:
+    area = make(root, 0)
+    menu = navigation.PopupMenu(root)
+    area.keep_menu(menu)
+    old = area.add("Untitled")
+    settle(root)
+    old.close()
+    new = area.add("Untitled")
+    settle(root)
+    new.minimise()
+    settle(root)
+    menu.items[0].command()
+    assert new.state == "normal" and area.active is new
+
+
+def test_a_menu_is_left_alone_while_its_list_stays_the_same(root: tk.Tk) -> None:
+    area = make(root, 2)
+    menu = navigation.PopupMenu(root)
+    area.keep_menu(menu)
+    area.cascade()
+    settle(root)
+    before = menu.items
+    area.tile_vertically()
+    settle(root)
+    assert menu.items[0] is before[0], "a new list would close an open menu"
+
+
+@pytest.mark.parametrize("way", ("key", "program"))
+def test_activating_another_child_ends_a_move_by_the_keys(root: tk.Tk, way: str) -> None:
+    area = make(root)
+    _one, _two, three = area.windows
+    key(text_of(three), "<Control-F7>")
+    if way == "key":
+        root.focus_get().event_generate("<Control-Tab>")  # type: ignore[union-attr]
+    else:
+        area.windows[0].activate()
+    settle(root)
+    assert area.active is area.windows[0]
+    assert root.focus_get() is text_of(area.windows[0])
+    before = [child.bounds for child in area.windows]
+    root.focus_get().event_generate("<Right>")  # type: ignore[union-attr]
+    settle(root)
+    assert [child.bounds for child in area.windows] == before
+
+
+@pytest.mark.parametrize("command", ("cascade", "tile_horizontally", "tile_vertically"))
+def test_arranging_during_a_move_by_the_keys_gives_the_keyboard_back(root: tk.Tk, command: str) -> None:
+    area = make(root, 2)
+    child = area.windows[1]
+    key(text_of(child), "<Control-F7>")
+    getattr(area, command)()
+    settle(root)
+    assert root.focus_get() is text_of(child) and not child.titlebar.find_withtag("ring")
+
+
+def test_buttons_made_for_a_disabled_area_do_nothing(root: tk.Tk) -> None:
+    row = tk.Frame(root)
+    row.pack(fill="x")
+    area = make(root, 1, state="disabled")
+    buttons = MdiButtons(row, area)
+    buttons.pack(side="right")
+    area.windows[0].maximise()
+    settle(root)
+    left, top, right, bottom = buttons.spots["close"]
+    for kind in ("<Motion>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+        buttons.event_generate(kind, x=(left + right) // 2, y=(top + bottom) // 2)
+    settle(root)
+    assert len(area.windows) == 1 and not buttons.enabled
+    area.configure(state="normal")
+    assert buttons.enabled
+
+
+def test_the_tabs_of_a_disabled_area_cannot_be_sorted(root: tk.Tk) -> None:
+    area = make(root, view="tabs", state="disabled")
+    order = area.windows
+    pull_tab(tab_label(area, "Letter 1"), 400, 0)
+    assert area.windows == order
+    area.configure(state="normal")
+    pull_tab(tab_label(area, "Letter 1"), 400, 0)
+    assert area.windows == [*order[1:], order[0]]
+
+
+def test_disabling_the_area_in_the_middle_of_a_tab_drag_puts_the_tabs_back(root: tk.Tk) -> None:
+    area = make(root, view="tabs")
+    order = area.windows
+    label = tab_label(area, "Letter 1")
+    pull_tab(label, 400, 0, release=False)
+    assert area.windows != order
+    area.configure(state="disabled")
+    settle(root)
+    assert area.windows == order
+    label.event_generate("<B1-Motion>", x=500, y=5, rootx=label.winfo_rootx() + 500, rooty=label.winfo_rooty() + 5)
+    settle(root)
+    assert area.windows == order
+
+
+@pytest.mark.parametrize("sequence", ("<Control-F5>", "<Control-F9>", "<Control-F10>"))
+def test_the_state_keys_do_nothing_in_the_tabbed_view(root: tk.Tk, sequence: str) -> None:
+    area = make(root)
+    three = area.windows[2]
+    if sequence == "<Control-F5>":
+        three.maximise()
+    area.view = "tabs"
+    settle(root)
+    state = three.state
+    key(text_of(three), sequence)
+    assert area.active is three and three.state == state
+
+
+def test_a_new_child_leaves_the_keyboard_in_a_dialog_until_that_closes(root: tk.Tk) -> None:
+    area = make(root, 1)
+    first = area.windows[0]
+    dialog = tk.Toplevel(root)
+    entry = tk.Entry(dialog)
+    entry.pack()
+    settle(root)
+    dialog.grab_set()
+    entry.focus_force()
+    settle(root)
+    new = area.add("Loaded", tk.Text)
+    settle(root)
+    assert root.focus_get() is entry and area.active is new
+    dialog.destroy()
+    text_of(first).focus_force()  # the window manager gives the keyboard back to where it was
+    settle(root)
+    assert area.active is new and root.focus_get() is text_of(new)
+
+
+def test_the_keyboard_stays_outside_the_area_when_a_dialog_returns_it_there(root: tk.Tk) -> None:
+    search = tk.Entry(root)
+    search.pack()
+    area = make(root, 1)
+    dialog = tk.Toplevel(root)
+    entry = tk.Entry(dialog)
+    entry.pack()
+    settle(root)
+    entry.focus_force()
+    settle(root)
+    new = area.add("Loaded", tk.Text)
+    settle(root)
+    dialog.destroy()
+    search.focus_force()
+    settle(root)
+    assert area.active is new and root.focus_get() is search
+
+
+def test_disabling_the_area_puts_a_dragged_child_back(root: tk.Tk) -> None:
+    area = make(root, 1)
+    child = area.windows[0]
+    x, y = grip(child)
+    drag(child.titlebar, area, (x, y), (x + 80, y + 80), release=False)
+    area.configure(state="disabled")
+    settle(root)
+    assert child.bounds == (40, 30, 300, 200)
+
+
 # -- disabled and bad input -------------------------------------------------------------------------------------------------
 
 

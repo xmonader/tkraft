@@ -34,7 +34,8 @@ child is maximised.
 
 In the tabbed view ``pages.DocumentTabs`` draws the tabs. Its pages are empty frames: the children stay children of the
 area and are laid over the page, so nothing is built again. States and places are kept for when the windows come back, and
-cascading and tiling do nothing until then.
+cascading and tiling do nothing until then, nor do Ctrl+F5, Ctrl+F9 and
+Ctrl+F10. A tab cannot be torn off.
 
 Events, each a function or None: ``on_activated(child or None)``, ``on_closed(child)`` and ``on_state_changed(child)``. They run
 after the change is complete, and may change the area themselves.
@@ -343,6 +344,8 @@ class MdiButtons(press.Pressable):
         super().__init__(master, **options)
         self._tip = tooltip.Tooltip(self, lambda: "Restore" if self.hot == "maximise" else self.hot.capitalize())
         area._merged.append(self)
+        if not area.enabled:
+            self.set_enabled(False)
         for sequence in ("<Map>", "<Unmap>"):
             self.listen(sequence, lambda _event: area._show_later())
         self.listen("<Destroy>", lambda _event: self._leave())
@@ -563,6 +566,19 @@ class _Drag:
     moved: tuple[int, int] = (0, 0)  # by the keys
 
 
+class _AreaTabs(DocumentTabs):
+    """The tabs of the tabbed view. A page is an empty frame under a child, so a tab cannot leave the strip: the content
+    would stay behind. While the area is disabled a press on a tab does nothing, which keeps the tabs in their order."""
+
+    def __init__(self, area: MdiArea, **options: Any) -> None:
+        super().__init__(area, tear_off=False, **options)
+        self.area = area
+
+    def _press(self, event: tk.Event, page: tk.Widget) -> None:
+        if self.area.enabled:
+            super()._press(event, page)
+
+
 # -- the area ------------------------------------------------------------------------------------------------------------------
 
 
@@ -594,10 +610,11 @@ class MdiArea(look.StateOption, tk.Frame):
         self._drag: _Drag | None = None
         self._depth = self._count = 0
         self._ready = self._closing = self._looking = self._refocus = self._showing = self._listing = False
+        self._held = False  # the keyboard is due, but another window of the program has it
         self._waiting: Callable[[], None] | None = None  # an arrangement that needs the real size
         self._merged: list[MdiButtons] = []
         self._menus: list[tuple[Any, list[Any]]] = []
-        self._listed: list[tuple[str, bool]] | None = None  # what those menus show
+        self._listed: list[tuple[MdiChild, str, bool]] | None = None  # what those menus show
         self.menu = PopupMenu(self)
         self.tabs: DocumentTabs | None = None
         self._pages: dict[MdiChild, tk.Frame] = {}
@@ -605,9 +622,9 @@ class MdiArea(look.StateOption, tk.Frame):
         self._top = self.winfo_toplevel()
         keys: dict[str, Callable[[], Any]] = {
             "<Control-Tab>": self.next, "<Control-F6>": self.next, "<Control-Shift-Tab>": self.previous, "<Control-Shift-F6>": self.previous,
-            "<Control-F4>": self._close_by_key, "<Control-F5>": lambda: self._active and self._active.restore(),
+            "<Control-F4>": self._close_by_key, "<Control-F5>": lambda: self._state_by_key(MdiChild.restore),
             "<Control-F7>": lambda: self._start_keys(""), "<Control-F8>": lambda: self._start_keys("se"),
-            "<Control-F9>": lambda: self._active and self._active.minimise(), "<Control-F10>": lambda: self._active and self._active.maximise(),
+            "<Control-F9>": lambda: self._state_by_key(MdiChild.minimise), "<Control-F10>": lambda: self._state_by_key(MdiChild.maximise),
             "<Alt-minus>": self._menu_by_key}
         if self.tk.call("tk", "windowingsystem") == "x11":
             keys["<Control-ISO_Left_Tab>"] = self.previous  # what X11 calls Tab with Shift
@@ -680,6 +697,8 @@ class MdiArea(look.StateOption, tk.Frame):
         """Raise a child, light its title and give it the keyboard. When the one before was maximised this one is now."""
         self._check(child)
         with self._changing():
+            if self._drag is not None and self._drag.keys and self._drag.child is not child:
+                self._end_drag()  # the arrow keys would go on to move the one before
             before = self._active
             if before is not None and before is not child and before._state == "maximised":
                 before._state = "normal"
@@ -793,8 +812,9 @@ class MdiArea(look.StateOption, tk.Frame):
                 yield
             finally:
                 if page is not None and self.tabs is not None and page in self.tabs.pages:
+                    # Not tabs.close: that refuses while the close of this tab is what brought us here.
                     with self._quiet_tabs():
-                        self.tabs.close(page)
+                        page.destroy()
 
     # -- a change, from the books to the screen to the program ------------------------------------------------------------------
 
@@ -1001,7 +1021,7 @@ class MdiArea(look.StateOption, tk.Frame):
             return []
         if self.tabs is not None:
             return []
-        self._drag = None
+        self._end_drag()
         shown = [child for child in self._windows if child._state != "minimised"]
         for child in shown:
             child._state = "normal"
@@ -1108,6 +1128,12 @@ class MdiArea(look.StateOption, tk.Frame):
             top = max(0, min(top + down, bottom - least[1], room[1] - title.tall - look.px(self, EDGE)))
         return left, top, right - left, bottom - top
 
+    def _end_drag(self) -> None:
+        """End a drag. The child stays where it is now."""
+        drag, self._drag = self._drag, None
+        if drag is not None:
+            self._drag_ended(drag)
+
     def _release(self) -> None:
         if self._drag is not None and not self._drag.keys:
             self._drag = None
@@ -1148,6 +1174,11 @@ class MdiArea(look.StateOption, tk.Frame):
         if self._active is not None and self._active.closable:
             self._active.close()
 
+    def _state_by_key(self, change: Callable[[MdiChild], None]) -> None:
+        """Change the state of the active child. A tab shows no state, so the keys leave it alone there."""
+        if self._active is not None and self.tabs is None:
+            change(self._active)
+
     def _start_keys(self, way: str) -> None:
         """Hand the active child to the arrow keys: its place, or with ``se`` its size."""
         child = self._active
@@ -1176,8 +1207,7 @@ class MdiArea(look.StateOption, tk.Frame):
         """Enter ends a move by the keys, and opens a strip."""
         drag = self._drag
         if drag is not None and self._by_keys(child):
-            self._drag = None
-            self._drag_ended(drag)
+            self._end_drag()
         elif child._state == "minimised" and self.enabled:
             child.restore()
         else:
@@ -1216,6 +1246,8 @@ class MdiArea(look.StateOption, tk.Frame):
             return
         if self._refocus and not self.winfo_viewable():
             return  # no widget takes the keyboard before it is on the screen: see _seen_first
+        if self._refocus and self._focus_elsewhere():
+            return
         active, due, self._refocus = self._active, self._refocus, False
         if due and active is not None:
             hidden = active._state == "minimised" and self.tabs is None
@@ -1229,6 +1261,20 @@ class MdiArea(look.StateOption, tk.Frame):
             self._last[owner] = path
         if not due and owner is not None and owner is not active and self.enabled:
             self.activate(owner)
+
+    def _focus_elsewhere(self) -> bool:
+        """Whether a dialog or another window of the program has the keyboard that is due here. It is not taken from there:
+        it is given when it comes back to the area, and left alone when it comes back to something beside the area."""
+        path = self._focus_path("-displayof")
+        if not path:
+            return False
+        if str(self.tk.call("winfo", "toplevel", path)) != str(self._top):
+            self._held = True
+            return True
+        if self._held and path != str(self._top) and self._owner(path) is None and not _inside(path, self):
+            self._refocus = False
+        self._held = False
+        return False
 
     def _seen_first(self, _event: tk.Event) -> None:
         """The area came on the screen: what waited for that is done now."""
@@ -1276,7 +1322,7 @@ class MdiArea(look.StateOption, tk.Frame):
 
     def _list(self) -> None:
         self._listing = False
-        shown = [(child._title, child is self._active) for child in self.windows]
+        shown = [(child, child._title, child is self._active) for child in self.windows]
         if shown == self._listed:
             return  # a new list would close a menu that is open
         self._listed = shown
@@ -1332,7 +1378,7 @@ class MdiArea(look.StateOption, tk.Frame):
         with self._changing():
             if view == "tabs":
                 palette = look.colours(self)
-                self.tabs = DocumentTabs(self, background=palette["window"])
+                self.tabs = _AreaTabs(self, background=palette["window"])
                 self.tabs.on_changed, self.tabs.on_close = self._tab_chosen, self._tab_closes
                 self.tabs.place(x=0, y=0, relwidth=1, relheight=1)
                 tk.Misc.lower(self.tabs)
@@ -1379,7 +1425,7 @@ class MdiArea(look.StateOption, tk.Frame):
     def _tab_closes(self, page: tk.Widget) -> bool:
         """The cross of a tab. The child takes its tab along when it closes, so the tabs have nothing left to do."""
         child = self._child_of(page)
-        if self._syncing or child is None:
+        if child is None:
             return True
         if self.enabled:
             child.close()
@@ -1396,6 +1442,8 @@ class MdiArea(look.StateOption, tk.Frame):
     def _apply_enabled(self) -> None:
         if not self.enabled:
             self._cancel_drag()
+            if self.tabs is not None:
+                self.tabs._cancel_drag()
         for child in self._windows:
             child.titlebar.set_enabled(self.enabled)
             child.backing.configure(cursor="")

@@ -33,11 +33,12 @@ strip and ``on_attached(tabs, page)`` when it has come into one; a tab dragged f
 
 Who owns what: the tabs a document was last in own its title, its mark and its question ``on_close``, also while it is a
 window. ``pages`` holds the documents in the strip, ``windows`` those outside, ``documents`` both. Each floating document has a
-``_Window``, the drag in progress is one ``_Drag`` in the tabs it started from, and the main window has one ``_CloseGuard``.
+``_Window``, the drag in progress is one ``_Drag`` in the tabs it started from, and the main window has one ``_CloseGuard``, as has
+every window above it.
 
 The windows go with the main window: they hide while it is minimised, and its close button first asks ``on_close`` about each
-of them; one refusal keeps everything open. The guard wraps the close handler that the main window has when the first
-document leaves. A program that destroys the main window itself, or sets a close handler later, calls ``may_close_windows``.
+of them; one refusal keeps everything open. When the main window was made inside another window, that one asks too, because it
+takes the main window along. The guard wraps the close handler that a window has when the first document leaves. A program that destroys the main window itself, or sets a close handler later, calls ``may_close_windows``.
 
 How it works, and its limits. The document is the same widget all the time: ``wm manage`` turns its frame into a window, as in
 ``docking``, which also supplies the correction of the binding tags that keeps the program's shortcuts working. Hence:
@@ -373,6 +374,7 @@ class _Document:
     text: str
     closable: bool
     modified: bool = False
+    asking: bool = False  # its on_close is running
     place: docking.Box | None = None  # of its window, the last time
     bindings: list[tuple[str, str]] = field(default_factory=list)
 
@@ -444,10 +446,12 @@ class _WindowBar(ctl.Control):
 class _Window(tk.Wm):
     """The window of one document. The document's own frame is the window; this holds what comes and goes with it."""
 
-    def __init__(self, tabs: DocumentTabs, page: tk.Widget, place: docking.Box, index: int) -> None:
+    def __init__(self, tabs: DocumentTabs, page: tk.Widget, place: docking.Box, order: list[tk.Widget]) -> None:
         """A ``TclError``, with nothing changed, when Tk cannot make this widget a window."""
         self.tk, self._w = page.tk, str(page)
-        self.tabs, self.page, self.index = tabs, page, index  # index: its place in the strip
+        self.tabs, self.page = tabs, page
+        self.index = index = order.index(page)
+        self.before, self.after = set(order[:index]), set(order[index + 1:])  # the documents left and right of it when it left
         self.main = _main_window(tabs)
         self.tk.call("wm", "manage", page)
         self.wm_withdraw()  # its geometry counts only for a window that is not on the screen yet
@@ -514,6 +518,14 @@ class _Window(tk.Wm):
             return drag.window
         return docking._window_box(self)
 
+    def slot(self, order: list[tk.Widget]) -> int:
+        """The place in ``order`` with the fewest documents on the wrong side: the old one, also when others left or moved.
+        Of equal places the one nearest to its old number."""
+        wrong = [sum(page in self.before for page in order)]
+        for page in order:
+            wrong.append(wrong[-1] + (page in self.after) - (page in self.before))
+        return min(range(len(wrong)), key=lambda place: (wrong[place], abs(place - self.index)))
+
     def bring_forward(self) -> None:
         if self.main.winfo_ismapped():  # else it comes back with the main window
             self.wm_deiconify()
@@ -545,7 +557,8 @@ class _TagOwner:
 
 
 class _CloseGuard:
-    """Asks about the documents in windows of their own when the main window is to close, then lets it do what it did before."""
+    """Asks about the documents in windows of their own when their main window, or a window above that, is to close, then lets
+    the window do what it did before."""
 
     def __init__(self, main: Any) -> None:
         self.main = main
@@ -559,15 +572,19 @@ class _CloseGuard:
             main.__dict__["_tkraft_close_guard"] = cls(main)
 
     def ask(self) -> bool:
-        """Whether every document agrees. The first refusal ends it."""
-        if self.passed:
-            return True  # asked a moment ago, by the close button
-        for tabs in _all_tabs(self.main):
-            for page, window in list(tabs._windows.items()):
-                if window.main is self.main and page in tabs._windows:
-                    window.bring_forward()
-                    if not tabs._may_close(page):
-                        return False
+        """Whether every document that would go with this window agrees. The first refusal ends it."""
+        guards = [above.__dict__.get("_tkraft_close_guard") for above in _windows_up(self.main)]
+        if any(guard is not None and guard.passed for guard in guards):
+            return True  # asked a moment ago, by the close button of this window or of one above it
+        concerned = [(tabs, page, window) for tabs in _all_tabs(self.main) for page, window in tabs._windows.items()
+                     if self.main in _windows_up(window.main)]
+        if any(tabs._documents[page].asking for tabs, page, _window in concerned):
+            return False  # a question is open: do not start again with the first document
+        for tabs, page, window in concerned:
+            if page in tabs._windows:  # an earlier answer may have closed it
+                window.bring_forward()
+                if not tabs._may_close(page):
+                    return False
         return True
 
     def close(self) -> None:
@@ -598,6 +615,14 @@ def _main_window(widget: tk.Misc) -> Any:
     while not isinstance(top, (tk.Tk, tk.Toplevel)):
         top = top.master.winfo_toplevel()  # type: ignore[attr-defined]
     return top
+
+
+def _windows_up(main: tk.Misc) -> list[tk.Misc]:
+    """A main window and those it was made in, up to the root: Tk destroys it together with any of them."""
+    found = [main]
+    while found[-1].master is not None:
+        found.append(_main_window(found[-1].master))
+    return found
 
 
 def _check_place(place: Any) -> docking.Box:
@@ -817,7 +842,17 @@ class DocumentTabs(tk.Frame):
         return True
 
     def _may_close(self, page: tk.Widget) -> bool:
-        return self.on_close is None or self.on_close(page) is not False
+        """Ask ``on_close``. While its question is open, a second request for the same document is refused."""
+        if self.on_close is None:
+            return True
+        document = self._documents[page]
+        if document.asking:
+            return False
+        document.asking = True
+        try:
+            return self.on_close(page) is not False
+        finally:
+            document.asking = False
 
     # -- windows of their own --------------------------------------------------------------
 
@@ -842,13 +877,20 @@ class DocumentTabs(tk.Frame):
         """All documents: those in the strip, then those in windows."""
         return [*self.pages, *self._windows]
 
+    def _order(self) -> list[tk.Widget]:
+        """The documents in the strip, with those in windows where they would return."""
+        order = list(self.pages)
+        for page, window in self._windows.items():
+            order.insert(window.slot(order), page)
+        return order
+
     def can_detach(self, page: tk.Widget) -> bool:
         """Whether Tk can make this document a window: a classic frame, not a ttk one or another widget."""
         return isinstance(page, (tk.Frame, tk.LabelFrame))
 
     def may_close_windows(self) -> bool:
-        """Ask ``on_close`` about every document in a window of this main window, as its close button does. For the program's
-        own Quit; it does not ask twice when the close button has asked already."""
+        """Ask ``on_close`` about every document in a window of this main window, or of one made inside it, as its close button
+        does. For the program's own Quit; it does not ask twice when the close button has asked already."""
         main = _main_window(self)
         _CloseGuard.watch(main)
         guard: _CloseGuard = main.__dict__["_tkraft_close_guard"]
@@ -857,6 +899,13 @@ class DocumentTabs(tk.Frame):
     def detach(self, page: tk.Widget, place: Sequence[int] | None = None) -> None:
         """Give a document a window of its own, at ``place`` (left, top, width, height) or where its window was before.
         One that has a window moves to ``place`` and comes to the front."""
+        path = self._make_window(page, place)
+        if path is not None:
+            self._after_leaving(page, path)
+
+    def _make_window(self, page: tk.Widget, place: Sequence[int] | None) -> str | None:
+        """The part of ``detach`` that can be refused, with a ``ValueError``; it runs no code of the program. Returns the widget
+        with the keyboard before, for ``_after_leaving``, or None for a document that has a window already."""
         box = None if place is None else clamp_window(*_check_place(place), self._screen())
         if page not in self._documents:
             raise ValueError(f"{page} is not a document of these tabs")
@@ -865,21 +914,27 @@ class DocumentTabs(tk.Frame):
             if box is not None:
                 self._windows[page].put(box)
             self._windows[page].bring_forward()
-            return
+            return None
         if not self.can_detach(page):
             raise ValueError(f"{page} cannot become a window: Tk can do that with a tk.Frame or a tk.LabelFrame, not with a {type(page).__name__}")
         self._end_drag()
         document, path = self._documents[page], self._focus_path()
         box = box or document.place or self._first_place()
         try:
-            window = _Window(self, page, box, self.pages.index(page))
+            window = _Window(self, page, box, self._order())
         except tk.TclError as error:
             raise ValueError(f"{page} cannot become a window here: {error}") from error
         document.place = box
         self._windows[page] = window
-        _CloseGuard.watch(window.main)
+        for main in _windows_up(window.main):
+            _CloseGuard.watch(main)
+        return path
+
+    def _after_leaving(self, page: tk.Widget, path: str) -> None:
+        """The strip without the tab, the keyboard, and the callbacks of the program."""
+        main = self._windows[page].main
         self._select_after(*self._take_tab(page))
-        if path and window.main.winfo_ismapped():
+        if path and main.winfo_ismapped():
             self._give_keyboard(page, path)
         if self.on_detached is not None:
             self.on_detached(self, page)
@@ -910,7 +965,7 @@ class DocumentTabs(tk.Frame):
             owner._documents[page].place = owner._windows[page].box() or owner._documents[page].place
             window = owner._windows.pop(page)
             window.leave()
-            index = (window.index if owner is self else len(self.pages)) if index is None else index
+            index = (window.slot(self.pages) if owner is self else len(self.pages)) if index is None else index
         else:
             left = owner._take_tab(page)
             page.place_forget()
@@ -966,12 +1021,17 @@ class DocumentTabs(tk.Frame):
         self.tk.call("focus", "-force", path if docking._inside(path, page) else page)
 
     def _page_gone(self, page: tk.Widget) -> None:
-        """The program destroyed a document that has a window, or its window went with the tabs."""
+        """The program destroyed a document, or it went with the tabs."""
         self._end_drag_of(page)
         window = self._windows.pop(page, None)
         if window is not None:
             window.forget()
-            self._documents.pop(page, None)
+        elif page in self.pages:
+            index, was_current = self._take_tab(page)
+            # Later: when the tabs themselves are on their way out, their pages go first, and that is no change of document.
+            look.later(self, lambda: self._select_after(index, was_current and self.current is None))
+        self._documents.pop(page, None)  # its bindings go with the widget
+        self._ground.parts = [part for part in self._ground.parts if part is not page]
 
     def _gone(self, event: tk.Event) -> None:
         if event.widget is not self:
@@ -1009,9 +1069,12 @@ class DocumentTabs(tk.Frame):
     def _tear(self, page: tk.Widget, place: docking.Box | None = None) -> None:
         """``detach`` for the user: where the platform cannot do it the tab stays, with a sound."""
         try:
-            self.detach(page, place)
+            path = self._make_window(page, place)
         except ValueError:
             self.bell()
+            return
+        if path is not None:  # outside the try: an error in a callback of the program is reported
+            self._after_leaving(page, path)
 
     # -- the keyboard ----------------------------------------------------------------------
 
