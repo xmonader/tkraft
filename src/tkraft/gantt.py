@@ -284,7 +284,9 @@ class _Grab:
 
     id: Any
     part: str  # "move", "start" or "end"
-    x: int
+    x: int  # where the pointer was pressed
+    first: float  # the day at the left edge of the view at the press
+    at: int = 0  # where the pointer was last
     dates: tuple[datetime.date, datetime.date] | None = None  # where the bar would go; None until the pointer has moved
 
 
@@ -322,10 +324,11 @@ class _Board(ctl.Control):
             "Shift-Right": lambda: self._arrow(1, True), "Control-Left": lambda: self.scroll_days(-1), "Control-Right": lambda: self.scroll_days(1),
             "Return": self._open, "KP_Enter": self._open, "space": self._fold_current, "plus": lambda: chart._zoom_by(-1),
             "KP_Add": lambda: chart._zoom_by(-1), "minus": lambda: chart._zoom_by(1), "KP_Subtract": lambda: chart._zoom_by(1),
-            "t": lambda: chart.go_to(today()),
         }
         for keysym, action in keys.items():
             self.listen(f"<{keysym}>", lambda _event, action=action: self._key(action))
+        for keysym in ("t", "T"):  # T is what comes with Shift or Caps Lock
+            self.listen(f"<{keysym}>", self._to_today)
         self.listen("<Escape>", lambda _event: "break" if self.cancel() else None)
 
     # -- where things are
@@ -375,7 +378,7 @@ class _Board(ctl.Control):
 
     def home(self) -> int:
         """Where the view starts when nobody has scrolled: two days before the first task."""
-        starts = [task.start.toordinal() for task in self.chart._tasks.values()]
+        starts = [start.toordinal() for start, _end in self.chart._data.spans.values()]
         return (min(starts) if starts else today().toordinal()) - 2
 
     def first(self) -> float:
@@ -457,6 +460,8 @@ class _Board(ctl.Control):
 
     def scroll_to_day(self, ordinal: float) -> None:
         self.left = max(FIRST_DAY, min(LAST_DAY + 1 - self.view_days(), ordinal))
+        if self.grab is not None and self.grab.dates is not None:  # the days moved under the pointer
+            self._follow(self.grab)
         self.invalidate()
 
     def scroll_days(self, days: float) -> bool:
@@ -573,7 +578,7 @@ class _Board(ctl.Control):
             self.chart._select(key)
             # on_select may have removed the task or destroyed the chart
             if part in ("move", "start", "end") and look.alive(self) and key in self.chart._tasks and self.chart._movable(key):
-                self.grab = _Grab(key, part, event.x)
+                self.grab = _Grab(key, part, event.x, self.first())
                 self.invalidate()
 
     def _dragged(self, event: tk.Event) -> None:
@@ -584,10 +589,16 @@ class _Board(ctl.Control):
         grab = self.grab
         if grab is None or (grab.dates is None and abs(event.x - grab.x) < self.px(4)):
             return
+        grab.at = event.x
+        self._follow(grab)
+        self.invalidate()
+
+    def _follow(self, grab: _Grab) -> None:
+        """The dates of a drag, from the days between the press and the pointer, the scrolling since then included."""
         task = self.chart._tasks[grab.id]
         assert task.end is not None
-        grab.dates = _shifted(task.start, task.end, grab.part, round((event.x - grab.x) / self.day_width))
-        self.invalidate()
+        days = self.first() - grab.first + (grab.at - grab.x) / self.day_width
+        grab.dates = _shifted(task.start, task.end, grab.part, round(days))
 
     def _release(self, event: tk.Event) -> None:
         grab, self.grab, self.divider = self.grab, None, False
@@ -595,7 +606,7 @@ class _Board(ctl.Control):
             self.invalidate()
             if grab.dates is not None:
                 self.chart._apply(grab.id, grab.dates, grab.part)
-        if self.winfo_exists():
+        if look.alive(self):
             self._point(event.x, event.y)
 
     def _double(self, event: tk.Event) -> str:
@@ -627,6 +638,13 @@ class _Board(ctl.Control):
         self.cancel()
         action()
         return "break"
+
+    def _to_today(self, event: tk.Event) -> str | None:
+        # Control+T and Alt+T belong to the application
+        other = 0x4 | 0x20000 | (0 if self.tk.call("tk", "windowingsystem") == "win32" else 0x8)
+        if isinstance(event.state, int) and event.state & other:
+            return None
+        return self._key(lambda: self.chart.go_to(today()))
 
     def _page(self) -> int:
         return max(1, self.view_height() // self.row - 1)
@@ -1046,6 +1064,8 @@ class Gantt(look.StateOption, tk.Frame):
                 self._select(None)
             elif self._current not in self._data.row_of:
                 self._unfold(self._current)
+        if self._current is None and self.variable is not None and str(self.variable.get()):
+            self._from_variable()  # it may name a task that has only now arrived
 
     @property
     def _data(self) -> _Rows:

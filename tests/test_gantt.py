@@ -588,3 +588,120 @@ def test_the_view_starts_at_the_first_task_and_then_stays_put(tk_root: tk.Tk) ->
     chart.add(Task("early", "Early", day(1)))
     chart.update()
     assert chart.first_day == day(5)
+
+
+# -- reviewed defects
+
+
+def test_a_groups_own_dates_do_not_move_the_first_view(tk_root: tk.Tk) -> None:
+    chart = show(tk_root, [Task("p", "P", D(2020, 1, 1)), Task("a", "A", day(7), day(9), parent="p")], date=None)
+    assert chart.first_day == day(5)
+    assert chart.bar_area("a")[0] < chart.board.winfo_width()
+
+
+def test_a_drag_follows_the_view_when_it_scrolls_under_the_pointer(tk_root: tk.Tk) -> None:
+    chart = show(tk_root)
+    x, y = middle(chart, "b")
+    send(chart, "<ButtonPress-1>", x, y)
+    send(chart, "<B1-Motion>", x + 30, y, state=0x100)
+    for _ in range(5):
+        send(chart, "<Shift-Button-5>", x + 30, y)
+    scrolled = (chart.first_day - MONDAY).days
+    assert scrolled > 0
+    words = [chart.board.itemcget(item, "text") for item in items(chart, "ghost") if chart.board.type(item) == "text"]
+    assert words == [f"{11 + scrolled} Dec \u2013 {16 + scrolled} Dec"], "the ghost moved with the view"
+    send(chart, "<B1-Motion>", x + 31, y, state=0x100)
+    send(chart, "<ButtonRelease-1>", x + 31, y)
+    assert dates(chart, "b") == (day(11 + scrolled), day(16 + scrolled))
+
+
+def test_closing_the_application_in_on_change_during_a_drag_is_quiet(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    errors: list[BaseException] = []
+    monkeypatch.setattr(tk_root, "report_callback_exception", lambda _kind, error, _trace: errors.append(error))
+    chart = show(tk_root)
+    chart.on_change = lambda change: tk_root.destroy()
+    x, y = middle(chart, "b")
+    chart.board.event_generate("<ButtonPress-1>", x=round(x), y=round(y))
+    chart.board.event_generate("<B1-Motion>", x=round(x) + 60, y=round(y), state=0x100)
+    chart.board.event_generate("<ButtonRelease-1>", x=round(x) + 60, y=round(y))
+    assert errors == []
+
+
+@pytest.mark.parametrize("add", [False, True])
+def test_the_variable_may_name_a_task_that_arrives_later(tk_root: tk.Tk, add: bool) -> None:
+    variable = tk.StringVar(tk_root, "a")
+    chosen: list[Any] = []
+    chart = show(tk_root, [], variable=variable, on_select=lambda task: chosen.append(task.id))
+    task = Task("a", "A", day(7))
+    if add:
+        chart.add(task)
+    else:
+        chart.set_tasks([task])
+    assert chart.current == "a" and chosen == ["a"] and variable.get() == "a"
+
+
+@pytest.mark.parametrize("keysym", ["t", "T"])
+def test_t_goes_to_today_with_or_without_shift(tk_root: tk.Tk, keysym: str) -> None:
+    chart = show(tk_root, date=D(2027, 3, 1))
+    chart.board.event_generate("<Key>", keysym=keysym)
+    chart.update()
+    assert chart.first_day == TODAY
+
+
+@pytest.mark.parametrize("sequence", ["<Control-t>", "<Alt-t>", "<Control-T>"])
+def test_t_with_control_or_alt_is_left_to_the_application(tk_root: tk.Tk, sequence: str) -> None:
+    chart = show(tk_root, date=D(2027, 3, 1))
+    seen: list[str] = []
+    tk_root.bind(sequence, lambda _event: seen.append(sequence))
+    chart.board.event_generate(sequence)
+    chart.update()
+    assert seen == [sequence] and chart.first_day == D(2027, 3, 1)
+
+
+@pytest.mark.parametrize("change", [lambda chart: chart.set_tasks(plan()), lambda chart: chart.expand("build")], ids=["set_tasks", "expand"])
+def test_a_change_of_the_rows_drops_a_drag(tk_root: tk.Tk, change: Any) -> None:
+    chart = show(tk_root)
+    chart.add(Task("g", "Group", day(1)))
+    chart.add(Task("c", "Child", day(8), parent="g"))
+    chart.collapse("build")
+    drag(chart, middle(chart, "m"), 3, drop=False)
+    assert items(chart, "ghost")
+    change(chart)
+    chart.update()
+    assert items(chart, "ghost") == ()
+    send(chart, "<ButtonRelease-1>", 400, 100)
+    assert dates(chart, "m") == (day(17), day(17))
+
+
+def test_zooming_an_empty_chart_keeps_the_day_at_the_left(tk_root: tk.Tk) -> None:
+    chart = show(tk_root, [], date=None)
+    chart.zoom = "week"
+    chart.set_tasks([Task("a", "A", D(2027, 5, 1))])
+    chart.update()
+    assert chart.first_day == day(7)
+
+
+@pytest.mark.parametrize("tasks", [
+    [Task("m", "M", day(9), milestone=True), Task("b", "B", day(9), day(12), depends=("m",))],
+    [Task("a", "A", day(7), day(9)), Task("m", "M", day(9), milestone=True, depends=("a",))],
+], ids=["task-after", "milestone-after"])
+def test_a_milestone_on_the_shared_day_is_not_late(tk_root: tk.Tk, tasks: list[Task]) -> None:
+    chart = show(tk_root, tasks)
+    assert items(chart, "arrow") and look.colours(chart)["danger"] not in fills(chart, "arrow")
+
+
+def test_the_today_line_moves_at_midnight_and_the_timer_ends_with_the_chart(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gantts, "TICK_MS", 10)
+    chart = show(tk_root)
+
+    def line() -> float:
+        chart.after(60)
+        chart.update()
+        return chart.board.coords(chart.board.find_withtag("today")[0])[0]
+
+    before = line()
+    monkeypatch.setattr(gantts, "today", lambda: day(10))
+    assert line() == before + chart.day_width
+    chart.destroy()
+    tk_root.update_idletasks()
+    assert not tk_root.tk.call("after", "info")
