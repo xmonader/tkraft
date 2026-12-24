@@ -709,7 +709,9 @@ class Theme:
         return {name: pair[chosen] for name, pair in self.colors.items() if chosen in pair}
 
     def colour(self, name: str) -> str:
-        """The current colour of a token."""
+        """The current colour of a token. ``ground`` is the colour of a panel that holds controls (see ``look.ground``)."""
+        if name == "ground" and name not in self.colors:
+            name = "window" if self.shape.grey else "surface"
         try:
             return self.colors[name][self.appearance]
         except KeyError:
@@ -920,7 +922,7 @@ class Theme:
                 continue  # the widget was destroyed while the tree was walked
         for widget, bindings in list(self._bound.items()):
             try:
-                widget.configure(**{option: current[token] for option, token in bindings.items()})
+                widget.configure(**{option: self.colour(token) for option, token in bindings.items()})
             except tk.TclError:
                 continue  # destroyed bound widget; the weak map drops it later
         for widget, kind in list(self._indicators.items()):

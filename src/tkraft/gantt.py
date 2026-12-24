@@ -305,7 +305,7 @@ class _Board(ctl.Control):
         self.grab: _Grab | None = None
         self.divider = False  # the divider is being dragged
         self.hot: int | None = None  # the row under the pointer
-        self._bar_colour = ""
+        self._bar_look = ("", "")  # the style and the colour the scroll bars were made for
         super().__init__(chart, state=state)
         self.vbar = ttk.Scrollbar(chart, orient="vertical", command=self._scrolled_y, takefocus=0)
         self.hbar = ttk.Scrollbar(chart, orient="horizontal", command=self._scrolled_x, takefocus=0)
@@ -910,10 +910,11 @@ class _Board(ctl.Control):
         self.create_rectangle(0, 0, width - 1, height - 1, outline=palette["border"], width=1, tags="frame")
 
     def _place_bars(self, width: int, height: int, palette: dict[str, str]) -> None:
-        if self._bar_colour != palette["surface"]:
-            self._bar_colour = palette["surface"]
+        wanted = (paint.shape_of(self).name, palette["surface"])
+        if self._bar_look != wanted:
+            self._bar_look = wanted
             for bar in (self.vbar, self.hbar):
-                fieldbox.paint_bar(bar, self._bar_colour)
+                fieldbox.paint_bar(bar, wanted[1])
         size, names, right = self.bar_size, self.names, self.right()
         edge = 2 * paint.unit_of(self) if self.classic else 1
         self.hbar.set(*self.xview())

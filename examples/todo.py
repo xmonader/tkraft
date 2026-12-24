@@ -160,7 +160,7 @@ class Todo:
         self.select(self.selected if self.selected in self.markers else None)
 
     def add_row(self, index: int, task: Task, colours: dict[str, str]) -> None:
-        surface = colours["surface"]
+        surface = look.ground(self.root, colours)
         row = tk.Frame(self.list.body, background=surface)
         row.pack(fill="x")
         self.markers[index] = tk.Frame(row, width=look.px(row, 3), background=surface)
@@ -188,7 +188,7 @@ class Todo:
         self.selected = index
         colours = look.colours(self.root)
         for position, marker in self.markers.items():
-            marker.configure(background=colours["accent" if position == index else "surface"])
+            marker.configure(background=colours["accent"] if position == index else look.ground(self.root, colours))
         chosen = index is not None
         for action in (self.edit, self.tick, self.remove):
             action.enabled = chosen

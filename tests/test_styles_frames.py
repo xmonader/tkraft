@@ -504,14 +504,14 @@ def test_the_menu_bar_of_beos_is_shaded_from_edge_to_edge_and_flat_in_the_other_
     bar.add_menu("&File")
     bar.pack(fill="x")
     settle(tk_root)
-    shade, title = bar._ground.__dict__["_shade"], bar._menus[0]._title
+    shade, title = bar._face.__dict__["_shade"], bar._menus[0]._title
     assert shade.height() == bar.winfo_height() and shade.width() >= bar.winfo_width()
     column = [shade.get(20, row)[0] for row in range(2, shade.height() - 2)]
     assert column == sorted(column, reverse=True) and column[0] - column[-1] > 10, "lighter at the top"
     assert title.__dict__["_shade"].height() == bar.winfo_height(), "the title continues the face of the bar"
     tk_root.geometry("900x200")
     settle(tk_root)
-    assert bar.winfo_width() > 800 and bar._ground.__dict__["_shade"].width() >= bar.winfo_width(), "the face grows with the window"
+    assert bar.winfo_width() > 800 and bar._face.__dict__["_shade"].width() >= bar.winfo_width(), "the face grows with the window"
     kit.set_style("win95")
     settle(tk_root)
-    assert not bar._ground.winfo_ismapped()
+    assert not bar._face.winfo_ismapped()

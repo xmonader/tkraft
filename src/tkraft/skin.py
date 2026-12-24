@@ -210,7 +210,7 @@ class Skin:
                 border=0, sticky="w", size=(size + gap, size))
             style.layout(name, [(f"{name[1:]}.padding", {"sticky": "nsew", "children": [
                 (f"{kind}.indicator", {"side": "left", "sticky": ""}), (f"{name[1:]}.label", {"side": "left", "sticky": "nsew"})]})])
-            for style_name, back in ((name, p["window"]), (f"Surface.{name}", p["surface"])):
+            for style_name, back in ((name, p["window"]), (f"Surface.{name}", self.ground)):
                 style.configure(style_name, background=back, foreground=p["text"], padding=(0, px(4)))
                 style.map(style_name, background=[], foreground=[("disabled", p["text_disabled"])])
 
@@ -273,7 +273,8 @@ class Skin:
         """A scroll bar with an arrow button at each end and a raised thumb as wide as the trough. The names of the parts end in
         what the bindings of ttk look for: ``uparrow``, ``thumb`` and so on."""
         p, root, shape, flat = self.theme.palette(), self.theme.root, self.theme.shape, way == "Horizontal"
-        grey, long = paint.rgb(root, p["window"]), max(28, wide * 2)
+        grey, edge = paint.rgb(root, p["window"]), 3 * self.unit + 1
+        long = max(2 * edge, self.theme.px(10))  # ttk keeps this much for the thumb, also when that leaves no room for the arrows
 
         def block(key: str, width: int, height: int, relief: str, fill: Any = grey) -> tk.PhotoImage:
             return self._put(f"classic.{way}.{key}", paint.box_png(width, height, 0, fill, None, 1, 0, 0.0, "all", relief, shape, self.unit, not flat))
@@ -288,7 +289,6 @@ class Skin:
             return picture
 
         size = (long, wide) if flat else (wide, long)
-        edge = 3 * self.unit + 1
         self._element(f"{way}.Classic.thumb", block("thumb", *size, "raised"), border=edge, size=size)
         ends = ("leftarrow", "rightarrow") if flat else ("uparrow", "downarrow")
         for name in ends:

@@ -71,7 +71,7 @@ What a control decides itself, with `self.classic` (or `paint.shape_of(widget).c
 - A mark on white: a chosen check box is a white box with a dark tick, not a filled one.
 - `surface` is the colour of a field, a list or a page (white in both classic styles), `window` the grey everything stands on.
   A panel that holds controls (a card, a popover, the body of a drawer or of a docked panel) takes `look.ground(widget, palette)`:
-  white in `win95`, grey in `beos`, as on Haiku.
+  white in `win95`, grey in `beos`, as on Haiku. For `theme.bind` the token is `ground`.
 
 Shared decisions, so that every component makes the same one:
 

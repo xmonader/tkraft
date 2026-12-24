@@ -470,7 +470,7 @@ class MenuBar(tk.Frame):
         self.window = self.winfo_toplevel()
         self._system = _system(self)
         self._menus: list[BarMenu] = []
-        self._ground: tk.Canvas | None = None  # the shaded face, made when a style asks for one
+        self._face: tk.Canvas | None = None  # the shaded face, made when a style asks for one
         self._hidden: list[BarMenu] = []
         self._current: BarMenu | None = None  # the open menu
         self._before: tk.Misc | None = None  # who had the keyboard before the bar
@@ -788,19 +788,20 @@ class MenuBar(tk.Frame):
     def _draw_ground(self) -> None:
         """The shaded face of the bar behind its titles, in a style that has one."""
         shaded = bool(paint.shape_of(self).band)
-        if shaded and self._ground is None:
-            self._ground = tk.Canvas(self, highlightthickness=0, borderwidth=0, takefocus=0)
-            self._ground.bind("<Configure>", lambda _event: self._draw_ground())  # it has its new width later than the bar
-        if self._ground is None:
+        if shaded and self._face is None:
+            self._face = tk.Canvas(self, highlightthickness=0, borderwidth=0, takefocus=0)
+            self._face.bind("<Configure>", lambda _event: self._draw_ground())  # it has its new width later than the bar
+        if self._face is None:
             return
         if not shaded:
-            self._ground.place_forget()
+            self._face.place_forget()
             return
-        self._ground.place(x=0, y=0, relwidth=1, relheight=1)
-        tk.Misc.lower(self._ground)
-        self._ground.configure(background=_bar_colour(self))
-        self._ground.delete("all")
-        _shade_bar(self._ground, self.winfo_height(), 0)
+        self._face.bindtags((str(self._face), *self.bindtags()))  # what a program binds to the bar is heard here too
+        self._face.place(x=0, y=0, relwidth=1, relheight=1)
+        tk.Misc.lower(self._face)
+        self._face.configure(background=_bar_colour(self))
+        self._face.delete("all")
+        _shade_bar(self._face, self.winfo_height(), 0)
 
     def _gone(self, event: tk.Event) -> None:
         if event.widget is not self:

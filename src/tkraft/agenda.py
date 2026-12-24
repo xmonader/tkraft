@@ -988,7 +988,7 @@ class _Board(ctl.Control):
         self._tones: dict[tuple[str, str], tuple[str, str, str, str]] = {}
         self._ghosts: list[tk.PhotoImage] = []
         self._tip_block: _Block | None = None
-        self._bar_colour = ""
+        self._bar_look = ("", "")  # the style and the colour the scroll bars were made for
         self.views: dict[str, _View] = {"month": _Month(self), "agenda": _List(self), **{name: _Times(self, name) for name in ("day", "work_week", "week")}}
         super().__init__(agenda, state=state)
         self.bar = ttk.Scrollbar(agenda, orient="vertical", command=self.scroll_command, takefocus=0)
@@ -1177,9 +1177,10 @@ class _Board(ctl.Control):
         if self.content <= view or view < self.px(40):
             self.bar.place_forget()
             return
-        if self._bar_colour != self.palette["surface"]:
-            self._bar_colour = self.palette["surface"]
-            fieldbox.paint_bar(self.bar, self._bar_colour)
+        wanted = (paint.shape_of(self).name, self.palette["surface"])
+        if self._bar_look != wanted:
+            self._bar_look = wanted
+            fieldbox.paint_bar(self.bar, wanted[1])
         self.bar.set(self.offset / self.content, (self.offset + view) / self.content)
         wide = min(self.bar.winfo_reqwidth(), self.px(14))
         top = max(self.head + self.px(2), self.px(8))  # clear of the rounded corners
