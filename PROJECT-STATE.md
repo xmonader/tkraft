@@ -11,11 +11,12 @@
 - Done: the seven defects the examples turned up, and an eighth in the theme (`tests/test_examples_found.py`) (2026-12-23)
 - Done: the styles `win95` and `beos` next to `modern` (`theme.attach(root, {"style": ...})`, `theme.set_style`); every showcase page was looked at in both; tests in `tests/test_styles*.py`; rules in `docs/design.md` under "Styles" (2026-12-23)
 - Done: `beos` redrawn after Haiku's own drawing code: colours, bevels, shaded faces, grey panels, scroll bars with arrows (2026-12-24)
-- Done: 18 new modules: entries, daterange, layouts, bars, spin, sysdialogs, hexview, diffview, treemap, gantt, listview, treetable, mdi, rebar, ribbon, sheet (with sheet_formula), scene, nodes; and document tabs that tear off (`pages`). The first 14 and the tabs were reviewed independently (2026-12-24)
+- Done: 18 new modules: entries, daterange, layouts, bars, spin, sysdialogs, hexview, diffview, treemap, gantt, listview, treetable, mdi, rebar, ribbon, sheet (with sheet_formula), scene, nodes; and document tabs that tear off (`pages`). All of them, and the `beos` redraw, were reviewed independently and the defects fixed, except those under Known limits (2026-12-24)
+- Done: the website shows the new modules; all pictures retaken (2026-12-24)
 - Open in the classic styles: ttk Combobox and Spinbox have plain arrows; `ProgressRing`, gauges, avatars and badges are unchanged; `CheckedList` boxes are filled; chart hover bands are soft tints; no picture at a display scale other than 1
 - Next: publish. The repository has no remote: it needs a GitHub address, a push, and Pages set to "GitHub Actions"
 - Later: Windows and macOS, both untested. Not checked either: a real high-density display (only a scale of 2 on a virtual one), screen readers, a real printer
-- Known limits: Markdown cannot hold list levels that skip a step; a JPEG cut off inside its pixels is accepted for a PDF; an index set by a program in the middle of an emoji breaks it; Enter takes 0.9 s in a document of 100,000 lines with 33,000 closed folds; dashed lines print solid
+- Known limits: in a sheet, thousands of totals that run rightwards to one last column end in `#VALUE!` (8,000 columns); torn-off tabs dock again only in the same main window and need a `tk.Frame`; classic arrow buttons do not stretch on a very wide scroll bar; Markdown cannot hold list levels that skip a step; a JPEG cut off inside its pixels is accepted for a PDF; an index set by a program in the middle of an emoji breaks it; Enter takes 0.9 s in a document of 100,000 lines with 33,000 closed folds; dashed lines print solid
 - Blocked: none
 
 ## Key Decisions
