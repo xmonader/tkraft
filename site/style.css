@@ -105,6 +105,11 @@ figure { margin: 0; }
 .programs dd { margin: .2rem 0 0; }
 .programs span { display: block; color: var(--quiet); font-size: .9375rem; }
 p code, dd code, h4 + p code { overflow-wrap: anywhere; }
+.index h3 { margin-top: 2.2rem; font-size: 1.2rem; }
+.index ul { columns: 2 24rem; column-gap: 2.5rem; margin: .6rem 0 0; padding: 0; list-style: none; }
+.index li { break-inside: avoid; padding: .3rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.index code { font-weight: 700; margin-right: .35rem; }
+.index a { font-size: .875rem; white-space: nowrap; margin-left: .35rem; }
 .bench img { margin-top: 2rem; border: 1px solid var(--line); border-radius: 12px; }
 footer { margin-top: 6rem; padding: 1.6rem max(1.25rem, calc((100vw - 78rem) / 2)) 2.4rem; border-top: 1px solid var(--line); color: var(--quiet); font-size: .9375rem; }
 footer p { margin: 0; }

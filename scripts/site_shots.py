@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHOTS = ROOT / "site" / "shots"
 PAGES = ("overview", "buttons", "fields", "selection", "pickers", "grid", "lists", "charts", "calendar", "pictures", "feedback", "indicators", "navigation", "docking", "windows", "editors", "writing")
 OTHERS = ("workbench", "orders", "preview")
-SCENES = ("launcher", "gantt", "treemap", "hexview", "diffview", "listview", "treetable", "daterange", "mdi", "coolbar", "sheet", "ribbon", "scene", "nodes")
+SCENES = ("launcher", "gantt", "treemap", "hexview", "diffview", "listview", "treetable", "daterange", "mdi", "coolbar", "sheet", "ribbon", "scene", "nodes", "propgrid", "database", "markdown", "accordion")
 DIALOGS = ("savedialog", "aboutdialog", "pagesetup")
 STYLES = ("style-modern", "style-win95", "style-beos")  # the same gallery page in each style
 STYLE_PAGE = "selection"
@@ -456,6 +456,111 @@ def nodes(root: tk.Tk, mode: str, _folder: Path) -> None:
     settle(root, 0.5)
     editor.fit()
     editor.choose(["sharpen"])
+
+
+def propgrid(root: tk.Tk, mode: str, _folder: Path) -> None:
+    from tkraft.propgrid import Field, PropertyGrid
+
+    body = window(root, mode, "Room", 460, 500)
+    room = {"name": "Kitchen", "width": 4.2, "length": 3.6, "windows": 2, "floor": "Tiles", "paint": "#f2e8cf", "heated": True, "start": datetime.date(2027, 1, 11)}
+    PropertyGrid(body, [
+        Field("name", label="Name", category="Room"),
+        Field("width", "float", "Width in metres", "Room"),
+        Field("length", "float", "Length in metres", "Room"),
+        Field("windows", "int", "Windows", "Room", minimum=0, maximum=9),
+        Field("floor", "choice", "Floor", "Finish", ("Tiles", "Oak", "Cork")),
+        Field("paint", "colour", "Wall paint", "Finish"),
+        Field("heated", "bool", "Floor heating", "Finish"),
+        Field("start", "date", "Work starts", "Plan"),
+    ], target=room).pack(fill="both", expand=True)
+
+
+def database(root: tk.Tk, mode: str, folder: Path) -> None:
+    """The orders of a builders' merchant, in a SQLite file made for the picture."""
+    from tkinter import ttk
+
+    from tkraft.lookup import LookupCombo
+    from tkraft.model import TableModel
+    from tkraft.runtime import DataSource, DBGrid, DBNavigator
+
+    with sqlite3.connect(folder / "shop.db") as connection:
+        connection.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)")
+        connection.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, item TEXT, total REAL)")
+        people = [(1, "Alice Moreau"), (2, "Bob Keller"), (3, "Carol Duarte"), (4, "Dina Hassan")]
+        connection.executemany("INSERT INTO customers VALUES (?, ?)", people)
+        connection.executemany("INSERT INTO orders VALUES (?, ?, ?, ?)", [
+            (1001, 1, "Roof tiles", 1840.0), (1002, 2, "Window frames", 960.5), (1003, 3, "Oak flooring", 1275.0),
+            (1004, 1, "Gutters", 214.8), (1005, 4, "Insulation", 530.0), (1006, 2, "White paint", 86.4)])
+    connection.close()
+    body = window(root, mode, "Orders", 720, 390)
+    source = DataSource(body, database="shop.db", table="orders", base_dir=str(folder), active=True)
+    navigator = DBNavigator(body)
+    navigator.pack(anchor="w")
+    grid = DBGrid(body, formats="total:{:,.2f}", height=6)
+    grid.pack(fill="both", expand=True, pady=10 * SCALE)
+    row = ttk.Frame(body)
+    row.pack(fill="x")
+    ttk.Label(row, text="Customer of this order").pack(side="left", padx=(0, 10 * SCALE))
+    customer = LookupCombo(row, TableModel(["id", "name"], people), key="id", text="name")
+    customer.pack(side="left")
+    navigator.attach(source)
+    grid.attach(source)
+    for name, heading, width, anchor in (("id", "Order", 90, "w"), ("customer_id", "Customer no.", 130, "center"), ("item", "Item", 300, "w"), ("total", "Total", 120, "e")):
+        grid.heading(name, text=heading, anchor=anchor)
+        grid.column(name, width=width * SCALE, anchor=anchor)
+    source.move_to(2)
+    customer.value = source.record["customer_id"]
+
+
+def markdown(root: tk.Tk, mode: str, _folder: Path) -> None:
+    from tkraft.markdown import MarkdownView
+
+    body = window(root, mode, "README.md", 640, 500)
+    MarkdownView(body, """# House renovation
+
+The plans, the budget and the **minutes** of the Monday meetings.
+
+## Before the first week of January
+
+1. Clear the drive for the scaffolding
+2. Order the *roof tiles*
+3. Ask the electrician for a date
+
+> The building permit is valid until June.
+
+| Room | Floor | Area |
+|:-----|:------|-----:|
+| Kitchen | Tiles | 15.1 |
+| Study | Oak | 12.4 |
+| Bathroom | Tiles | 6.8 |
+
+Run `python3 budget.py` to add up the invoices. See the [supplier list](https://example.org/suppliers).
+""").pack(fill="both", expand=True)
+
+
+def accordion(root: tk.Tk, mode: str, _folder: Path) -> None:
+    from tkinter import ttk
+
+    from tkraft.panes import Accordion, Collapsible
+
+    body = window(root, mode, "Delivery", 460, 340)
+    sections = Accordion(body)
+    sections.pack(fill="x")
+    made = {}
+    for caption in ("Delivery address", "Time of delivery", "Payment", "Note for the driver"):
+        made[caption] = Collapsible(sections, caption)
+        made[caption].pack(fill="x")
+    address = made["Delivery address"].body
+    address.columnconfigure(1, weight=1)
+    for number, (label, value) in enumerate((("Name", "Alice Moreau"), ("Street", "14 Rue des Lilas"), ("City", "Lyon"))):
+        ttk.Label(address, text=label).grid(row=number, column=0, sticky="w", padx=10 * SCALE, pady=5 * SCALE)
+        entry = ttk.Entry(address)
+        entry.insert(0, value)
+        entry.grid(row=number, column=1, sticky="ew", padx=(0, 10 * SCALE), pady=5 * SCALE)
+    settle(root, 0.5)
+    for caption, section in made.items():
+        if caption != "Delivery address":
+            section.collapse()
 
 
 def dialog(root: tk.Tk, name: str, mode: str, folder: Path) -> None:

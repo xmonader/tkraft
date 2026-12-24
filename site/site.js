@@ -65,6 +65,12 @@ document.addEventListener("DOMContentLoaded", () => {
       next.click();
     });
   });
-  addEventListener("hashchange", () => { if (named()) show(named()); });
+  // A link from the index names a panel that may be hidden, so the browser could not scroll to it: show it, then scroll.
+  addEventListener("hashchange", () => {
+    const tab = named();
+    if (!tab) return;
+    show(tab);
+    document.getElementById(tab.getAttribute("aria-controls")).scrollIntoView();
+  });
   show(named() ?? tabs[0]);
 });
