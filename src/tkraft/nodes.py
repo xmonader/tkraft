@@ -45,6 +45,7 @@ import dataclasses
 import heapq
 import json
 import math
+import sys
 import tkinter as tk
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -62,7 +63,7 @@ from . import undo as undo
 ANY = "any"
 TO = " \u2192 "  # between the names of nodes in a message
 FAR = 10_000_000  # the largest coordinate
-MAX_NODES, MAX_LINKS = 50_000, 200_000  # that ``from_dict`` reads
+MAX_NODES, MAX_LINKS = 50_000, 200_000  # in a graph: ``from_dict`` reads no more, so none may be made
 MAX_PARTS = 64  # ports on a side, and rows of text
 MAX_ID, MAX_TEXT, MAX_DATA = 200, 2000, 200
 HEAD, SLOT, LINE, EDGE = 28, 22, 18, 5  # heights in a node: the title, a port, a row of text, the space around a group of them
@@ -256,6 +257,8 @@ class NodeGraph:
         self._links: dict[Link, None] = {}
         self._at: dict[Spot, dict[Link, None]] = {}  # the links of a port
         self._watchers: list[Callable[[GraphChange], Any]] = []
+        self._untold: list[tuple[Callable[[GraphChange], Any], GraphChange]] = []  # what the watchers have still to hear
+        self._taken_back: list[Callable[[], Any]] = []  # called when an error has undone a batch, which no watcher hears of
         self._depth = 0  # of batches
         self._numbers: dict[str, int] = {}  # where the search for a free id goes on
         self.revision = 0  # grows with every change
@@ -352,6 +355,8 @@ class NodeGraph:
             return f"{output.type:.80} does not fit {taken.type:.80}"
         if link in self._links and link != without:
             return "these two are already linked"
+        if len(self._links) - (without in self._links) >= MAX_LINKS:
+            return f"a graph holds at most {MAX_LINKS} links"
         there = self._at.get(link.end, {})
         if not taken.many and len(there) > (without in there):
             return f"{target.title:.80} takes only one link at {(taken.label or taken.name)!r:.80}"
@@ -403,16 +408,34 @@ class NodeGraph:
                 del self._at[spot]
 
     def _tell(self, change: GraphChange) -> None:
+        """Call every watcher, also after a fault in one of them; the first error is raised at the end. A watcher may change the
+        graph: the others then hear of the change before it first, so that each of them gets all changes in their order."""
         self.revision += 1
-        if not self._depth:
-            for callback in list(self._watchers):
-                callback(change)
+        if self._depth:
+            return
+        self._untold += [(callback, change) for callback in self._watchers]
+        first: BaseException | None = None
+        while self._untold:
+            callback, news = self._untold.pop(0)
+            if callback not in self._watchers:  # one before it took it away
+                continue
+            try:
+                callback(news)
+            except BaseException as error:  # noqa: BLE001 - raised below
+                if first is None:
+                    first = error
+                else:
+                    first.add_note(f"another watcher of the graph failed as well: {error!r}")
+        if first is not None:
+            raise first
 
     def add(self, node: Node) -> None:
         if not isinstance(node, Node):
             raise ValueError(f"node must be a Node, not {node!r:.80}")
         if node.id in self._nodes:
             raise ValueError(f"there is already a node {node.id!r:.80}")
+        if len(self._nodes) >= MAX_NODES:
+            raise ValueError(f"a graph holds at most {MAX_NODES} nodes")
         self._nodes[node.id] = node
         self._tell(GraphChange("add", f"Add {node.title}", added=(node,)))
 
@@ -430,7 +453,7 @@ class NodeGraph:
         if not isinstance(node, Node):
             raise ValueError(f"node must be a Node, not {node!r:.80}")
         old = self.node(node.id)
-        if node == old:
+        if _same(node, old):
             return
         order = self._links
         mine = dict.fromkeys([*self.incoming(node.id), *self.outgoing(node.id)])
@@ -515,9 +538,11 @@ class NodeGraph:
         except BaseException:
             self._put(before)
             self.revision += 1
-            raise
-        finally:
             self._depth -= 1
+            for callback in list(self._taken_back):
+                callback()
+            raise
+        self._depth -= 1
         change = difference(before, (self._nodes, self._links), kind, name)
         if not change.empty and not self._depth:
             self._tell(change)
@@ -598,12 +623,17 @@ def _node_from(entry: Any) -> Node:
     return Node(**values)
 
 
+def _same(one: Node, other: Node) -> bool:
+    """Whether two nodes are equal in a file as well, where 1, 1.0 and True in ``data`` are not the same."""
+    return one == other and all(type(value) is type(other.data[key]) for key, value in one.data.items())
+
+
 def difference(before: State, after: State, kind: str, name: str) -> GraphChange:
     """The change that leads from one snapshot to the other."""
     (old, old_links), (new, new_links) = before, after
     return GraphChange(
         kind, name, added=tuple(node for key, node in new.items() if key not in old), removed=tuple(node for key, node in old.items() if key not in new),
-        changed=tuple((old[key], node) for key, node in new.items() if key in old and old[key] is not node and old[key] != node),
+        changed=tuple((old[key], node) for key, node in new.items() if key in old and old[key] is not node and not _same(old[key], node)),
         linked=tuple(link for link in new_links if link not in old_links), unlinked=tuple(link for link in old_links if link not in new_links))
 
 
@@ -772,6 +802,15 @@ def _clip(first: Place, second: Place, left: float, top: float, right: float, bo
     return (first if low == 0 else (x + low * dx, y + low * dy)), (second if high == 1 else (x + high * dx, y + high * dy))
 
 
+def _shorten(first: int, last: int, size: int, room: int) -> tuple[int, int]:
+    """One side of a box in a view of this size, without what lies more than ``room`` outside it. Only whole steps are cut
+    off: a box that moves with the view then needs a new picture once in a while and not for every pixel."""
+    most = last - first - 2 * room  # the ends keep their corners
+    before = max(0, min(-room - first, most)) // TILE * TILE
+    after = max(0, min(last - size - room, most - before)) // TILE * TILE
+    return first + before, last - after
+
+
 def _distance(x: float, y: float, first: Place, second: Place) -> float:
     """From a point to a straight line between two others."""
     dx, dy = second[0] - first[0], second[1] - first[1]
@@ -883,6 +922,7 @@ class _Board(ctl.Control):
         for event in ("MouseWheel", "Button-4", "Button-5"):
             self.listen(f"<{event}>", self._wheel)
         self.listen("<Key>", self._key)
+        self.listen("<Unmap>", lambda _event: self.cancel())  # it comes as well when a parent or the window is hidden
         self.listen("<FocusOut>", lambda _event: self.cancel() if self.grab is not None and self.grab.keys else None)
 
     # -- places
@@ -983,7 +1023,7 @@ class _Board(ctl.Control):
     def shift(self) -> Place:
         """How far the nodes in a drag are from their places, on the grid when the editor snaps."""
         grab = self.grab
-        if grab is None or grab.kind != "nodes" or not grab.moved:
+        if grab is None or grab.kind != "nodes" or not grab.moved or self.editor.state != "normal":
             return 0, 0
         x, y = self.to_graph(*grab.at)
         node = self.editor.graph.node(grab.node)
@@ -1219,6 +1259,9 @@ class _Board(ctl.Control):
             spot = ports[0] if ports else None
         grab.over = spot
         grab.reason = self.reason(grab, spot) if spot is not None else ""
+        if spot is None and node and grab.link is not None:  # only an empty place takes the link away
+            name = f"{self.editor.graph.node(node).title:.80}"
+            grab.reason = f"the link already {'begins' if side == 'in' else 'ends'} at {name}" if node == grab.fixed[0] else f"{name} has no {side}put"
 
     def joined(self, grab: _Grab, spot: Spot) -> Link:
         """The link that a drag makes when it ends at ``spot``."""
@@ -1607,6 +1650,28 @@ class _Board(ctl.Control):
             found = self._cuts[key] = ctl.fit_text(font, " ".join(text[:400].split()), width)
         return found
 
+    def _cut_box(self, left: int, top: int, right: int, bottom: int, radius: float, fill: str = "", width: float = 1, relief: str = "",
+                 **options: Any) -> None:
+        """``round_rect`` for a box that may be much larger than the view: only the part near the view becomes a picture."""
+        wide, high = self.view_size()
+        room = math.ceil(2 * radius + 2 * width) + self.px(8)
+        (first, last), (begin, end) = _shorten(left, right, wide, room), _shorten(top, bottom, high, room)
+        shape = paint.shape_of(self)
+        shades = next(((light, dark) for name, light, dark in shape.shades if name == relief), None)
+        if fill and shades is not None and (begin, end) != (top, bottom):  # the shade belongs to the whole height
+            rim, colour = len(getattr(shape, relief)) * paint.unit_of(self), paint.rgb(self, fill)
+            start = low = max(top + rim, begin)
+            high = min(bottom - rim, end)
+            before: paint.RGB | None = None
+            for y in range(low, high + 1):
+                now = paint.tint(colour, shades[0] + (shades[1] - shades[0]) * (y - top) / max(1, bottom - top - 1)) if y < high else None
+                if now != before:
+                    if before is not None:
+                        self.create_rectangle(first + rim, start, last - rim, y, fill=f"#{bytes(before).hex()}", width=0, tags=options.get("tags", ""))
+                    start, before = y, now
+            fill = ""
+        self.round_rect(first, begin, last, end, radius, fill=fill, width=width, relief=relief, **options)
+
     def _draw_node(self, node: Node, box: tuple[int, int, int, int], chosen: bool, allowed: set[Spot] | None, fonts: dict[str, Any],
                    palette: dict[str, str]) -> None:
         left, top, right, bottom = box
@@ -1618,7 +1683,7 @@ class _Board(ctl.Control):
         ink = self.ink(palette)
         if classic:
             rim = press.classic_inset(self)
-            self.round_rect(left, top, right, bottom, radius, fill=palette["window"], tags="node", relief="raised")
+            self._cut_box(left, top, right, bottom, radius, fill=palette["window"], tags="node", relief="raised")
             if chosen and enabled:
                 fill, ink = look.chosen(self, palette, focused)
                 self.create_rectangle(left + rim, top + rim, right - rim, max(top + rim, head - 1), fill=fill, width=0, tags="head")
@@ -1627,13 +1692,13 @@ class _Board(ctl.Control):
             thick = self.px(2) if chosen and enabled else 1
             fill = palette["surface"] if enabled else palette["window"]
             strip = palette["accent_soft"] if chosen and enabled else look.blend(self, fill, palette["text"], 0.06)
-            self.round_rect(left, top, right, bottom, radius, fill=fill, tags="node")
-            self.round_rect(left, top, right, head, radius, fill=strip, tags="head", corners="top")
-            self.round_rect(left, top, right, bottom, radius, outline=line, width=thick, tags="edge")
+            self._cut_box(left, top, right, bottom, radius, fill=fill, tags="node")
+            self._cut_box(left, top, right, head, radius, fill=strip, tags="head", corners="top")
+            self._cut_box(left, top, right, bottom, radius, outline=line, width=thick, tags="edge")
         if node.id == self.editor.current and focused:
             gap = self.px(3)
-            self.round_rect(left - gap, top - gap, right + gap, bottom + gap, radius + gap, outline=look.style_colour(self, "focus", palette["accent"]),
-                            width=1 if not classic else self.px(2), tags="ring")
+            self._cut_box(left - gap, top - gap, right + gap, bottom + gap, radius + gap, outline=look.style_colour(self, "focus", palette["accent"]),
+                          width=1 if not classic else self.px(2), tags="ring")
         if self.zoom >= TITLE_FROM:
             text = self._fit(fonts["title"], node.title, right - left - 2 * pad)
             self.create_text(left + pad, (top + head) // 2, text=text, font=fonts["title"], fill=ink, anchor="w", tags="title")
@@ -1658,8 +1723,8 @@ class _Board(ctl.Control):
         first, colour = round(top + EDGE * scale), self.ink(palette, "text" if self.classic else "text_muted")
         if self.classic:
             rim = press.classic_inset(self)
-            self.round_rect(left + inset - rim, first - rim, right - inset + rim, bottom - round(EDGE * scale) + rim, 0,
-                            fill=palette["surface" if self.enabled else "surface_alt"], tags="field", relief="sunken")
+            self._cut_box(left + inset - rim, first - rim, right - inset + rim, bottom - round(EDGE * scale) + rim, 0,
+                          fill=palette["surface" if self.enabled else "surface_alt"], tags="field", relief="sunken")
             inset += round(3 * scale)
         elif node.inputs or node.outputs:
             self.create_rectangle(left + thin, round(top), right - thin, round(top) + 1, fill=palette["border"], width=0, tags="rule")
@@ -1820,6 +1885,8 @@ class NodeEditor(look.StateOption, tk.Frame):
         self.on_change, self.on_select, self.on_open = on_change, on_select, on_open
         if variable is not None and not isinstance(variable, tk.Variable):
             raise ValueError(f"variable must be a tk.Variable or None, not {variable!r}")
+        if isinstance(variable, (tk.IntVar, tk.DoubleVar, tk.BooleanVar)):
+            raise ValueError(f"variable holds the id of a node: it must be a StringVar, not {type(variable).__name__}")
         if history is not None and not isinstance(history, undo.UndoManager):
             raise ValueError(f"history must be an UndoManager or None, not {history!r}")
         self._menu = self._check_menu(menu)
@@ -1842,9 +1909,10 @@ class NodeEditor(look.StateOption, tk.Frame):
         self.board = _Board(self, "disabled" if state == "disabled" else "normal", zoom, **size)
         self.board.pack(fill="both", expand=True, padx=look.px(self, look.Backing.INSET), pady=look.px(self, look.Backing.INSET))
         self.history = undo.UndoManager(self, bind_keys=False) if history is None else history
+        self._own_history = self.history if history is None else None
         self.popup = navigation.PopupMenu(self.board)
         self._kept = self._graph.snapshot()
-        self._graph.watch(self._graph_changed)
+        self._watch(self._graph)
         self.bind("<Destroy>", self._gone, add="+")
         for sequence in ("<FocusIn>", "<FocusOut>"):
             self.board.listen(sequence, lambda _event: self._paint_edge())
@@ -1901,7 +1969,8 @@ class NodeEditor(look.StateOption, tk.Frame):
 
     @property
     def graph(self) -> NodeGraph:
-        """The graph that is shown. The program may change it at any time; another graph clears the undo steps."""
+        """The graph that is shown. The program may change it at any time; another graph clears the undo steps, but not
+        those in a ``history`` of the program: it may hold other work, and its steps go on changing the old graph."""
         return self._graph
 
     @graph.setter
@@ -1910,14 +1979,36 @@ class NodeEditor(look.StateOption, tk.Frame):
         if graph is self._graph:
             return
         self.board.cancel()
-        self._graph.unwatch(self._graph_changed)
+        self._unwatch()
         self._graph = graph
-        graph.watch(self._graph_changed)
+        self._watch(graph)
         self._kept = graph.snapshot()
         self.board.origin = None
-        self.history.clear()
+        if self.history is self._own_history:
+            self.history.clear()
         self.board.invalidate()
         self.choose((), ())
+
+    def _watch(self, graph: NodeGraph) -> None:
+        graph.watch(self._graph_changed)
+        graph._taken_back.append(self._batch_failed)
+
+    def _unwatch(self) -> None:
+        self._graph.unwatch(self._graph_changed)
+        if self._batch_failed in self._graph._taken_back:
+            self._graph._taken_back.remove(self._batch_failed)
+
+    def _batch_failed(self) -> None:
+        """The graph is as it was before the batch, but the batch may have chosen or shown what is gone again."""
+        if not look.alive(self):  # on_select of another editor destroyed this one
+            return
+        self.board.cancel()
+        self.board.hot = _Hit()
+        self.board.invalidate()
+        try:
+            self.choose([key for key in self.chosen if key in self._graph], [link for link in self.chosen_links if link in self._graph._links])
+        except Exception:  # noqa: BLE001 - a fault in on_select must not take the place of the error that ended the batch
+            self._root().report_callback_exception(*sys.exc_info())
 
     def _graph_changed(self, change: GraphChange) -> None:
         """Whoever changed the graph: remember the step, keep the selection to what is there, and tell."""
@@ -1929,10 +2020,11 @@ class NodeEditor(look.StateOption, tk.Frame):
         self.board.hot = _Hit()
         self.board.invalidate()
         self.last_change = change
-        if change.kind not in ("undo", "redo"):
+        if change.kind in ("undo", "redo"):
+            if change.added:
+                chosen = tuple(node.id for node in change.added)
+        elif not difference(before, after, change.kind, name).empty:  # a watcher may have made this change within the one before
             self.history.record(name, lambda: graph.restore(before, "undo", name), lambda: graph.restore(after, "redo", name), merge)
-        elif change.added:
-            chosen = tuple(node.id for node in change.added)
         if look.alive(self):
             links = [link for link in self.chosen_links if link in after[1]]
             self.choose(chosen if chosen is not None else [key for key in self.chosen if key in graph], () if chosen else links)
@@ -2040,7 +2132,8 @@ class NodeEditor(look.StateOption, tk.Frame):
         self.choose(self._graph._nodes, ())
 
     def go(self, across: int, down: int, add: bool = False) -> None:
-        """To the nearest node in a direction; without a current node, to the one in the middle of the view."""
+        """To the nearest node in a direction; without a current node, to the one in the middle of the view. Nodes that lie on
+        top of each other come one after the other, in the order of the graph."""
         areas = {key: ((left + right) / 2, (top + bottom) / 2) for key, left, top, right, bottom in self.board.shape.areas}
         if self._current is None:
             width, height = self.board.view_size()
@@ -2048,6 +2141,8 @@ class NodeEditor(look.StateOption, tk.Frame):
             found = min(areas, key=lambda key: math.hypot(areas[key][0] - x, areas[key][1] - y), default=None)
         else:
             x, y = areas[self._current]
+            forward, pile = (across, down) > (0, 0), _pile(areas, self._current)
+            after = pile.index(self._current) + (1 if forward else -1)
             ahead = {}
             for key, place in areas.items():
                 along = (place[0] - x) * across + (place[1] - y) * down
@@ -2055,6 +2150,10 @@ class NodeEditor(look.StateOption, tk.Frame):
                 if along > 1:
                     ahead[key] = along + 2 * aside
             found = min(ahead, key=ahead.__getitem__, default=None)
+            if 0 <= after < len(pile):
+                found = pile[after]
+            elif found is not None:
+                found = _pile(areas, found)[0 if forward else -1]
         if found is not None:
             self.see(found)
             self.choose(self.chosen | {found} if add else (found,), self.chosen_links if add else (), found)
@@ -2101,7 +2200,9 @@ class NodeEditor(look.StateOption, tk.Frame):
         """The loose end of a link was let go."""
         old = grab.link
         if grab.over is None:
-            if old is not None:
+            if grab.reason:
+                self.say(grab.reason)
+            elif old is not None:
                 self.unlink([old])
             return
         reason, new = board.reason(grab, grab.over), board.joined(grab, grab.over)
@@ -2144,16 +2245,24 @@ class NodeEditor(look.StateOption, tk.Frame):
         return self._edit(kind, f"{word} {what}", act, choose=())
 
     def insert(self, node: Node, x: float | None = None, y: float | None = None) -> str | None:
-        """Add a node as the user does: at a place of the graph (or in the middle of the view), on the grid, with a new id
-        when its own is taken, and chosen. Its id comes back, or None when the change was refused."""
+        """Add a node as the user does: at a place of the graph (or in the middle of the view, a step further when a
+        node is there), on the grid, with a new id when its own is taken, and chosen. Its id comes back, or None when the change
+        was refused."""
         if not isinstance(node, Node):
             raise ValueError(f"node must be a Node, not {node!r:.80}")
+        steps = [self._grid_size if value is None else 0 for value in (x, y)]
         if x is None or y is None:
             self.board._settle()
             (width, height), size = self.board.view_size(), node_size(node)
             middle = self.board.to_graph(width / 2, height / 2)
             x, y = middle[0] - size[0] / 2 if x is None else x, middle[1] - size[1] / 2 if y is None else y
         place = self.snapped(ctl.number(x, "x"), ctl.number(y, "y"))
+        taken = {(other.x, other.y) for other in self._graph.nodes} if any(steps) else set()
+        while place in taken:  # one more step for each node that was put there before
+            further = self.snapped(place[0] + steps[0], place[1] + steps[1])
+            if further == place:  # the end of the graph
+                break
+            place = further
         made = dataclasses.replace(node, id=self._graph.new_id(node.id), x=place[0], y=place[1])
         return made.id if self._edit("add", f"Add {made.title}", lambda trial: trial.add(made), choose=(made.id,)) else None
 
@@ -2435,10 +2544,16 @@ class NodeEditor(look.StateOption, tk.Frame):
 
     def _gone(self, event: tk.Event) -> None:
         if event.widget is self:
-            self._graph.unwatch(self._graph_changed)
+            self._unwatch()
             if self._job_notice is not None:
                 look.cancel_later(self, self._job_notice)
                 self._job_notice = None
+
+
+def _pile(middles: Mapping[str, Place], key: str) -> list[str]:
+    """The node and those whose middle is at the same place, in the order of the graph."""
+    x, y = middles[key]
+    return [other for other, place in middles.items() if abs(place[0] - x) <= 1 and abs(place[1] - y) <= 1]
 
 
 class _Later:

@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from tkraft import look, theme
+from tkraft import look, paint, theme
 from tkraft import nodes as nodes_module
 from tkraft import undo as undo_module
 from tkraft.nodes import GraphChange, Link, LinkError, Node, NodeEditor, NodeGraph, Port, layered, node_size, port_place
@@ -1095,3 +1095,333 @@ def test_a_destroyed_editor_is_let_go(tk_root: tk.Tk) -> None:
     tk_root.update()
     gc.collect()
     assert gone() is None
+
+
+# -- defects that a review found -----------------------------------------------------------------------------
+
+
+def two_editors(root: tk.Tk, graph: NodeGraph) -> tuple[NodeEditor, NodeEditor]:
+    one = show(root, graph, height=260)
+    other = NodeEditor(root, graph, height=240)
+    other.pack(fill="both", expand=True)
+    root.update()
+    return one, other
+
+
+def test_a_fault_in_one_watcher_does_not_keep_the_change_from_the_others() -> None:
+    graph, seen = NodeGraph(), []
+
+    def bad(change: GraphChange) -> None:
+        raise RuntimeError(f"first {change.name}")
+
+    def worse(change: GraphChange) -> None:
+        raise KeyError("second")
+
+    for watcher in (bad, worse, seen.append):
+        graph.watch(watcher)
+    with pytest.raises(RuntimeError, match="first Add a") as caught:
+        graph.add(Node("a"))
+    assert [change.name for change in seen] == ["Add a"] and "a" in graph
+    assert "second" in "".join(caught.value.__notes__), "the other fault is not lost"
+    graph.unwatch(bad)
+    graph.unwatch(worse)
+    graph.add(Node("b"))
+    assert [change.name for change in seen] == ["Add a", "Add b"], "nothing old is told again"
+
+
+def test_a_fault_in_on_select_leaves_the_second_editor_in_order(tk_root: tk.Tk, errors: list[BaseException]) -> None:
+    graph = NodeGraph([Node("a"), Node("b", x=300)])
+    one, other = two_editors(tk_root, graph)
+    one.selection = other.selection = ["a"]
+
+    def bad(_nodes: list[Node]) -> None:
+        raise RuntimeError("boom")
+
+    one.on_select = bad
+    key(one, "Delete")
+    assert [str(error) for error in errors] == ["boom"]
+    assert other.selection == [] and other.chosen == frozenset() and other.current is None
+    assert len(one.history) == len(other.history) == 1
+    other.go(1, 0)
+    assert other.current == "b"
+
+
+def test_a_watcher_that_changes_the_graph_does_not_turn_the_changes_round(tk_root: tk.Tk) -> None:
+    graph, seen = NodeGraph(), []
+
+    def to_a_column(change: GraphChange) -> None:
+        for node in change.added:
+            if node.x == 0:
+                graph.move({node.id: (100, 0)})
+                assert [each.kind for each in seen] == ["add", "move"], "all is told when the call returns"
+
+    graph.watch(to_a_column)
+    editor = show(tk_root, graph)
+    graph.watch(seen.append)
+    graph.add(Node("a"))
+    assert [change.kind for change in seen] == ["add", "move"] and editor.last_change is seen[-1]
+    assert len(editor.history) == 1 and editor.history.undo_name == "Add a"
+    assert editor.undo() and len(graph) == 0, "the first undo does something"
+    assert editor.redo() and at(editor, "a") == (100, 0)
+
+
+def test_a_watcher_that_is_taken_away_during_a_change_is_not_called_any_more() -> None:
+    graph, seen = NodeGraph(), []
+    late = seen.append
+    graph.watch(lambda _change: graph.unwatch(late))
+    graph.watch(late)
+    graph.add(Node("a"))
+    assert seen == []
+
+
+@pytest.mark.parametrize("what", ["editor", "parent", "window"])
+def test_hiding_the_editor_ends_a_drag(tk_root: tk.Tk, what: str) -> None:
+    frame = tk.Frame(tk_root)
+    frame.pack(fill="both", expand=True)
+    tk_root.deiconify()
+    tk_root.geometry("800x500+0+0")
+    editor = NodeEditor(frame, sample(), overview=False)
+    editor.pack(fill="both", expand=True)
+    tk_root.update()
+    drag(editor, title(editor, "photo"), (editor.board.winfo_width() - 3, 300), drop=False)
+    assert editor.board.grab is not None and editor.board._job_edge is not None
+    if what == "window":
+        tk_root.withdraw()
+    else:
+        (editor if what == "editor" else frame).pack_forget()
+    for _again in range(5):
+        tk_root.after(40)
+        tk_root.update()
+    assert editor.board.grab is None and editor.board._job_edge is None
+    origin = editor.origin
+    tk_root.after(100)
+    tk_root.update()
+    assert editor.origin == origin and at(editor, "photo") == (0, 0)
+
+
+def test_nodes_inserted_without_a_place_do_not_cover_each_other(tk_root: tk.Tk) -> None:
+    editor = show(tk_root, NodeGraph([Node("a"), Node("b", x=300)]))
+    for _again in range(3):
+        editor.insert(Node("n"))
+    first = at(editor, "n")
+    assert at(editor, "n-2") == by(first, 20, 20) and at(editor, "n-3") == by(first, 40, 40)
+    editor.insert(Node("n"), *first)
+    assert at(editor, "n-4") == first, "a place that is asked for is taken"
+    far = NodeGraph([Node("end", x=nodes_module.FAR, y=nodes_module.FAR)])
+    editor.graph = far
+    editor.see("end")
+    for _again in range(40):
+        editor.insert(Node("n"))
+    assert len(far) == 41, "at the end of the graph there is no further place, and the search for one stops"
+
+
+def test_the_arrows_reach_nodes_that_lie_on_top_of_each_other(tk_root: tk.Tk) -> None:
+    editor = show(tk_root, NodeGraph([Node("left"), Node("one", x=300), Node("two", x=300), Node("three", x=300), Node("right", x=600)]))
+    editor.current = "left"
+    for way, names in (("Right", ["one", "two", "three", "right", "right"]), ("Left", ["three", "two", "one", "left", "left"])):
+        for name in names:
+            key(editor, way)
+            assert editor.current == name
+
+
+BIG = {"rows": ["x"] * 64, "inputs": [f"i{index}" for index in range(64)], "width": 2000}
+
+
+@pytest.mark.parametrize("style", ["modern", *STYLES])
+def test_a_large_node_costs_no_more_pictures_than_the_view_is_large(tk_root: tk.Tk, style: str) -> None:
+    editor = show(tk_root, NodeGraph([Node("a", "A", **BIG)]), style=style, width=800, height=600, overview=False)
+    editor.zoom = 3
+    editor.selection = ["a"]
+    board = editor.board
+    width, height = board.view_size()
+    for place in ((-10, -10), (900, 900), (1900, 2400)):
+        editor.origin = place
+        editor.update()
+        pixels = sum(image.width() * image.height() for image in board._pictures)
+        assert tagged(editor, "node") and pixels < 8 * width * height, (place, pixels)
+
+
+@pytest.mark.parametrize("style", ["modern", *STYLES])
+def test_the_edges_of_a_large_node_are_where_the_node_ends(tk_root: tk.Tk, style: str) -> None:
+    editor = show(tk_root, NodeGraph([Node("a", "A", **BIG)]), style=style, width=800, height=600, overview=False)
+    editor.zoom = 3
+    wide, high = node_size(editor.graph.node("a"))
+    board = editor.board
+    size = board.view_size()
+    for place in ((-10, -10), (700, 700), (wide - 100, high - 100), (wide - 100, -10), (-10, high - 100)):
+        editor.origin = place
+        editor.update()
+        box, area = board.bbox("node"), editor.node_area("a")
+        for side in range(4):
+            if 0 <= area[side] <= size[side % 2]:
+                assert abs(box[side] - area[side]) <= 1, (place, side)  # places and sizes are rounded
+            elif side < 2:
+                assert box[side] <= 0, (place, side)
+            else:
+                assert box[side] >= size[side - 2], (place, side)
+
+
+def test_the_shade_of_a_large_node_does_not_change_while_the_view_moves(tk_root: tk.Tk) -> None:
+    editor = show(tk_root, NodeGraph([Node("a", "A", **BIG)]), style="beos", width=800, height=600, overview=False)
+    editor.zoom = 3
+    board, grey = editor.board, paint.rgb(tk_root, look.colours(editor)["window"])
+    for top in (600, 900, 1500):
+        editor.origin = 300, top
+        editor.update()
+        area = editor.node_area("a")
+        for y in (5, 200, 400):
+            found = [item for item in board.find_overlapping(300, y, 300, y) if "node" in board.gettags(item) and board.type(item) == "rectangle"]
+            share = (y - area[1]) / (area[3] - area[1] - 1)
+            assert paint.rgb(tk_root, board.itemcget(found[-1], "fill")) == pytest.approx(paint.tint(grey, 0.6 + 0.41 * share), abs=1)
+
+
+def test_another_graph_leaves_the_steps_of_the_program_alone(tk_root: tk.Tk) -> None:
+    done: list[str] = []
+    history = undo_module.UndoManager(tk_root)
+    history.record("Elsewhere", lambda: done.append("undone"), lambda: None)
+    editor = show(tk_root, history=history)
+    editor.graph = NodeGraph()
+    assert len(history) == 1 and history.undo() and done == ["undone"]
+
+
+@pytest.mark.parametrize("name", ["none", "photo"])
+def test_a_link_dropped_on_a_node_that_cannot_take_it_stays(tk_root: tk.Tk, name: str) -> None:
+    graph = NodeGraph([Node("photo", "Photo", outputs=["o"]), Node("blur", "Blur", inputs=["i"], x=300), Node("none", "None", outputs=["z"], x=300, y=200)],
+                      [Link("photo", "o", "blur", "i")])
+    editor = show(tk_root, graph)
+    drag(editor, editor.port_point(("blur", "in", "i")), title(editor, name), drop=False)
+    says = {"none": "None has no input", "photo": "the link already begins at Photo"}[name]
+    assert texts(editor, "reason") == [says]
+    send(editor, "<ButtonRelease-1>", title(editor, name))
+    assert len(graph.links) == 1 and editor.notice == says and not editor.history.can_undo
+    if name == "none":  # the other end, over a node without outputs
+        graph.add(Node("end", "End", inputs=["i"], y=200))
+        editor.update()
+        drag(editor, editor.link_point(graph.links[0], 0.05), title(editor, "end"))
+        assert len(graph.links) == 1 and editor.notice == "End has no output"
+
+
+def test_readonly_draws_a_dragged_node_where_it_is(tk_root: tk.Tk) -> None:
+    editor = show(tk_root, state="readonly")
+
+    def places() -> dict[str, list[float]]:
+        return {editor.board.itemcget(item, "text"): editor.board.coords(item) for item in editor.board.find_withtag("title")}
+
+    before = places()
+    drag(editor, title(editor, "photo"), by(title(editor, "photo"), 100, 40), drop=False)
+    editor.board.redraw()
+    assert places() == before and editor.board.grab is not None
+
+
+def test_a_change_of_data_from_1_to_true_is_a_change(tk_root: tk.Tk) -> None:
+    editor = show(tk_root, NodeGraph([Node("a", data={"on": 1})]))
+    graph = editor.graph
+    graph.replace(Node("a", data={"on": True}))
+    assert json.dumps(graph.to_dict()["nodes"][0]["data"]) == '{"on": true}'
+    assert editor.undo() and graph.node("a").data["on"] is not True
+    assert editor.redo() and graph.node("a").data["on"] is True
+    revision = graph.revision
+    graph.replace(Node("a", data={"on": True}))
+    assert graph.revision == revision, "the same again is no change"
+
+
+def test_a_batch_that_fails_leaves_no_node_chosen_that_is_not_there(tk_root: tk.Tk, errors: list[BaseException]) -> None:
+    graph = NodeGraph([Node("a", outputs=["o"]), Node("b", inputs=["i"], x=300)])
+    editor, seen = show(tk_root, graph), []
+    graph.watch(seen.append)
+    with pytest.raises(RuntimeError, match="stop"), graph.batch("Load"):
+        graph.add(Node("c", x=600))
+        link = graph.connect("a", "o", "b", "i")
+        editor.selection = ["a", "c"]
+        editor.selected_links = [link]
+        editor.update()
+        assert "c" in texts(editor, "title")
+        raise RuntimeError("stop")
+    assert editor.chosen == {"a"} and editor.current == "a" and editor.selected_links == [] and editor.chosen_links == frozenset()
+    editor.update()
+    assert texts(editor, "title") == ["b", "a"] and seen == [] and len(editor.history) == 0
+
+    def bad(_nodes: list[Node]) -> None:
+        raise KeyError("select")
+
+    with pytest.raises(RuntimeError, match="stop"), graph.batch("Load"):
+        graph.add(Node("c", x=600))
+        editor.selection = ["c"]
+        editor.on_select = bad
+        raise RuntimeError("stop")
+    assert [type(error) for error in errors] == [KeyError] and editor.chosen == frozenset()
+
+
+@pytest.mark.parametrize("kind", [tk.IntVar, tk.DoubleVar, tk.BooleanVar])
+def test_a_variable_that_cannot_hold_text_is_refused(tk_root: tk.Tk, kind: type[tk.Variable]) -> None:
+    with pytest.raises(ValueError, match="variable"):
+        NodeEditor(tk_root, sample(), variable=kind(tk_root))
+
+
+def test_a_graph_holds_no_more_than_can_be_read_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(nodes_module, "MAX_NODES", 3)
+    monkeypatch.setattr(nodes_module, "MAX_LINKS", 2)
+    graph = NodeGraph([Node("a", outputs=["o"]), Node("b", inputs=["i", "j"]), Node("c", inputs=["i", "j"])],
+                      [Link("a", "o", "b", "i"), Link("a", "o", "b", "j")])
+    with pytest.raises(ValueError, match="at most 3 nodes"):
+        graph.add(Node("d"))
+    with pytest.raises(LinkError, match="at most 2 links"):
+        graph.connect("a", "o", "c", "i")
+    assert graph.why_not(Link("a", "o", "c", "i"), without=Link("a", "o", "b", "i")) == "", "a link may still be moved"
+    graph.replace(dataclasses.replace(graph.node("b"), title="B"))
+    assert len(graph.links) == 2 and NodeGraph.from_dict(graph.to_dict()).to_dict() == graph.to_dict()
+
+
+# -- what no test looked at before ---------------------------------------------------------------------------
+
+
+def test_the_graph_that_was_shown_before_is_let_go(tk_root: tk.Tk) -> None:
+    old = sample()
+    editor = show(tk_root, old)
+    editor.graph = NodeGraph([Node("solo")])
+    old.remove("photo")
+    assert old._watchers == [] and editor.last_change is None and not editor.history.can_undo
+
+
+def test_a_change_is_dropped_when_on_change_changes_the_graph_itself(tk_root: tk.Tk) -> None:
+    editor = show(tk_root)
+
+    def answer(_change: GraphChange) -> None:
+        if "extra" not in editor.graph:
+            editor.graph.add(Node("extra"))
+
+    editor.on_change = answer
+    editor.selection = ["blur"]
+    assert not editor.delete_selection()
+    assert "blur" in editor.graph and "extra" in editor.graph, "what the callback did stays"
+
+
+def test_a_key_that_does_something_ends_a_drag(tk_root: tk.Tk) -> None:
+    editor = show(tk_root)
+    drag(editor, title(editor, "photo"), by(title(editor, "photo"), 60, 60), drop=False)
+    key(editor, "plus")
+    assert editor.board.grab is not None, "the view may change during a drag"
+    key(editor, "Control-a")
+    assert editor.board.grab is None and len(editor.selection) == 5
+    send(editor, "<ButtonRelease-1>", (400, 400))
+    assert at(editor, "photo") == (0, 0)
+
+
+def test_a_link_by_the_keys_ends_when_the_keyboard_goes_elsewhere(tk_root: tk.Tk) -> None:
+    editor = show(tk_root)
+    entry = tk.Entry(tk_root)
+    entry.pack()
+    editor.selection = ["blur"]
+    key(editor, "l")
+    assert editor.board.grab is not None
+    entry.focus_force()
+    tk_root.update()
+    assert editor.board.grab is None and editor.notice == ""
+
+
+def test_control_and_a_letter_still_work_while_a_link_is_made_by_the_keys(tk_root: tk.Tk) -> None:
+    editor = show(tk_root)
+    editor.graph.move({"blur": (300, 40)})
+    editor.selection = ["blur"]
+    key(editor, "l", "Control-z")
+    assert at(editor, "blur") == (240, 0) and editor.board.grab is None
