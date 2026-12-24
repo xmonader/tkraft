@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import tkinter as tk
+from decimal import Decimal
+from fractions import Fraction
+from tkinter import ttk
 from typing import Any
 
 import pytest
@@ -683,3 +686,206 @@ def test_scrolling_away_from_a_refused_name_drops_it(screen: tk.Tk) -> None:
     view.scroll_to(100)
     screen.update()
     assert view.editor is None and view.items[0]["text"] == "Item 000" and view.error == ""
+
+
+# -- reviewed defects --------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def errors(screen: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What Tk callbacks raise: it would only be printed."""
+    found: list[str] = []
+    monkeypatch.setattr(screen, "report_callback_exception", lambda _kind, error, _trace: found.append(f"{type(error).__name__}: {error}"))
+    return found
+
+
+def press_again(view: ListView, x: int, y: int) -> None:
+    """The second press of a double click; the first is at 20_000_000."""
+    mouse(view, "<ButtonPress-1>", x, y, time=20_000_100)
+
+
+def press_once(view: ListView, x: int, y: int) -> None:
+    mouse(view, "<ButtonPress-1>", x, y, time=20_000_000)
+    mouse(view, "<ButtonRelease-1>", x, y, 0x100, 20_000_020)
+
+
+def test_the_choice_box_reaches_the_edge_of_a_view_scrolled_sideways(screen: tk.Tk) -> None:
+    view = make(screen, 1, view="details", columns=[{"key": "k", "width": 900}], items=["a"])
+    view.value = [0]
+    view.update()
+    room = view.canvas.winfo_width()
+    assert view.canvas.bbox("back")[2] == room
+    for _ in range(4):
+        view.canvas.event_generate("<Button-5>", state=SHIFT, x=10, y=60)
+        view.update()
+        assert view.column_span("text")[0] < 0 and view.canvas.bbox("back")[2] == room
+
+
+@pytest.mark.parametrize("by", ["on_change", "value", "rename", "refused", "renamed", "press_while_renaming", "begin_rename", "double", "band"])
+def test_a_callback_may_destroy_the_view(screen: tk.Tk, errors: list[str], by: str) -> None:
+    view = make(screen, view="small" if by == "band" else "list", renamable=True, count=3)
+    activated: list[int] = []
+    if by == "on_change":
+        view.on_change = lambda _value: view.destroy()
+        mouse(view, "<ButtonPress-1>", *centre(view, 1))
+    elif by == "value":
+        view.on_change = lambda _value: view.destroy()
+        view.value = [1]
+    elif by == "band":
+        view.on_change = lambda _value: view.destroy()
+        mouse(view, "<ButtonPress-1>", view.canvas.winfo_width() - 5, view.canvas.winfo_height() - 5)
+        mouse(view, "<B1-Motion>", 5, -5, 0x100)
+        wait(screen, 120)
+    elif by == "double":
+        x, y = centre(view, 1)
+        press_once(view, x, y)
+        view.value = []
+        view.on_change = lambda _value: view.destroy()
+        view.on_activate = activated.append
+        press_again(view, x, y)
+    else:
+        if by == "refused":
+            view.on_rename = lambda _index, _text: view.destroy() or False
+        elif by == "renamed":
+            view.bind("<<Renamed>>", lambda _e: view.destroy())
+        else:
+            view.on_rename = lambda _index, _text: view.destroy()
+        view.begin_rename(0)
+        view.update()
+        assert view.editor is not None
+        if by == "press_while_renaming":
+            view.editor.insert(0, "x")
+            mouse(view, "<ButtonPress-1>", *centre(view, 2))
+        elif by == "begin_rename":
+            view.editor.insert(0, "x")
+            assert view.begin_rename(2) is False
+        else:
+            enter(view, "Report")
+    screen.update()
+    assert not view.winfo_exists() and errors == [] and activated == []
+
+
+@pytest.mark.parametrize(("items", "mode"), [([], "browse"), (["a"], "none")])
+def test_a_new_int_variable_is_taken_as_no_choice_where_it_cannot_hold(screen: tk.Tk, items: list[str], mode: str) -> None:
+    variable = tk.IntVar(screen)
+    view = ListView(screen, items=items, selectmode=mode, variable=variable)
+    assert view.value == [] and variable.get() == -1
+
+
+def test_a_refused_construction_leaves_no_widget_behind(screen: tk.Tk) -> None:
+    before = screen.winfo_children()
+    with pytest.raises(ValueError, match="not in the view"):
+        ListView(screen, items=["a"], selectmode="browse", variable=tk.IntVar(screen, value=7))
+    assert screen.winfo_children() == before
+
+
+@pytest.mark.parametrize("name", ["list", "details", "small"])
+def test_line_breaks_do_not_draw_over_other_rows(screen: tk.Tk, name: str) -> None:
+    view = make(screen, view=name, columns=["k"], items=[{"text": "a\nb\nc\nd", "values": ["e\nf\ng\nh"]}, "second"])
+    top, bottom = view.bbox(0)[1], view.bbox(0)[3]
+    for item in view.canvas.find_withtag("item0"):
+        if view.canvas.type(item) == "text":
+            _x0, y0, _x1, y1 = view.canvas.bbox(item)
+            assert top <= y0 and y1 <= bottom, view.canvas.itemcget(item, "text")
+    assert view.items[0]["text"] == "a\nb\nc\nd"
+
+
+def test_a_double_click_survives_the_items_being_replaced_by_the_choice(screen: tk.Tk, errors: list[str]) -> None:
+    view = make(screen, view="list", items=["a", "b", "c"])
+    activated: list[int] = []
+    view.on_activate = activated.append
+    view.on_change = lambda value: value and setattr(view, "items", ["x", "y", "z"] if view.items[0]["text"] == "a" else ["only"])
+    x, y = centre(view, 2)
+    press_once(view, x, y)
+    press_again(view, x, y)
+    assert view.cursor == -1 and activated == []
+    key(view, "Down")
+    assert errors == []
+
+
+def test_begin_rename_copes_with_a_list_shortened_by_the_rename_before(screen: tk.Tk) -> None:
+    view = make(screen, view="list", renamable=True, items=["a", "b", "c"])
+    view.bind("<<Renamed>>", lambda _e: setattr(view, "items", ["only"]))
+    view.begin_rename(0)
+    view.update()
+    assert view.editor is not None
+    view.editor.insert(0, "x")
+    assert view.begin_rename(2) is False and view.editor is None
+
+
+def test_decimals_and_fractions_sort_by_size(screen: tk.Tk) -> None:
+    given = [Decimal(9), Decimal(10), Decimal("NaN"), Decimal(100), Fraction(5, 2), Decimal("sNaN"), 3.5, Decimal(2)]
+    view = make(screen, columns=["price"], items=[{"text": str(x), "values": [x]} for x in given])
+    view.sort("price")
+    assert [view.items[i]["text"] for i in view.order] == ["2", "5/2", "3.5", "9", "10", "100", "NaN", "sNaN"]
+
+
+def test_a_rename_keeps_a_list_sorted_by_name_in_order(screen: tk.Tk) -> None:
+    view = make(screen, view="details", renamable=True, items=["a", "b", "c"])
+    view.sort("text")
+    view.begin_rename(0)
+    view.update()
+    enter(view, "z")
+    assert view.order == [1, 2, 0] and view.bbox(0)[1] > view.bbox(2)[1]
+
+
+def test_a_click_that_ends_a_rename_chooses_the_row_that_was_clicked(screen: tk.Tk) -> None:
+    view = make(screen, view="list", renamable=True, items=["a", "b", "c"])
+    activated: list[int] = []
+    view.on_activate = activated.append
+    view.sort("text")
+    view.begin_rename(0)
+    view.update()
+    assert view.editor is not None
+    view.editor.delete(0, "end")
+    view.editor.insert(0, "z")
+    x, y = centre(view, 2)
+    press_once(view, x, y)
+    assert view.value == [2] and view.order == [1, 2, 0]
+    press_again(view, x, y)
+    assert view.value == [2] and activated == [2]
+
+
+def test_a_change_of_style_recolours_an_open_editor(screen: tk.Tk) -> None:
+    kit = theme.attach(screen)
+    kit.set_mode("dark")
+    view = make(screen, view="list", renamable=True, on_rename=lambda _i, _t: False)
+    view.begin_rename(0)
+    view.update()
+    assert view.editor is not None
+    enter(view, "bad")
+    kit.set_style("win95")
+    screen.update()
+    screen.update()
+    assert view.editor is not None
+    palette, styles = view.palette(), ttk.Style(screen)
+    style = view.editor.cget("style")
+    assert styles.lookup(style, "fieldbackground") == palette["surface"] and styles.lookup(style, "foreground") == palette["text"]
+    message = [w for w in view.canvas.winfo_children() if isinstance(w, tk.Label)]
+    assert [w.cget("background") for w in message] == [palette["danger"]]
+
+
+@pytest.mark.parametrize("renaming", [False, True])
+def test_a_change_of_style_keeps_the_focus_item_in_view(screen: tk.Tk, renaming: bool) -> None:
+    kit = theme.attach(screen)
+    view = make(screen, 50, view="list", renamable=True)
+    view.canvas.focus_force()
+    key(view, "End")
+    if renaming:
+        view.begin_rename(49)
+        view.update()
+    assert view.bbox(49)[3] <= view.canvas.winfo_height()
+    kit.set_style("win95")
+    screen.update()
+    screen.update()
+    assert view.bbox(49)[3] <= view.canvas.winfo_height()
+    assert (view.editor is not None) is renaming
+
+
+@pytest.mark.parametrize("checkboxes", [False, True])
+def test_a_narrow_name_column_draws_nothing_over_the_next(screen: tk.Tk, checkboxes: bool) -> None:
+    view = make(screen, view="details", columns=["k"], items=["name"], name_width=32, checkboxes=checkboxes)
+    edge = view.column_span("text")[1]
+    for item in view.canvas.find_withtag("item0"):
+        if {"picture", "label"} & set(view.canvas.gettags(item)):
+            assert view.canvas.bbox(item)[2] <= edge + 1, view.canvas.gettags(item)

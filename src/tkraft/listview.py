@@ -24,8 +24,10 @@ returning ``False`` or a message to show.
 from __future__ import annotations
 
 import math
+import numbers
 import tkinter as tk
 from collections.abc import Callable, Iterable, Mapping
+from decimal import Decimal
 from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Any
@@ -89,11 +91,18 @@ def _columns(given: Iterable[Any]) -> list[_Column]:
 
 def _sort_value(value: Any) -> tuple[int, Any] | None:
     """What a value sorts as: numbers by size, then anything else as text without regard to case. None is missing."""
+    if isinstance(value, Decimal) and value.is_nan():  # comparing a signalling one raises
+        return None
     if value is None or value == "" or (isinstance(value, float) and math.isnan(value)):
         return None
-    if isinstance(value, (int, float)):
+    if isinstance(value, (numbers.Real, Decimal)):
         return 0, value
     return 1, str(value).casefold()
+
+
+def _one_line(text: str) -> str:
+    """``text`` for a row, which has room for one line."""
+    return " ".join(text.splitlines())
 
 
 class ListView(look.StateOption, look.Watchable, cells.Panel):
@@ -160,6 +169,8 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         self._band: tuple[int, int, int, int] | None = None
         self._band_base: tuple[set[int], bool] = (set(), False)
         self._band_job: str | None = None
+        self._shifted: int | None = None  # the item pressed, when closing the editor moved it from under the pointer
+        self._cursor_seen = False  # whether the focus item was in view when last drawn
         self._pointer = (0, 0)
         self._typed, self._typed_at = "", 0
         self._last_press = 0
@@ -209,10 +220,16 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         try:
             self.items = items
             if variable is not None:
-                if variable.get() != "":
+                raw: Any = variable.get()
+                # an IntVar starts at 0, which is no choice where there is no item to hold it
+                unset = isinstance(variable, tk.IntVar) and raw == 0 and (not self._items or selectmode == "none")
+                if raw != "" and not unset:
                     self._select_only(self._read_variable())
                 self._write_variable()
                 look.trace(self, variable, self._variable_written)
+        except Exception:
+            self.destroy()  # a refused view is not left in its parent
+            raise
         finally:
             self._silent -= 1
         look.follow(self, self._restyle)
@@ -267,6 +284,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         self._cursor = self._anchor = -1
         self._top = self._left = self._first = 0
         self._typed = ""
+        self._shifted = None
         self._pictures.clear()
         self._arrange()
         self._layout()
@@ -474,7 +492,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         if self._view == "large":
             return x + px(6), y + px(2), right - px(6), bottom - px(2)
         if self._view == "small":
-            used = self._text_offset + self._font.measure(self._items[index].text) + px(6)
+            used = self._text_offset + self._font.measure(_one_line(self._items[index].text)) + px(6)
             return x + px(2), y + 1, min(right - px(2), x + used), bottom - 1
         if self._view == "details":
             return x, y, x + self._total_width, bottom
@@ -508,12 +526,13 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         self._scroll(place // self._cols * self._cell[1])
         self._first = place
 
-    def _scroll(self, top: int, left: int | None = None) -> None:
+    def _scroll(self, top: int, left: int | None = None, keep_editor: bool = False) -> None:
         top = max(0, min(top, self._max_top()))
         left = self._left if left is None else max(0, min(left, self._total_width - self._room[0]))
         if (top, left) == (self._top, self._left):
             return
-        self._editor_left()
+        if not keep_editor:
+            self._editor_left()
         self._cancel_slow()
         if top != self._top:
             row = top // self._cell[1]
@@ -521,6 +540,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
                 self._first = row * self._cols
         self._top, self._left, self._hovered = top, left, -1
         self.redraw()
+        self._place_editor()
 
     def _bar(self, axis: str, what: str, amount: str, unit: str | None = None) -> None:
         total, page = (self._total_height(), self._body_height) if axis == "y" else (self._total_width, self._room[0])
@@ -550,11 +570,16 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
     def see(self, index: int) -> None:
         """Scroll as little as needed to show an item."""
         self._check_index(index)
+        self._scroll(self._top_showing(index))
+
+    def _top_showing(self, index: int) -> int:
+        """The scroll position nearest to the present one that shows an item."""
         _x, top, _right, bottom = self.bbox(index)
         if top < self._head:
-            self._scroll(self._top - (self._head - top))
-        elif bottom > self._room[1]:
-            self._scroll(self._top + min(bottom - self._room[1], top - self._head))
+            return self._top - (self._head - top)
+        if bottom > self._room[1]:
+            return self._top + min(bottom - self._room[1], top - self._head)
+        return self._top
 
     # -- choice ------------------------------------------------------------------------------------------------
     def _check_index(self, index: Any) -> int:
@@ -627,7 +652,8 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         self._write_variable()
         if not self._silent:
             self._changed()
-            self.event_generate("<<Changed>>")
+            if self.winfo_exists():  # a callback may have destroyed the view
+                self.event_generate("<<Changed>>")
 
     # -- the variable ------------------------------------------------------------------------------------------
     @property
@@ -731,7 +757,14 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         self._shape = ("", 0, 0)
         self._hovered = -1  # the new style may light nothing
         self._paint_panel(self._has_focus())
+        seen = self._cursor_seen
         self._layout()
+        if self._editor is not None:
+            self._editor.configure(style=look.entry_style(self, self.palette(), "TEntry"))
+        if self._message is not None:
+            self._colour_message()
+        if seen and self._cursor >= 0:
+            self._scroll(self._top_showing(self._cursor), keep_editor=True)  # taller rows may have pushed it out
 
     @property
     def _classic(self) -> bool:
@@ -775,6 +808,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
             self._draw_headings(palette, focused)
         if self._band is not None:
             self._draw_band(palette)
+        self._cursor_seen = self._cursor >= 0 and self._in_view(self._cursor)
         total = self._total_height()
         self.vbar.set(self._top / total if total else 0.0, min(1.0, (self._top + self._body_height) / total) if total else 1.0)
         across = self._total_width
@@ -824,7 +858,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         ink = palette["text"] if self.enabled else palette["text_disabled"]
         frame = self._hit_box(index)
         if self._view == "details":
-            frame = (frame[0], frame[1], min(frame[2], self._room[0] - self._left), frame[3])
+            frame = (frame[0], frame[1], min(frame[2], self._room[0]), frame[3])
         if chosen:
             back, chosen_ink = look.chosen(self, palette, focused)
             self._fill_box(frame, (tag, "back"), back)
@@ -843,14 +877,16 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
             centre = (x + self._cell[0] // 2, y + px(6) + size // 2)
         else:
             centre = (x + self._text_offset - px(6) - size // 2, y + self._cell[1] // 2)
-        picture = self._picture(item, size)
-        if picture is None:
-            quiet = palette["text_muted"] if self.enabled else palette["text_disabled"]
-            picture = icons.image(self, item.icon or "file", size, ink if item.icon or chosen else quiet)
-        canvas.create_image(*centre, image=self._keep(picture), tags=(tag, "picture"))
-        if not self.enabled and item.image is not None:
-            veil = paint.polygon(self, size, size, [(0, 0), (size, 0), (size, size), (0, size)], fill=palette["surface"], opacity=0.6)
-            canvas.create_image(*centre, image=self._keep(veil), tags=tag)
+        # a name column made very narrow has no room for the picture: it would cover the next column
+        if self._view != "details" or self._text_offset - px(6) <= px(self._columns[0].width):
+            picture = self._picture(item, size)
+            if picture is None:
+                quiet = palette["text_muted"] if self.enabled else palette["text_disabled"]
+                picture = icons.image(self, item.icon or "file", size, ink if item.icon or chosen else quiet)
+            canvas.create_image(*centre, image=self._keep(picture), tags=(tag, "picture"))
+            if not self.enabled and item.image is not None:
+                veil = paint.polygon(self, size, size, [(0, 0), (size, 0), (size, size), (0, size)], fill=palette["surface"], opacity=0.6)
+                canvas.create_image(*centre, image=self._keep(veil), tags=tag)
         left, top, right, bottom = self.label_box(index)
         if large:
             room = right - left - px(4)
@@ -861,8 +897,8 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
                 caption = self._captions[item.text, room] = tiles.wrap_caption(self._font, item.text, room)
             canvas.create_text((left + right) // 2, top, text=caption, anchor="n", justify="center", font=self._font, fill=ink,
                                tags=(tag, "label"))
-        else:
-            canvas.create_text(left, (top + bottom) // 2, text=self._cuts.cut(item.text, right - left), anchor="w", font=self._font,
+        elif self._view != "details" or right > left:  # with no room, ``cut`` would keep the whole text
+            canvas.create_text(left, (top + bottom) // 2, text=self._cuts.cut(_one_line(item.text), right - left), anchor="w", font=self._font,
                                fill=ink, tags=(tag, "label"))
         if self._view == "details":
             self._draw_values(index, ink, tag)
@@ -876,7 +912,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
             if value is None or right < 0 or left > self._room[0]:
                 continue
             x = right - pad if column.anchor == "e" else (left + right) // 2 if column.anchor == "center" else left + pad
-            self.canvas.create_text(x, (y + bottom) // 2, text=self._cuts.cut(str(value), right - left - 2 * pad), anchor=column.anchor,
+            self.canvas.create_text(x, (y + bottom) // 2, text=self._cuts.cut(_one_line(str(value)), right - left - 2 * pad), anchor=column.anchor,
                                     font=self._font, fill=ink, tags=(tag, "value"))
 
     def _draw_check(self, index: int, palette: dict[str, str], tag: str) -> None:
@@ -980,11 +1016,21 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         self._last_press = event.time
         self._cancel_slow()
         self._typed = ""
+        self._shifted = None
         if not self.enabled:
             return "break"
-        self._editor_left()
-        self.canvas.focus_set()
         x, y, state = event.x, event.y, int(event.state)
+        # found before an open editor is closed: a new name may move the rows of a sorted view
+        shown = self._items
+        box, index = self._on_check(x, y), self.index_at(x, y)
+        self._editor_left()
+        if not self.winfo_exists():
+            return "break"
+        if self._items is not shown:  # the program replaced the items on <<Renamed>>
+            box, index = self._on_check(x, y), self.index_at(x, y)
+        elif index is not None and self.index_at(x, y) != index:
+            self._shifted = index
+        self.canvas.focus_set()
         if y < self._head:
             column, edge = self._heading_at(x)
             if column is not None and edge:
@@ -993,13 +1039,11 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
                 self._held = column.key
                 self.redraw()
             return "break"
-        box = self._on_check(x, y)
         if box is not None:
             self._cursor = box
             self._check_many([box], box not in self._checked)
             self.redraw()
             return "break"
-        index = self.index_at(x, y)
         ctrl, shift = bool(state & CONTROL), bool(state & SHIFT)
         if index is None:
             keep = (ctrl or shift) and self.selectmode == "extended"
@@ -1025,10 +1069,14 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
             return "break"
         if event.y < self._head or self._on_check(event.x, event.y) is not None:
             return self._press(event)  # a quick second press on a heading or a box is one more press
-        index = self.index_at(event.x, event.y)
+        index = self._shifted if self._shifted is not None else self.index_at(event.x, event.y)
+        self._shifted = None
         if index is not None:
             if index not in self._selected:
+                items = self._items
                 self.select(index)
+                if not self.winfo_exists() or self._items is not items:  # a callback did away with the item
+                    return "break"
             self._cursor = index
             self._activate(index)
         return "break"
@@ -1281,7 +1329,8 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         if not (self.renamable and self.enabled):
             return False
         self.end_rename(True)
-        if self._editor is not None:
+        # the rename before may have been refused, or its callback destroyed the view or shortened the list
+        if not self.winfo_exists() or self._editor is not None or index >= len(self._items):
             return False
         self.see(index)
         entry = ttk.Entry(self.canvas, style=look.entry_style(self, self.palette(), "TEntry"), font="TkDefaultFont")
@@ -1311,7 +1360,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
             self._message.lift()
 
     def _finish_key(self, commit: bool) -> str:
-        if self.end_rename(commit):
+        if self.end_rename(commit) and self.winfo_exists():
             self.canvas.focus_set()
         return "break"
 
@@ -1345,6 +1394,8 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
                 elif isinstance(answer, str):
                     message = answer
             if message:
+                if not self.winfo_exists():  # nowhere to show it: the name is dropped
+                    return True
                 self._show_error(message)
                 return False
         had_focus = str(self.tk.call("focus")) == str(entry)
@@ -1358,17 +1409,27 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         if commit and new != old:
             self._items[index].text = new
             self.renamed = (index, old)
-            self.redraw()
-            self.event_generate("<<Renamed>>")
+            if self._sort is not None and self._sort[0] == TEXT:
+                self._arrange()
+                self._layout()
+            else:
+                self.redraw()
+            if self.winfo_exists():
+                self.event_generate("<<Renamed>>")
         return True
 
     def _show_error(self, message: str) -> None:
-        palette = self.palette()
         self.error = message
         if self._message is None:
-            self._message = tk.Label(self.canvas, borderwidth=0, padx=self._px(8), pady=self._px(3), font=look.font(self))
-        self._message.configure(text=message, background=palette["danger"], foreground=palette["accent_text"])
+            self._message = tk.Label(self.canvas, borderwidth=0, padx=self._px(8), pady=self._px(3))
+        self._message.configure(text=message)
+        self._colour_message()
         self._place_editor()
+
+    def _colour_message(self) -> None:
+        assert self._message is not None
+        palette = self.palette()
+        self._message.configure(background=palette["danger"], foreground=palette["accent_text"], font=look.font(self))
 
     # -- state -------------------------------------------------------------------------------------------------
     def _apply_enabled(self) -> None:
