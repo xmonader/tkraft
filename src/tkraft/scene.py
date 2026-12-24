@@ -94,7 +94,7 @@ Box = tuple[float, float, float, float]  # left, top, right, bottom
 SMALLEST, LARGEST = 0.01, 64.0  # zoom
 STEP = 1.25  # of the wheel and the keys
 LIMIT = 1e9  # places and sizes reach this far, so that no sum of them loses its fractions or ends as infinity
-DEEPEST = 50  # groups in groups that ``from_dict`` reads
+DEEPEST = 50  # groups in groups
 BOX_HANDLES = ("nw", "n", "ne", "e", "se", "s", "sw", "w")
 POINT_HANDLES = 12  # a line with more points has the handles of a box
 MANY = 600  # items to draw anew from which on everything is drawn anew
@@ -333,7 +333,10 @@ _COLOUR = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{9}|[0-9a-fA
 
 
 def _number(value: Any, name: str) -> float:
-    found = ctl.number(value, name)
+    try:
+        found = ctl.number(value, name)
+    except OverflowError:  # a whole number with hundreds of digits
+        raise ValueError(f"{name} must be from {-LIMIT:g} to {LIMIT:g}") from None
     if abs(found) > LIMIT:
         raise ValueError(f"{name} must be from {-LIMIT:g} to {LIMIT:g}, not {value!r}")
     return found
@@ -368,6 +371,10 @@ def _colour(value: Any, name: str) -> str:
 def _text(value: Any, name: str) -> str:
     if not isinstance(value, str):
         raise ValueError(f"{name} must be text, not {value!r}")
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        raise ValueError(f"{name} holds half a character") from None  # Tk can neither measure nor show it
     return value
 
 
@@ -551,6 +558,13 @@ class Item:
             self._values.update(values)
             self._touched("x" if all(name in ("x", "y") for name in changed) else "")
 
+    def _reshape(self, values: dict[str, Any]) -> None:
+        """The same with values that a resize worked out: ValueError when one of them is further than places and sizes reach."""
+        for name in ("x", "y"):
+            if LIMIT < abs(values[name]) < LIMIT + 1e-6:  # rounding took it over the end
+                values[name] = math.copysign(LIMIT, values[name])
+        self._take({name: self.options[name].check(value, name) for name, value in values.items()})
+
     def _touched(self, name: str = "") -> None:
         if name not in ("x", "y"):
             self._revision += 1
@@ -619,7 +633,7 @@ class RectItem(_Shape):
         return 0.0, 0.0, self.width, self.height
 
     def resize(self, left: float, top: float, right: float, bottom: float) -> None:
-        self._take({"x": self.x + left, "y": self.y + top, "width": _length(right - left, "width"), "height": _length(bottom - top, "height")})
+        self._reshape({"x": self.x + left, "y": self.y + top, "width": right - left, "height": bottom - top})
 
     def paint(self, painter: Painter) -> None:
         painter.rect(*self.box(), fill=self.fill, outline=self.outline, thickness=self.thickness, radius=self.radius)
@@ -680,7 +694,7 @@ class _Path(_Shape):
         self.points = [(left + (x - old[0]) * across, top + (y - old[1]) * down) for x, y in self.points]
 
     def _rescale(self, left: float, top: float, across: float, down: float) -> None:
-        self._take({"x": left + (self.x - left) * across, "y": top + (self.y - top) * down, "points": tuple((x * across, y * down) for x, y in self.points)})
+        self._reshape({"x": left + (self.x - left) * across, "y": top + (self.y - top) * down, "points": tuple((x * across, y * down) for x, y in self.points)})
 
     def _sides(self) -> Iterator[tuple[Point, Point]]:
         points = self.points
@@ -815,9 +829,9 @@ class TextItem(Item):
         key = (self.text, self.size, self.width, self.bold)
         # A scene that lost its last view keeps what was measured: a guess is no better.
         if self._laid is None or self._laid[0] != key or (ruler is not _GUESS and self._laid[2] != ruler.name):
-            lines = self.text.split("\n")
+            lines = [line.expandtabs(4) for line in self.text.split("\n")]  # Tk draws a tab up to a stop that depends on the pixels
             if self.width:
-                room = self.width / self.size
+                room = self.width / self.size * (1 + 1e-9)  # what fits exactly must not break because of a rounding
                 lines = [part for line in lines for part in _wrapped(line, room, lambda text: ruler.width(text, self.bold))]
             widest = max(ruler.width(line, self.bold) for line in lines) * self.size
             self._laid = key, (lines, widest, ruler.line * self.size), ruler.name
@@ -831,10 +845,10 @@ class TextItem(Item):
         return {name: place for name, place in super().handles().items() if name in ("w", "e")}  # the height follows from the text
 
     def resize(self, left: float, top: float, right: float, bottom: float) -> None:
-        self._take({"x": self.x + left, "y": self.y + top, "width": max(1.0, right - left)})
+        self._reshape({"x": self.x + left, "y": self.y + top, "width": max(1.0, right - left)})
 
     def _rescale(self, left: float, top: float, across: float, down: float) -> None:
-        self._take({"x": left + (self.x - left) * across, "y": top + (self.y - top) * down, "size": max(0.01, self.size * down), "width": self.width * across})
+        self._reshape({"x": left + (self.x - left) * across, "y": top + (self.y - top) * down, "size": max(0.01, self.size * down), "width": self.width * across})
 
     def paint(self, painter: Painter) -> None:
         lines, _widest, line = self.layout()
@@ -918,7 +932,7 @@ class PictureItem(Item):
         return 0.0, 0.0, float(width), float(height)
 
     def resize(self, left: float, top: float, right: float, bottom: float) -> None:
-        self._take({"x": self.x + left, "y": self.y + top, "width": _length(right - left, "width"), "height": _length(bottom - top, "height")})
+        self._reshape({"x": self.x + left, "y": self.y + top, "width": right - left, "height": bottom - top})
 
     def paint(self, painter: Painter) -> None:
         painter._picture(self.file(), self.box(), os.path.basename(self.source) if isinstance(self.source, str) else "")
@@ -1048,10 +1062,13 @@ class GroupItem(Item):
     def add(self, item: Item) -> Item:
         _check_free(item)
         owner: Any = self
+        above = 0
         while isinstance(owner, GroupItem):
             if owner is item:
                 raise ValueError("a group cannot be a part of itself")
-            owner = owner._owner
+            owner, above = owner._owner, above + 1
+        if above + _depth_of(item) > DEEPEST:  # a file with it could not be read again
+            raise ValueError(f"groups may lie in each other {DEEPEST} deep")
         self._items.append(item)
         item._owner = self
         item._serial = next(Item._serials)
@@ -1095,11 +1112,20 @@ class GroupItem(Item):
         old = self.box()
         across = (right - left) / (old[2] - old[0]) if old[2] > old[0] else 1.0
         down = (bottom - top) / (old[3] - old[1]) if old[3] > old[1] else 1.0
+        before, edge = self.geometry(), old[0] + right - left
+        last = [item for item in self._shown() if isinstance(item, TextItem) and not item.width and math.isclose(item.x + item.box()[2], old[2])]
         self._quiet = True
         try:
             for item in self._items:
                 item._rescale(old[0], old[1], across, down)
+            if across > 1:  # letters grow with the height only: text that reached the right side gets a width to reach it again
+                for item in last:
+                    if item.x + item.box()[2] < edge - 1e-6 * (right - left):
+                        item.width = edge - item.x
             self.move_to(self.x + left - old[0], self.y + top - old[1])
+        except Exception:  # a part would be too far away: none of them changes
+            self.restore(before)
+            raise
         finally:
             self._quiet = False
         self._touched()
@@ -1140,6 +1166,14 @@ def _check_free(item: Any) -> None:
         raise TypeError(f"only an Item can be added, not {item!r}")
     if item._owner is not None:
         raise ValueError(f"{item!r} is in a {'group' if isinstance(item._owner, GroupItem) else 'scene'} already")
+
+
+def _depth_of(item: Item) -> int:
+    """How many groups lie around the deepest part of an item, the item itself included."""
+    depth, parts = 0, [item]
+    while parts := [part for group in parts if isinstance(group, GroupItem) for part in group._items]:
+        depth += 1
+    return depth
 
 
 def _forget_measures(item: Item) -> None:
@@ -1345,7 +1379,7 @@ class Scene:
         if chosen.keys() == self._chosen.keys():
             return
         self._chosen = chosen
-        self._tell("on_select", self.selection)
+        self._tell("on_select", self.selection, lambda: self._chosen is chosen)
 
     # -- moving and resizing, as steps of the history -------------------------------------------------------------
 
@@ -1461,8 +1495,11 @@ class Scene:
         for view in self._views:
             view.stage.touch(item)
 
-    def _tell(self, name: str, what: Any) -> None:
+    def _tell(self, name: str, what: Any, still: Callable[[], bool] = lambda: True) -> None:
+        """Tell every view, for as long as it is ``still`` so: a callback that changes it again has told all of them already."""
         for view in tuple(self._views):
+            if not still():
+                return
             try:
                 if view in self._views:  # a callback of the one before may have closed it
                     view._told(name, what)
@@ -1479,6 +1516,11 @@ class Scene:
             self._views.remove(view)
         if not self._views:
             self._ruler = _GUESS  # a font lasts no longer than its window; the text keeps the size it was measured with
+
+    def _follow_font(self, view: SceneView) -> None:
+        """The theme changed, and maybe its font: text is measured with the one it is drawn with. One view does it for all."""
+        if view is self._views[0] and tkfont.nametofont("TkDefaultFont", root=view._root()).actual("family") != self._ruler.name[0]:
+            self._measure(_Ruler(view))
 
     def _measure(self, ruler: _Ruler) -> None:
         self._ruler = ruler
@@ -2461,13 +2503,15 @@ class SceneView(look.StateOption, tk.Frame):
         near = [(math.hypot(x - at[0], y - at[1]), name) for name, at in self.grips().items() if max(abs(x - at[0]), abs(y - at[1])) <= reach]
         return min(near)[1] if near else ""
 
-    def _pull(self, item: Item, handle: str, across: float, down: float, keep: bool = False) -> None:
-        """Move a handle of an item, to the grid when there is one."""
+    def _pull(self, item: Item, handle: str, across: float, down: float, keep: bool = False, snaps: tuple[bool, bool] = (True, True)) -> None:
+        """Move a handle of an item, to the grid when there is one. ``snaps``: whether it goes to the lines across and down."""
         grid = self._snap_grid()
         if grid:
             start, place = item.handles().get(handle, (0.0, 0.0)), item.scene_position
-            across = snapped(place[0] + start[0] + across, grid) - place[0] - start[0]
-            down = snapped(place[1] + start[1] + down, grid) - place[1] - start[1]
+            if snaps[0]:
+                across = snapped(place[0] + start[0] + across, grid) - place[0] - start[0]
+            if snaps[1]:
+                down = snapped(place[1] + start[1] + down, grid) - place[1] - start[1]
         item.pull(handle, across, down, keep)
 
     # -- the mouse ----------------------------------------------------------------------------------------------
@@ -2709,7 +2753,7 @@ class SceneView(look.StateOption, tk.Frame):
         if not useful:
             return
         before = item.geometry()
-        self._pull(item, "se" if "se" in useful else useful[-1], across * step, down * step)
+        self._pull(item, "se" if "se" in useful else useful[-1], across * step, down * step, snaps=(across != 0, down != 0))
         self._scene._record_resize(item, before, "keys")
 
     def _step(self, way: int, add: bool) -> None:
@@ -2788,7 +2832,8 @@ class SceneView(look.StateOption, tk.Frame):
             self.backing.paint(str(self["background"]), *look.field_edge(self, palette, focused=focused and self.enabled))
 
     def restyle(self) -> None:
-        """Take the colours of the theme."""
+        """Take the colours and the font of the theme."""
+        self._scene._follow_font(self)
         palette = look.colours(self)
         fill = palette["surface"] if self.enabled else palette["surface_alt"]
         tk.Frame.configure(self, background=fill)

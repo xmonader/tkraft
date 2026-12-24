@@ -269,6 +269,23 @@ def test_values_are_checked_when_they_are_set() -> None:
         Scene().add("box")  # type: ignore[arg-type]
 
 
+def test_text_with_half_a_character_is_refused() -> None:
+    text = TextItem("before")
+    with pytest.raises(ValueError, match="text holds half a character"):
+        text.text = "\ud83d"
+    assert text.text == "before"
+    with pytest.raises(ValueError, match=r"items\[0\]: text holds half a character"):
+        Scene.from_dict(json.loads('{"version": 1, "items": [{"kind": "text", "text": "\\ud83d"}]}'))
+    assert TextItem("\U0001f600").text == "\U0001f600", "a whole one is text"
+
+
+def test_a_number_too_large_for_a_fraction_is_a_wrong_value() -> None:
+    huge = 10 ** 400
+    for wrong in ({"kind": "rect", "x": huge}, {"kind": "rect", "order": -huge}, {"kind": "line", "points": [[0, 0], [huge, 1]]}):
+        with pytest.raises(ValueError, match="must be from"):
+            Scene.from_dict({"version": 1, "items": [wrong]})
+
+
 def test_an_item_is_in_one_place_only() -> None:
     box, group = RectItem(), GroupItem()
     made = Scene([box])
@@ -313,6 +330,67 @@ def test_a_group_is_resized_with_its_parts() -> None:
     assert group.to_dict() == before
 
 
+def test_a_group_as_wide_as_its_text_can_be_made_wider() -> None:
+    text, box = TextItem("hello world", 5, 0, size=20), RectItem(0, 40, 10, 10)
+    inner = GroupItem([text, box])
+    group = GroupItem([inner], 10, 10)
+    made = Scene([group])
+    before, (left, top, right, bottom) = group.to_dict(), group.scene_box
+    made.resize(group, left, top, left + 400, bottom)
+    assert group.scene_box == pytest.approx((left, top, left + 400, bottom)) and text.layout()[0] == ["hello world"]
+    made.resize(group, left, top, right, bottom)
+    assert group.scene_box == pytest.approx((left, top, right, bottom)) and text.layout()[0] == ["hello world"], "back again it still fits in one line"
+    made.undo()
+    made.undo()
+    assert group.to_dict() == before
+    made.resize(group, left, top, left + 2 * (right - left), top + 2 * (bottom - top))
+    assert text.width == 0 and text.size == 40, "in proportion the letters fill the room"
+
+
+def test_text_of_a_group_that_was_wider_does_not_break_because_of_a_rounding() -> None:
+    for size, place in itertools.product(range(8, 41), (0, 7, 15)):
+        text = TextItem("one two three", place, 0, size=size)
+        group = GroupItem([RectItem(0, 0, 5, 5), text])
+        made = Scene([group])
+        left, top, right, bottom = group.scene_box
+        for more in (20, 40, 20, 0):
+            made.resize(group, left, top, right + more, bottom)
+        assert text.layout()[0] == ["one two three"], (size, place)
+
+
+def test_text_inside_a_wider_box_of_its_group_stays_without_a_width() -> None:
+    text = TextItem("Label", 10, 10)
+    group = GroupItem([RectItem(0, 0, 200, 60), text])
+    Scene([group]).resize(group, 0, 0, 400, 60)
+    assert group.scene_box == (0, 0, 400, 60) and text.width == 0
+
+
+def test_a_resize_that_takes_a_part_too_far_changes_nothing() -> None:
+    near, far = RectItem(0, 0, 1, 1), RectItem(5e8, 0, 5, 5, visible=False)
+    for hidden in (far, LineItem([(0, 0), (9, 9)], x=5e8, visible=False), TextItem("a", 5e8, visible=False), PictureItem("no.png", 5e8, visible=False),
+                   GroupItem([RectItem(5e8, 0)], visible=False)):
+        if near.group is not None:
+            near.group.remove(near)
+        group = GroupItem([near, hidden])
+        made = Scene([group])
+        before = group.to_dict()
+        with pytest.raises(ValueError, match="must be from"):
+            made.resize(group, 0, 0, 1000, 1000)
+        assert group.to_dict() == before and not made.history.can_undo
+        assert Scene.from_dict(made.to_dict()).to_dict() == made.to_dict()
+        made.resize(group, 0, 0, 2, 2)
+        assert near.width == 2, "a smaller step is still possible"
+
+
+def test_a_box_can_be_resized_up_to_the_last_place() -> None:
+    chance = random.Random(7)
+    for _ in range(500):
+        box = RectItem(chance.uniform(-1e9, 1e9), 0, 1, 1)
+        made = Scene([box])
+        made.resize(box, 1e9, 0, 1e9, 5)
+        assert box.x == pytest.approx(1e9) and Scene.from_dict(made.to_dict()).items[0].x == box.x
+
+
 def test_text_is_broken_at_its_width_and_measured_by_the_window(root: tk.Tk) -> None:
     text = TextItem("one two three four", width=60, size=14)
     lines = text.layout()[0]
@@ -337,6 +415,41 @@ def test_text_is_broken_at_its_width_and_measured_by_the_window(root: tk.Tk) -> 
     assert view.stage.bbox(max(view.stage._shown[long].ids))[1] > 250, "and the next ones when they come into view"
     view.destroy()
     assert free.box() == measured
+
+
+def test_text_is_measured_with_the_font_of_a_new_theme(root: tk.Tk) -> None:
+    text = TextItem("The quick brown fox jumps over WWWW", 10, 10, size=20)
+    part = TextItem(text.text, 0, 0, size=20, width=150)
+    view = show(root, text, GroupItem([part], 10, 100))
+    second = SceneView(root, view.scene)
+    before = text.box()
+    theme.attach(root, {"style": "modern", "fonts": {"body": {"family": "DejaVu Sans Mono", "size": 10}}})
+    settle(root)
+    settle(root)
+    fresh = TextItem(text.text, 10, 10, size=20), TextItem(text.text, 0, 0, size=20, width=150)
+    third = SceneView(root, Scene(fresh))
+    assert fresh[0].box() != before, "the two fonts differ"
+    assert text.box() == fresh[0].box() and part.layout() == fresh[1].layout()
+    assert view.scene.items_in(*text.scene_box, whole=True) == [text], "the index has the new size"
+    drawn_ = view.stage.bbox(*view.stage._shown[text].ids)
+    assert drawn_[2] - drawn_[0] == pytest.approx(text.box()[2], rel=0.12)
+    ruler = view.scene._ruler
+    view.restyle()
+    second.restyle()
+    assert view.scene._ruler is ruler, "the same font is not measured again"
+    third.destroy()
+
+
+def test_text_with_tabs_is_measured_as_it_is_drawn(root: tk.Tk) -> None:
+    text = TextItem("a\tb\tc", 10, 10)
+    view = show(root, text)
+    for size in (14, 20, 40):
+        text.size = size
+        settle(root)
+        drawn_ = view.stage.bbox("item")
+        assert drawn_[2] - drawn_[0] == pytest.approx(text.box()[2], rel=0.12)
+        assert view.item_at(drawn_[2] - 4, 18) is text, "the last letter can be clicked"
+    assert text.text == "a\tb\tc" and text.to_dict()["text"] == "a\tb\tc", "the text itself keeps its tabs"
 
 
 def test_a_scene_goes_through_json_and_comes_back() -> None:
@@ -373,6 +486,28 @@ def test_what_cannot_be_written_says_so() -> None:
         deep = {"kind": "group", "items": [deep]}
     with pytest.raises(ValueError, match="deep"):
         item_from_dict(deep)
+
+
+def test_groups_lie_no_deeper_in_each_other_than_a_file_may_hold() -> None:
+    item: Item = RectItem()
+    for _ in range(scene.DEEPEST):
+        item = GroupItem([item])
+    written = json.loads(json.dumps(Scene([item]).to_dict()))
+    assert Scene.from_dict(written).to_dict() == written, "the deepest that is allowed"
+    deepest = item
+    while isinstance(deepest, GroupItem) and deepest.items:
+        deepest = deepest.items[0]
+    lowest = deepest.group
+    assert lowest is not None
+    lowest.add(GroupItem())
+    refused = GroupItem([RectItem()])
+    with pytest.raises(ValueError, match="50 deep"):
+        lowest.add(refused)
+    assert refused.group is None and len(lowest.items) == 2
+    item.scene.remove(item)  # type: ignore[union-attr]
+    with pytest.raises(ValueError, match="50 deep"):
+        GroupItem([item])
+    assert item.group is None
 
 
 class Pin(Item):
@@ -953,6 +1088,16 @@ def test_a_button_let_go_out_of_sight_ends_the_drag(root: tk.Tk) -> None:
     assert places(a) == [(40, 40)] and moved == [(a,)] and view._gesture is None
 
 
+def test_a_view_that_is_hidden_during_a_drag_puts_everything_back(root: tk.Tk) -> None:
+    a, _b, _c = row()
+    view = show(root, a)
+    drag(view, (40, 40), (90, 80), release=False)
+    assert places(a) == [(70, 60)] and view._gesture is not None
+    view.pack_forget()
+    settle(root)
+    assert places(a) == [(20, 20)] and view._gesture is None and not view.scene.history.can_undo
+
+
 def test_the_history_of_the_program_can_be_shared(root: tk.Tk) -> None:
     history = undo.UndoManager(root, bind_keys=False)
     made = Scene(history=history)
@@ -1030,6 +1175,33 @@ def test_a_resize_can_be_escaped_and_goes_to_the_grid(root: tk.Tk) -> None:
     assert a.scene_box == (100, 100, 200, 150)
 
 
+def test_a_key_that_resizes_leaves_the_other_direction_alone(root: tk.Tk) -> None:
+    box, line = RectItem(0, 0, 100, 50), LineItem([(0, 0), (30, 33)], x=0, y=100)
+    view = show(root, box, line, grid_step=20)
+    view.scene.select(box)
+    key(view, "Right", CONTROL | SHIFT)
+    assert (box.width, box.height) == (120, 50)
+    box.width = 90
+    key(view, "Down", CONTROL | SHIFT)
+    assert box.width == 90 and box.height in (60, 80)
+    view.scene.select(line)
+    key(view, "Right", CONTROL | SHIFT)
+    assert line.points[1][0] in (40, 60) and line.points[1][1] == 33
+
+
+def test_undoing_a_resize_leaves_an_item_alone_that_went_to_another_scene() -> None:
+    box = RectItem(0, 0, 100, 50)
+    first, second = Scene([box]), Scene()
+    first.resize(box, 0, 0, 200, 80)
+    first.remove(box)
+    first.undo()
+    assert (box.width, box.height) == (200, 80), "it is in no scene"
+    second.add(box)
+    first.redo()
+    first.undo()
+    assert (box.width, box.height) == (200, 80)
+
+
 def test_a_line_has_a_handle_on_each_point_and_text_only_at_its_sides(root: tk.Tk) -> None:
     line, text = LineItem([(0, 0), (100, 0)], x=50, y=50), TextItem("one two three", 50, 150)
     view = show(root, line, text)
@@ -1085,6 +1257,20 @@ def test_a_callback_that_fails_does_not_keep_the_news_from_the_other_view(root: 
     first.scene.select(a)
     assert told == [(a,)] and [type(error) for error in root.errors] == [IndexError]  # type: ignore[attr-defined]
     root.errors.clear()  # type: ignore[attr-defined]
+
+
+def test_a_callback_that_chooses_something_else_leaves_every_view_with_the_last_news(root: tk.Tk) -> None:
+    a, b, _c = row()
+    first = show(root, a, b)
+    second = SceneView(root, first.scene)
+    told: list[Any] = []
+    first.on_select = lambda items: first.scene.select(b) if items == (a,) else None
+    second.on_select = told.append
+    first.scene.select(a)
+    assert first.scene.selection == (b,) and told == [(b,)]
+    first.on_select = None
+    first.scene.select([a, b])
+    assert told[1:] == [(a, b)]
 
 
 def test_another_scene_can_be_shown(root: tk.Tk) -> None:
