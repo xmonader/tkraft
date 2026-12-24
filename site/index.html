@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TKraft: modern components for Tkinter</title>
-<meta name="description" content="A Python library that redraws Tkinter programs in a modern light or dark look or in a Windows 95 or BeOS look, with data grids, charts, Gantt, docking, editors and printing. No dependencies.">
+<meta name="description" content="A Python library that redraws Tkinter programs in a modern light or dark look or in a Windows 95 or BeOS look, with data grids, a spreadsheet, charts, Gantt, docking, a ribbon, editors, diagrams and printing. No dependencies.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preload" href="recursive.woff2" as="font" type="font/woff2" crossorigin>
@@ -24,7 +24,7 @@
 </nav>
 <div class="pitch">
 <h1>Your Tkinter program, redrawn</h1>
-<p>TKraft gives Tkinter smooth shapes, light and dark mode, two classic styles, and the components it never had: data grids, charts, docking, editors, printing. It is plain Python and needs nothing but the standard library.</p>
+<p>TKraft gives Tkinter smooth shapes, light and dark mode, two classic styles, and the components it never had: data grids, spreadsheets, charts, docking, ribbons, editors, diagrams, printing. It is plain Python and needs nothing but the standard library.</p>
 <p class="actions"><a class="relief" href="#start">Get started</a><a class="relief" href="#components">See the components</a></p>
 </div>
 <figure class="wipe" id="wipe">
@@ -60,7 +60,7 @@ root.mainloop()</code></pre>
 <figcaption><h3>Modern</h3><p>The default. Rounded shapes and soft shadows, in light and dark.</p></figcaption></figure>
 <figure><div class="shot"><img src="shots/style-win95.webp" width="2200" height="1400" alt="The same page in the win95 style: grey window, square corners, two tone bevels and navy selection" loading="lazy"></div>
 <figcaption><h3>Windows 95</h3><p>Square corners, grey surfaces and two tone bevels. It has one appearance.</p></figcaption></figure>
-<figure><div class="shot"><img src="shots/style-beos.webp" width="2200" height="1400" alt="The same page in the beos style: light grey window, slightly cut corners and shaded buttons" loading="lazy"></div>
+<figure><div class="shot"><img src="shots/style-beos.webp" width="2200" height="1400" alt="The same page in the beos style: grey panels, slightly cut corners and shaded buttons" loading="lazy"></div>
 <figcaption><h3>BeOS</h3><p>Drawn from the colours and bevels of Haiku. It has one appearance.</p></figcaption></figure>
 </div>
 <div class="lines choose">
@@ -79,7 +79,7 @@ root.mainloop()</code></pre></div>
 <h2>Components</h2>
 <p>Every picture is a real window: a page of the gallery that comes with the library, or a small program made for the picture.</p>
 <div class="browser">
-<div class="tabs" role="tablist" aria-label="Components" aria-orientation="vertical"><a role="tab" id="tab-charts" href="#charts" aria-controls="charts">Charts</a><a role="tab" id="tab-grid" href="#grid" aria-controls="grid">Data grid</a><a role="tab" id="tab-calendar" href="#calendar" aria-controls="calendar">Calendar</a><a role="tab" id="tab-docking" href="#docking" aria-controls="docking">Docking</a><a role="tab" id="tab-writing" href="#writing" aria-controls="writing">Rich text</a><a role="tab" id="tab-editors" href="#editors" aria-controls="editors">Code editor</a><a role="tab" id="tab-preview" href="#preview" aria-controls="preview">Printing</a><a role="tab" id="tab-buttons" href="#buttons" aria-controls="buttons">Buttons</a><a role="tab" id="tab-fields" href="#fields" aria-controls="fields">Text fields</a><a role="tab" id="tab-selection" href="#selection" aria-controls="selection">Selection</a><a role="tab" id="tab-pickers" href="#pickers" aria-controls="pickers">Pickers</a><a role="tab" id="tab-lists" href="#lists" aria-controls="lists">Trees and lists</a><a role="tab" id="tab-feedback" href="#feedback" aria-controls="feedback">Feedback</a><a role="tab" id="tab-indicators" href="#indicators" aria-controls="indicators">Indicators</a><a role="tab" id="tab-navigation" href="#navigation" aria-controls="navigation">Navigation</a><a role="tab" id="tab-windows" href="#windows" aria-controls="windows">Windows</a><a role="tab" id="tab-pictures" href="#pictures" aria-controls="pictures">Pictures</a></div>
+<div class="tabs" role="tablist" aria-label="Components" aria-orientation="vertical"><a role="tab" id="tab-charts" href="#charts" aria-controls="charts">Charts</a><a role="tab" id="tab-grid" href="#grid" aria-controls="grid">Data grid</a><a role="tab" id="tab-calendar" href="#calendar" aria-controls="calendar">Calendar</a><a role="tab" id="tab-docking" href="#docking" aria-controls="docking">Docking</a><a role="tab" id="tab-writing" href="#writing" aria-controls="writing">Rich text</a><a role="tab" id="tab-editors" href="#editors" aria-controls="editors">Code editor</a><a role="tab" id="tab-preview" href="#preview" aria-controls="preview">Printing</a><a role="tab" id="tab-buttons" href="#buttons" aria-controls="buttons">Buttons</a><a role="tab" id="tab-fields" href="#fields" aria-controls="fields">Text fields</a><a role="tab" id="tab-selection" href="#selection" aria-controls="selection">Selection</a><a role="tab" id="tab-pickers" href="#pickers" aria-controls="pickers">Pickers</a><a role="tab" id="tab-lists" href="#lists" aria-controls="lists">Trees and lists</a><a role="tab" id="tab-feedback" href="#feedback" aria-controls="feedback">Feedback</a><a role="tab" id="tab-indicators" href="#indicators" aria-controls="indicators">Indicators</a><a role="tab" id="tab-navigation" href="#navigation" aria-controls="navigation">Navigation</a><a role="tab" id="tab-windows" href="#windows" aria-controls="windows">Windows</a><a role="tab" id="tab-pictures" href="#pictures" aria-controls="pictures">Pictures and diagrams</a></div>
 <div class="panels">
 <article role="tabpanel" id="charts" aria-labelledby="tab-charts">
 <div class="shot"><img class="light " src="shots/charts-light.webp" width="2360" height="1560" alt="The charts page of the gallery" loading="lazy"><img class="dark " src="shots/charts-dark.webp" width="2360" height="1560" alt="The charts page of the gallery, dark" loading="lazy"></div>
@@ -132,6 +132,18 @@ table = grid.DataGrid(
 table.pack(fill=<s>"both"</s>, expand=<b>True</b>)
 table.group_by([<s>"city"</s>])
 table.to_csv(<s>"customers.csv"</s>)</code></pre></div>
+<div class="part"><div class="shot"><img class="light " src="shots/sheet-light.webp" width="1520" height="800" alt="A spreadsheet of a household budget for three months, with the formula of a total being edited" loading="lazy"><img class="dark " src="shots/sheet-dark.webp" width="1520" height="800" alt="A spreadsheet of a household budget for three months, with the formula of a total being edited, dark" loading="lazy"></div>
+<div class="about"><div><h4>Spreadsheet</h4><p><code>Sheet</code> is a grid of cells addressed as in other spreadsheets, with formulas such as SUM, AVERAGE and IF. Ranges can be copied, filled and undone, and it reads and writes CSV.</p></div>
+<pre tabindex="0"><code data-run><b>from</b> tkraft.sheet <b>import</b> Sheet
+
+sheet = Sheet(root, [
+    [<s>"Item"</s>, <s>"Price"</s>],
+    [<s>"Tea"</s>, 2.5],
+    [<s>"Milk"</s>, 1.2],
+    [<s>"Total"</s>, <s>"=SUM(B2:B3)"</s>],
+], frozen_rows=1)
+sheet.set_format(<s>"B2:B4"</s>, number=<s>"#,##0.00"</s>)
+sheet.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre></div></div>
 </article>
 <article role="tabpanel" id="calendar" aria-labelledby="tab-calendar">
 <div class="shot"><img class="light " src="shots/calendar-light.webp" width="2360" height="1560" alt="The calendar page of the gallery" loading="lazy"><img class="dark " src="shots/calendar-dark.webp" width="2360" height="1560" alt="The calendar page of the gallery, dark" loading="lazy"></div>
@@ -185,7 +197,7 @@ area = MdiArea(root)
 area.pack(fill=<s>"both"</s>, expand=<b>True</b>)
 area.add(<s>"Letter"</s>, tk.Text, icon=<s>"file"</s>, size=(420, 300))
 area.add(<s>"Minutes"</s>, tk.Text, icon=<s>"file"</s>, size=(420, 300))</code></pre></div></div>
-<div class="part"><div class="about"><div><h4>Tear-off tabs</h4><p>A tab dragged up or down out of its strip becomes a window. Tabs that share a group take documents from each other.</p></div>
+<div class="part"><div class="about"><div><h4>Tear-off tabs</h4><p>A tab dragged up or down out of its strip becomes a window, if its document is a <code>tk.Frame</code>. Tabs that share a group take documents from each other.</p></div>
 <pre tabindex="0"><code data-run><b>import</b> tkinter <b>as</b> tk
 <b>from</b> tkraft <b>import</b> pages
 
@@ -360,6 +372,15 @@ bar.pack(fill=<s>"x"</s>)
 band = bar.add(<s>"tools"</s>, navigation.Toolbar, title=<s>"Standard"</s>)
 tools = band.content
 tools.add_button(<s>"save"</s>, <s>"Save"</s>, <b>lambda</b>: print(<s>"Saved"</s>))</code></pre></div></div>
+<div class="part"><div class="shot"><img class="light " src="shots/ribbon-light.webp" width="2080" height="720" alt="A text editor with a ribbon: a row of tabs over groups for the clipboard, the font, the paragraph, styles and editing" loading="lazy"><img class="dark " src="shots/ribbon-dark.webp" width="2080" height="720" alt="A text editor with a ribbon: a row of tabs over groups for the clipboard, the font, the paragraph, styles and editing, dark" loading="lazy"></div>
+<div class="about"><div><h4>Ribbon</h4><p>Tabs across the top of a window, each with named groups of commands, menus and galleries. When the window narrows, groups shrink and then fold into one button. The ribbon can be folded to its tabs and worked from the keyboard.</p></div>
+<pre tabindex="0"><code data-run><b>from</b> tkraft.ribbon <b>import</b> Ribbon
+
+bar = Ribbon(root)
+bar.pack(fill=<s>"x"</s>)
+clipboard = bar.add_tab(<s>"Home"</s>).add_group(<s>"Clipboard"</s>, icon=<s>"copy"</s>)
+clipboard.add_button(<s>"Copy"</s>, <b>lambda</b>: print(<s>"Copy"</s>), icon=<s>"copy"</s>, large=<b>True</b>)
+bar.quick.add_button(<s>"Save"</s>, <b>lambda</b>: print(<s>"Saved"</s>), icon=<s>"save"</s>)</code></pre></div></div>
 </article>
 <article role="tabpanel" id="windows" aria-labelledby="tab-windows">
 <div class="shot"><img class="light " src="shots/windows-light.webp" width="2360" height="1560" alt="The windows page of the gallery" loading="lazy"><img class="dark " src="shots/windows-dark.webp" width="2360" height="1560" alt="The windows page of the gallery, dark" loading="lazy"></div>
@@ -397,13 +418,32 @@ form.pack(fill=<s>"x"</s>, padx=12, pady=12)</code></pre></div></div>
 </article>
 <article role="tabpanel" id="pictures" aria-labelledby="tab-pictures">
 <div class="shot"><img class="light " src="shots/pictures-light.webp" width="2360" height="1560" alt="The pictures page of the gallery" loading="lazy"><img class="dark " src="shots/pictures-dark.webp" width="2360" height="1560" alt="The pictures page of the gallery, dark" loading="lazy"></div>
-<div class="about"><div><h3>Pictures</h3><p>A viewer that zooms at the pointer and turns pictures, and a carousel for slides.</p></div>
+<div class="about"><div><h3>Pictures and diagrams</h3><p>A viewer that zooms at the pointer and turns pictures, and a carousel for slides. Below them are a surface of movable shapes and a node editor.</p></div>
 <pre tabindex="0"><code data-run><b>import</b> tkinter <b>as</b> tk
 <b>from</b> tkraft <b>import</b> imageview
 
 photo = tk.PhotoImage(width=320, height=200)
 view = imageview.ImageView(root, photo)
 view.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre></div>
+<div class="part"><div class="shot"><img class="light " src="shots/scene-light.webp" width="1720" height="1040" alt="A floor plan drawn on a zoomable surface with a grid, the kitchen table chosen and surrounded by resize handles" loading="lazy"><img class="dark " src="shots/scene-dark.webp" width="1720" height="1040" alt="A floor plan drawn on a zoomable surface with a grid, the kitchen table chosen and surrounded by resize handles, dark" loading="lazy"></div>
+<div class="about"><div><h4>Scene</h4><p>Rectangles, ellipses, lines, polygons, text, pictures and groups on a surface that zooms and scrolls. The user chooses, moves and resizes them, with a grid to snap to and undo.</p></div>
+<pre tabindex="0"><code data-run><b>from</b> tkraft.scene <b>import</b> RectItem, Scene, SceneView, TextItem
+
+plan = Scene()
+plan.add(RectItem(40, 40, 160, 90, fill=<s>"accent_soft"</s>, outline=<s>"accent"</s>))
+plan.add(TextItem(<s>"Kitchen"</s>, 52, 52))
+view = SceneView(root, plan, grid_step=20)
+view.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre></div></div>
+<div class="part"><div class="shot"><img class="light " src="shots/nodes-light.webp" width="1880" height="880" alt="A node editor with five steps of an image pipeline joined by curved links, and a small map in the corner" loading="lazy"><img class="dark " src="shots/nodes-dark.webp" width="1880" height="880" alt="A node editor with five steps of an image pipeline joined by curved links, and a small map in the corner, dark" loading="lazy"></div>
+<div class="about"><div><h4>Node editor</h4><p><code>NodeEditor</code> shows boxes with input and output ports joined by curved links. Dragging from a port makes a link, and a link that would not fit the type of the port is refused with the reason.</p></div>
+<pre tabindex="0"><code data-run><b>from</b> tkraft.nodes <b>import</b> Node, NodeEditor, NodeGraph, Port
+
+graph = NodeGraph([
+    Node(<s>"photo"</s>, <s>"Photo"</s>, outputs=[Port(<s>"image"</s>, <s>"image"</s>)]),
+    Node(<s>"blur"</s>, <s>"Blur"</s>, inputs=[Port(<s>"image"</s>, <s>"image"</s>)], x=260),
+])
+graph.connect(<s>"photo"</s>, <s>"image"</s>, <s>"blur"</s>, <s>"image"</s>)
+NodeEditor(root, graph).pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre></div></div>
 </article>
 </div>
 </div>

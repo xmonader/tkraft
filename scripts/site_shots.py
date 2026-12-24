@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHOTS = ROOT / "site" / "shots"
 PAGES = ("overview", "buttons", "fields", "selection", "pickers", "grid", "lists", "charts", "calendar", "pictures", "feedback", "indicators", "navigation", "docking", "windows", "editors", "writing")
 OTHERS = ("workbench", "orders", "preview")
-SCENES = ("launcher", "gantt", "treemap", "hexview", "diffview", "listview", "treetable", "daterange", "mdi", "coolbar")
+SCENES = ("launcher", "gantt", "treemap", "hexview", "diffview", "listview", "treetable", "daterange", "mdi", "coolbar", "sheet", "ribbon", "scene", "nodes")
 DIALOGS = ("savedialog", "aboutdialog", "pagesetup")
 STYLES = ("style-modern", "style-win95", "style-beos")  # the same gallery page in each style
 STYLE_PAGE = "selection"
@@ -337,6 +337,125 @@ def coolbar(root: tk.Tk, mode: str, _folder: Path) -> None:
     for icon, label in (("save", "Save"), ("copy", "Copy"), ("undo", "Undo"), ("redo", "Redo"), ("print", "Print")):
         tools.add_button(icon, label, lambda: None)
     bar.add("find", lambda parent: search.SearchBox(parent, placeholder="Search"), title="Search", min_width=120, ideal_width=240)
+
+
+def sheet(root: tk.Tk, mode: str, _folder: Path) -> None:
+    from tkraft.sheet import Sheet
+
+    body = window(root, mode, "Budget 2027", 760, 400)
+    rows: list[list[Any]] = [["Household", "January", "February", "March", "Quarter"]]
+    spent = (("Rent", 950, 950, 950), ("Groceries", 412.6, 388.15, 431.4), ("Electricity", 96.3, 104.8, 81.25),
+             ("Internet", 39.9, 39.9, 39.9), ("Transport", 120, 98.5, 134), ("Insurance", 64, 64, 64), ("Leisure", 180, 145.75, 210))
+    for number, row in enumerate(spent, start=2):
+        rows.append([*row, f"=SUM(B{number}:D{number})"])
+    last = len(spent) + 1
+    rows.append(["Spent", *(f"=SUM({column}2:{column}{last})" for column in "BCDE")])
+    rows.append(["Income", 2400, 2400, 2550, f"=SUM(B{last + 2}:D{last + 2})"])
+    rows.append(["Left over", *(f"={column}{last + 2}-{column}{last + 1}" for column in "BCDE")])
+    table = Sheet(body, rows, rows=12, columns=6, frozen_rows=1, column_width=108, visible_rows=12)
+    table.set_column_width(0, 130)
+    table.set_format("B2:E11", number="#,##0.00")
+    table.set_format("B1:E1", align="right")
+    table.pack(fill="both", expand=True)
+    settle(root, 0.5)
+    table.focus_force()
+    table.select("E9")
+    table.edit()  # the picture shows the formula behind the total
+
+
+def ribbon(root: tk.Tk, mode: str, _folder: Path) -> None:
+    from tkinter import ttk
+
+    from tkraft.ribbon import Choice, Ribbon
+
+    body = window(root, mode, "Letter to the builder", 1040, 360)
+    body.configure(padding=0)
+    bar = Ribbon(body)
+    bar.pack(fill="x")
+
+    def nothing(*_value: Any) -> None:
+        pass
+
+    home = bar.add_tab("Home")
+    clipboard = home.add_group("Clipboard", icon="copy")
+    clipboard.add_split("Paste", nothing, [("Paste as text", nothing)], icon="copy", large=True)
+    clipboard.add_button("Cut", nothing, icon="close")
+    clipboard.add_button("Copy", nothing, icon="copy")
+    font = home.add_group("Font", icon="bold")
+    family = ttk.Combobox(font, values=["Serif", "Sans", "Monospace"], width=10)
+    family.set("Serif")
+    font.add_widget(family)
+    size = ttk.Combobox(font, values=["10", "11", "12", "14"], width=4)
+    size.set("11")
+    font.add_widget(size)
+    for text, icon, on in (("Bold", "bold", True), ("Italic", "italic", False), ("Underline", "underline", False)):
+        font.add_toggle(text, nothing, icon=icon, value=on)
+    paragraph = home.add_group("Paragraph", icon="align_left")
+    for text, icon in (("Bullets", "list_bullet"), ("Numbering", "list_number"), ("Indent", "indent")):
+        paragraph.add_button(text, nothing, icon=icon)
+    home.add_group("Styles").add_gallery("Styles", [Choice("h1", "Title"), Choice("h2", "Heading"), Choice("p", "Body"), Choice("q", "Quote")], value="p")
+    editing = home.add_group("Editing", icon="search")
+    editing.add_button("Find", nothing, icon="search", large=True)
+    bar.add_tab("Insert")
+    bar.add_tab("View")
+    bar.quick.add_button("Save", nothing, icon="save")
+    bar.quick.add_button("Undo", nothing, icon="undo")
+    page = tk.Text(body, wrap="word", borderwidth=0, highlightthickness=0, padx=40 * SCALE, pady=16 * SCALE, height=8)
+    page.insert("1.0", "Dear Mr Keller,\n\nThank you for the offer for the new roof. We accept it and would like the work to start in the first "
+                       "week of January. Please send the date on which the scaffolding arrives, so that we can clear the drive.\n\n"
+                       "Yours sincerely,\nAlice Moreau\n")
+    page.pack(fill="both", expand=True)
+
+
+def scene(root: tk.Tk, mode: str, _folder: Path) -> None:
+    """A floor plan with the kitchen table chosen."""
+    from tkraft.scene import EllipseItem, LineItem, RectItem, Scene, SceneView, TextItem
+
+    body = window(root, mode, "Ground floor", 860, 520)
+    plan = Scene()
+    rooms = (("Living room", 0, 0, 360, 260), ("Kitchen", 360, 0, 260, 180), ("Hall", 360, 180, 260, 80),
+             ("Study", 0, 260, 220, 160), ("Bedroom", 220, 260, 260, 160), ("Bathroom", 480, 260, 140, 160))
+    for name, x, y, width, height in rooms:
+        plan.add(RectItem(x, y, width, height, fill="surface", outline="text", thickness=4, movable=False, selectable=False))
+        plan.add(TextItem(name, x + 12, y + 10, size=15, bold=True, movable=False, selectable=False))
+    for x, y, width, height in ((24, 60, 70, 160), (140, 100, 90, 60), (250, 232, 90, 20), (380, 40, 40, 120), (20, 300, 120, 50), (240, 300, 120, 100), (500, 370, 100, 40)):
+        plan.add(RectItem(x, y, width, height, fill="accent_soft", outline="accent", radius=6))
+    plan.add(EllipseItem(52, 362, 36, 36, fill="surface_alt"))
+    plan.add(EllipseItem(540, 290, 46, 60, fill="surface_alt"))
+    for points in ([(360, 200), (360, 244)], [(400, 260), (450, 260)], [(150, 260), (195, 260)], [(520, 260), (565, 260)]):
+        plan.add(LineItem(points, outline="surface", thickness=6, movable=False, selectable=False))
+    table = plan.add(EllipseItem(470, 66, 96, 78, fill="accent_soft", outline="accent"))
+    view = SceneView(body, plan, grid_step=20)
+    view.pack(fill="both", expand=True)
+    settle(root, 0.5)
+    view.zoom = 1.08 * SCALE  # a unit of the scene is one screen pixel at zoom 1
+    view.center_on(310, 210)
+    view.focus_force()
+    plan.select(table)
+
+
+def nodes(root: tk.Tk, mode: str, _folder: Path) -> None:
+    """The steps that turn a photograph into a smaller, sharpened copy."""
+    from tkraft.nodes import Node, NodeEditor, NodeGraph, Port
+
+    body = window(root, mode, "Image pipeline", 940, 440)
+    picture = [Port("image", "image")]
+    graph = NodeGraph([
+        Node("load", "Load file", outputs=picture, rows=["beach.png"], x=0, y=60),
+        Node("resize", "Resize", inputs=picture, outputs=picture, rows=["1600 x 1067"], x=240, y=0),
+        Node("mask", "Edge mask", inputs=picture, outputs=[Port("mask", "mask")], rows=["threshold 0.2"], x=240, y=160),
+        Node("sharpen", "Sharpen", inputs=[Port("image", "image"), Port("mask", "mask")], outputs=picture, rows=["amount 0.6"], x=480, y=60),
+        Node("save", "Save file", inputs=picture, rows=["beach-small.jpg"], x=720, y=60),
+    ])
+    for source, output, target, entry in (("load", "image", "resize", "image"), ("load", "image", "mask", "image"),
+                                          ("resize", "image", "sharpen", "image"), ("mask", "mask", "sharpen", "mask"),
+                                          ("sharpen", "image", "save", "image")):
+        graph.connect(source, output, target, entry)
+    editor = NodeEditor(body, graph, colours={"image": "accent", "mask": "warning"})
+    editor.pack(fill="both", expand=True)
+    settle(root, 0.5)
+    editor.fit()
+    editor.choose(["sharpen"])
 
 
 def dialog(root: tk.Tk, name: str, mode: str, folder: Path) -> None:

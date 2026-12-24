@@ -93,3 +93,10 @@ def test_every_example_program_is_listed() -> None:
     programs = sorted(path.name for path in (ROOT / "examples").glob("*.py") if path.name != "launcher.py")
     missing = [name for name in programs if f"__REPOSITORY__/blob/HEAD/examples/{name}" not in PAGE.links]
     assert programs and not missing
+
+
+@pytest.mark.parametrize("module", ["sheet", "ribbon", "scene", "nodes"])
+def test_a_component_is_shown_in_both_appearances_with_a_sample(module: str) -> None:
+    for mode in ("light", "dark"):
+        assert f"shots/{module}-{mode}.webp" in PAGE.links
+    assert any(f"tkraft.{module} import" in sample for sample in PAGE.samples)
