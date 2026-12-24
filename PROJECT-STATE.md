@@ -10,6 +10,8 @@
 - Done: 13 more example programs and `examples/launcher.py`, each with `tests/test_example_<name>.py`; the README lists them (2026-12-23)
 - Done: the seven defects the examples turned up, and an eighth in the theme (`tests/test_examples_found.py`) (2026-12-23)
 - Done: the styles `win95` and `beos` next to `modern` (`theme.attach(root, {"style": ...})`, `theme.set_style`); every showcase page was looked at in both; tests in `tests/test_styles*.py`; rules in `docs/design.md` under "Styles" (2026-12-23)
+- Done: `beos` redrawn after Haiku's own drawing code: colours, bevels, shaded faces, grey panels, scroll bars with arrows (2026-12-24)
+- Done: 18 new modules: entries, daterange, layouts, bars, spin, sysdialogs, hexview, diffview, treemap, gantt, listview, treetable, mdi, rebar, ribbon, sheet (with sheet_formula), scene, nodes; and document tabs that tear off (`pages`). The first 14 and the tabs were reviewed independently (2026-12-24)
 - Open in the classic styles: ttk Combobox and Spinbox have plain arrows; `ProgressRing`, gauges, avatars and badges are unchanged; `CheckedList` boxes are filled; chart hover bands are soft tints; no picture at a display scale other than 1
 - Next: publish. The repository has no remote: it needs a GitHub address, a push, and Pages set to "GitHub Actions"
 - Later: Windows and macOS, both untested. Not checked either: a real high-density display (only a scale of 2 on a virtual one), screen readers, a real printer
