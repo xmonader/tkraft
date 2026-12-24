@@ -481,7 +481,7 @@ def database(root: tk.Tk, mode: str, folder: Path) -> None:
 
     from tkraft.lookup import LookupCombo
     from tkraft.model import TableModel
-    from tkraft.runtime import DataSource, DBGrid, DBNavigator
+    from tkraft.runtime import DataSource, DBGrid, DBNavigator, bind_field
 
     with sqlite3.connect(folder / "shop.db") as connection:
         connection.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)")
@@ -509,7 +509,7 @@ def database(root: tk.Tk, mode: str, folder: Path) -> None:
         grid.heading(name, text=heading, anchor=anchor)
         grid.column(name, width=width * SCALE, anchor=anchor)
     source.move_to(2)
-    customer.value = source.record["customer_id"]
+    bind_field(customer, source, "customer_id")
 
 
 def markdown(root: tk.Tk, mode: str, _folder: Path) -> None:

@@ -146,11 +146,11 @@ sheet = Sheet(root, [
 sheet.set_format(<s>"B2:B4"</s>, number=<s>"#,##0.00"</s>)
 sheet.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre></div></div>
 <div class="part"><div class="shot"><img class="light " src="shots/database-light.webp" width="1440" height="780" alt="Orders from a SQLite table: a bar of record buttons, a table of orders and a box showing the name of the chosen order's customer" loading="lazy"><img class="dark " src="shots/database-dark.webp" width="1440" height="780" alt="Orders from a SQLite table: a bar of record buttons, a table of orders and a box showing the name of the chosen order's customer, dark" loading="lazy"></div>
-<div class="about"><div><h4>Database controls</h4><p><code>DBGrid</code> shows the rows of a SQLite table or query and <code>DBNavigator</code> moves between them, adds, deletes and saves. <code>LookupCombo</code> shows a name from a second table and holds its id.</p></div>
+<div class="about"><div><h4>Database controls</h4><p><code>DBGrid</code> shows the rows of a SQLite table or query and <code>DBNavigator</code> moves between them, adds, deletes and saves. <code>LookupCombo</code> shows a name from a second table and stores its id in the record.</p></div>
 <pre tabindex="0"><code data-run><b>import</b> sqlite3
 <b>from</b> tkraft.lookup <b>import</b> LookupCombo
 <b>from</b> tkraft.model <b>import</b> TableModel
-<b>from</b> tkraft.runtime <b>import</b> DataSource, DBGrid, DBNavigator
+<b>from</b> tkraft.runtime <b>import</b> DataSource, DBGrid, DBNavigator, bind_field
 
 db = sqlite3.connect(<s>"shop.db"</s>)
 db.execute(<s>"CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, customer INTEGER)"</s>)
@@ -167,8 +167,8 @@ bar.attach(orders)
 grid.attach(orders)
 people = TableModel([<s>"id"</s>, <s>"name"</s>], [(1, <s>"Alice"</s>), (2, <s>"Bob"</s>)])
 name = LookupCombo(root, people, key=<s>"id"</s>, text=<s>"name"</s>)
-name.value = orders.record[<s>"customer"</s>]
-name.pack(anchor=<s>"w"</s>)</code></pre></div></div>
+name.pack(anchor=<s>"w"</s>)
+bind_field(name, orders, <s>"customer"</s>)</code></pre></div></div>
 </article>
 <article role="tabpanel" id="calendar" aria-labelledby="tab-calendar">
 <div class="shot"><img class="light " src="shots/calendar-light.webp" width="2360" height="1560" alt="The calendar page of the gallery" loading="lazy"><img class="dark " src="shots/calendar-dark.webp" width="2360" height="1560" alt="The calendar page of the gallery, dark" loading="lazy"></div>
