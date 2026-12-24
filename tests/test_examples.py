@@ -61,6 +61,23 @@ def test_responsive_reports_the_end_and_a_cancel(run_example) -> None:
     run_example("responsive", use)
 
 
+def test_the_workbench_asks_about_a_changed_file_in_a_window_of_its_own(tk_root: tk.Tk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr(dialogs, "confirm", lambda _master, title, *_text, **_options: bool(asked.append(title)))
+    (tmp_path / "notes.txt").write_text("one", encoding="utf-8")
+    bench = runpy.run_path(str(EXAMPLES / "workbench.py"), run_name="example")["Workbench"](tk_root, tmp_path, "light")
+    tk_root.deiconify()
+    bench.open(tmp_path / "notes.txt")
+    tk_root.update()
+    page = bench.page
+    page.editor.text.insert("1.0", "two")
+    bench.tabs.detach(page)
+    tk_root.update()
+    assert page.modified and not bench.may_close() and asked == ["Close notes.txt without saving?"]
+    bench.open(tmp_path / "notes.txt")
+    assert bench.tabs.documents == [page], "the open file comes to the front, not a second copy"
+
+
 def test_the_workbench_opens_checks_saves_and_runs_a_file(tk_root: tk.Tk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     errors: list[Any] = []
     monkeypatch.setattr(tk.Tk, "report_callback_exception", lambda _root, _kind, error, _trace: errors.append(error))

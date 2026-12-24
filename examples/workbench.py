@@ -199,7 +199,7 @@ class Workbench:
     def open(self, path: Path) -> None:
         if path.is_dir():
             return
-        for page in self.tabs.pages:
+        for page in self.tabs.documents:
             if isinstance(page, Page) and page.path == path:
                 self.tabs.select(page)
                 return
@@ -232,6 +232,8 @@ class Workbench:
         return not (isinstance(page, Page) and page.modified) or dialogs.confirm(self.root, f"Close {page.path.name} without saving?", "Your changes are lost.", ok="Close", danger=True)
 
     def may_close(self) -> bool:
+        if not self.tabs.may_close_windows():  # the files in windows of their own ask one by one
+            return False
         changed = [page.path.name for page in self.tabs.pages if isinstance(page, Page) and page.modified]
         return not changed or dialogs.confirm(self.root, "Quit without saving?", f"Changed files: {', '.join(changed)}", ok="Quit", danger=True)
 
