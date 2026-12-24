@@ -42,7 +42,7 @@ def parts_of(path: Path) -> list[list[str]]:
 def run_part(arguments: list[str], limit: float) -> tuple[Path, int, float, str]:
     path = Path(arguments[0].split("::")[0])
     display = shutil.which("xvfb-run")
-    command = [*([display, "-a"] if display else []), sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+    command = [*([display, "-a"] if display else []), sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider",
                "-o", f"faulthandler_timeout={limit * 0.8:.0f}", *arguments]
     paths = [str(ROOT / "src"), os.environ.get("PYTHONPATH", "")]
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(item for item in paths if item)}
@@ -53,6 +53,8 @@ def run_part(arguments: list[str], limit: float) -> tuple[Path, int, float, str]
     try:
         output, _ = process.communicate(timeout=limit)
         code = process.returncode
+        if display and code == 0 and "Tk display unavailable" in output:
+            code = 1  # the virtual display did not start: the tests were skipped, not passed
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)  # xvfb-run, its X server and pytest
         output, _ = process.communicate()
