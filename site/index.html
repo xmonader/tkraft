@@ -153,8 +153,8 @@ sheet.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre></div></div>
 <b>from</b> tkraft.runtime <b>import</b> DataSource, DBGrid, DBNavigator
 
 db = sqlite3.connect(<s>"shop.db"</s>)
-db.execute(<s>"CREATE TABLE orders (id INTEGER PRIMARY KEY, customer INTEGER)"</s>)
-db.execute(<s>"INSERT INTO orders VALUES (1001, 2)"</s>)
+db.execute(<s>"CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, customer INTEGER)"</s>)
+db.execute(<s>"INSERT OR IGNORE INTO orders VALUES (1001, 2)"</s>)
 db.commit()
 db.close()
 
