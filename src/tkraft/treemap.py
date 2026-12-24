@@ -68,6 +68,10 @@ class Item:
                 raise TypeError(f"value of {self.name!r} must be a number, not {value!r}")
             if not 0 <= value < math.inf:
                 raise ValueError(f"value of {self.name!r} must be a finite number of zero or more, not {value!r}")
+            try:
+                value = float(value)
+            except OverflowError:  # an int beyond the range of a float
+                raise ValueError(f"value of {self.name!r} must be a finite number: this one is too large") from None
         if children:
             total = _total(children)
             if value is not None and not math.isclose(value, total):
@@ -75,6 +79,7 @@ class Item:
             value = total
         object.__setattr__(self, "children", children)
         object.__setattr__(self, "value", float(value or 0))
+        object.__setattr__(self, "_levels", 1 + max((child._levels for child in children), default=0))  # type: ignore[attr-defined]
 
 
 def _total(siblings: Sequence[Item]) -> float:
@@ -93,12 +98,13 @@ def _total(siblings: Sequence[Item]) -> float:
 
 
 def _item(data: Any, depth: int) -> Item:
-    if isinstance(data, Item):
-        return data
-    if not isinstance(data, Mapping):
+    made = isinstance(data, Item)
+    if not made and not isinstance(data, Mapping):
         raise TypeError(f"each item must be a mapping or an Item, not {data!r}")
-    if depth > MAX_DEPTH:
+    if depth + (data._levels - 1 if made else 0) > MAX_DEPTH:  # an Item brings the levels below it
         raise ValueError(f"items are nested too deep (more than {MAX_DEPTH} levels)")
+    if made:
+        return data
     unknown = [key for key in data if key not in KEYS]
     if unknown:
         raise ValueError(f"an item has no {unknown[0]!r}: it takes {', '.join(KEYS)}")
@@ -306,6 +312,8 @@ class TreeMap(ctl.Control):
         self._chosen: PathNames = ()
         self._zoom: PathNames = ()
         self._hovered: PathNames | None = None
+        self._reveal: bool | None = None  # a chosen item waits to be brought into view; the flag says to call on_zoom
+        self._built = False
         self._tiles: dict[PathNames, _Tile] = {}
         self._backs: dict[int, str] = {}
         self._colour_of: dict[PathNames, int] = {}
@@ -332,6 +340,7 @@ class TreeMap(ctl.Control):
             self._from_variable()
             look.trace(self, variable, self._from_variable)
         self.on_change, self.on_zoom = on_change, on_zoom
+        self._built = True
 
     # -- the items ---------------------------------------------------------------------------------
 
@@ -345,12 +354,16 @@ class TreeMap(ctl.Control):
         self._items = _checked(data)
         self._colour()
         self._point(None)
+        if not look.alive(self):  # a handler of <<Hover>> closed it
+            return
         zoom = self._zoom
         while zoom and not self._is_group(zoom):
             zoom = zoom[:-1]
         self._set_zoom(zoom)
-        if self._chosen and not self._shows(self._chosen):
+        if look.alive(self) and self._chosen and not self._shows(self._chosen):
             self._choose(())
+        if not look.alive(self):
+            return
         if self._variable is not None and not self._chosen:
             self._from_variable()  # it may name an item that has only now arrived
         self.invalidate()
@@ -411,20 +424,42 @@ class TreeMap(ctl.Control):
 
     @value.setter
     def value(self, path: Sequence[str]) -> None:
-        """Choose an item (``()`` for none). The zoom follows if the item would not be shown."""
+        """Choose an item (``()`` for none). The zoom follows if the item would not be shown: below the levels of
+        ``depth``, or inside a group too small to open."""
         path = self._checked_path(path, "value")
         if path and self._find(path) is None:
             raise ValueError(f"value {path!r} names nothing in the items")
         if path and not self._shows(path):
             raise ValueError(f"value {path!r} is empty (worth zero), so it has no place in the map")
         if path:
-            zoom = self._zoom
-            while zoom and (path[: len(zoom)] != zoom or len(path) <= len(zoom)):
-                zoom = zoom[:-1]
-            if len(path) - len(zoom) > self._depth:
-                zoom = path[: -self._depth]
-            self._set_zoom(zoom)
+            self._zoom_within_depth(path)
+            if not look.alive(self):
+                return
         self._choose(path)
+        if path and look.alive(self):
+            self._reveal = self._built
+            self._show_chosen()
+
+    def _zoom_within_depth(self, path: PathNames) -> None:
+        """Zoom out or in until ``path`` is below the zoom by no more than ``depth`` levels."""
+        zoom = self._zoom
+        while zoom and (path[: len(zoom)] != zoom or len(path) <= len(zoom)):
+            zoom = zoom[:-1]
+        if len(path) - len(zoom) > self._depth:
+            zoom = path[: -self._depth]
+        self._set_zoom(zoom)
+
+    def _show_chosen(self) -> None:
+        """Zoom to the group of the chosen item if the map has no room to draw it where it is."""
+        tell, path = self._reveal, self._chosen
+        if tell is None or self.winfo_width() < 4 or self.winfo_height() < 4:
+            return  # nothing waits, or the map has no size yet: the first drawing at its size comes back here
+        self._reveal = None
+        self._current()
+        if self._tiles and path and path not in self._tiles and len(path) - 1 > len(self._zoom):
+            self._set_zoom(path[:-1], tell)
+            if look.alive(self):
+                self._current()
 
     @staticmethod
     def _checked_path(path: Any, name: str) -> PathNames:
@@ -442,6 +477,8 @@ class TreeMap(ctl.Control):
         if path and not self._is_group(path):
             raise ValueError(f"zoom must name a group that is worth something, not {path!r}")
         self._set_zoom(path)
+        if not look.alive(self):
+            return
         chosen = self._chosen
         if chosen and not (chosen[: len(path)] == path and 0 < len(chosen) - len(path) <= self._depth):
             self._choose(())
@@ -454,20 +491,27 @@ class TreeMap(ctl.Control):
     def _up_to(self, levels: int) -> None:
         if levels >= len(self._zoom):
             return
-        left = self._zoom[: levels + 1]
-        self.zoom_to(self._zoom[:levels])
-        self._choose(left)
+        left, target = self._zoom[: levels + 1], self._zoom[:levels]
+        self.zoom_to(target)
+        # on_zoom may have closed the map, zoomed elsewhere or replaced the items
+        if look.alive(self) and self._zoom == target and self._shows(left):
+            self._choose(left)
 
-    def _set_zoom(self, path: PathNames) -> None:
+    def _set_zoom(self, path: PathNames, tell: bool = True) -> None:
+        """Make ``path`` the zoom. A handler may close the map meanwhile, so callers look before they go on."""
         changed = path != self._zoom
         self._zoom = path
         if hasattr(self, "trail"):
             self.trail.path = [self.title, *path]
         if changed:
             self._point(None)
+            if not look.alive(self):
+                return
             self.invalidate()
+            if not tell:  # the item was named before the map was built
+                return
             self.event_generate("<<Zoomed>>")
-            if self.on_zoom is not None:
+            if look.alive(self) and self.on_zoom is not None:
                 self.on_zoom(path)
 
     def _choose(self, path: PathNames) -> None:
@@ -477,6 +521,8 @@ class TreeMap(ctl.Control):
         self.invalidate()
         if self._variable is not None:
             self._variable.set(_join(path))
+            if not look.alive(self):  # a trace on the variable closed it
+                return
         self.event_generate("<<Changed>>")
         self._changed()
 
@@ -494,6 +540,11 @@ class TreeMap(ctl.Control):
     def depth(self, depth: int) -> None:
         self._depth = ctl.whole(depth, "depth", 1, 8)
         self.invalidate()
+        if self._chosen:
+            self._zoom_within_depth(self._chosen)
+            if look.alive(self):
+                self._reveal = True
+                self._show_chosen()
 
     # -- the pointer and the keys ------------------------------------------------------------------
 
@@ -549,7 +600,8 @@ class TreeMap(ctl.Control):
         path = self._at(event.x, event.y) if self.enabled else None
         if path is not None:
             self._choose(path)
-            self._open(path)
+            if look.alive(self):
+                self._open(path)
 
     def _open(self, path: PathNames) -> None:
         """Zoom into the group at ``path``, or into the group a leaf there belongs to."""
@@ -605,7 +657,7 @@ class TreeMap(ctl.Control):
         return "break"
 
     def _keep_keys(self) -> None:
-        if self.enabled:
+        if look.alive(self) and self.enabled:  # the click on the trail may have closed the map
             self.focus_set()
 
     def _trail_chosen(self, index: int, _path: list[str]) -> None:
@@ -621,8 +673,11 @@ class TreeMap(ctl.Control):
     def redraw(self) -> None:
         before = str(self.cget("background"))
         super().redraw()
-        if self.winfo_exists() and str(self.cget("background")) != before:
+        if not look.alive(self):
+            return
+        if str(self.cget("background")) != before:
             self.trail.invalidate()  # it takes its background from the map
+        self._show_chosen()
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         self._tiles, self._backs = {}, {}

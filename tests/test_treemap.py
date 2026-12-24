@@ -510,3 +510,174 @@ def test_destroying_it_leaves_nothing_behind(tk_root: tk.Tk) -> None:
     chosen.set("README")
     tk_root.update()
     assert errors == [] and chosen.trace_info() == []
+
+
+# -- callbacks that change the map while it works ---------------------------------------------------------------
+
+SMALL = [{"name": "g", "children": [{"name": "x", "value": 1}, {"name": "y", "value": 2}]}, {"name": "h", "value": 3}]
+
+
+@pytest.mark.parametrize("case", ["on_zoom enter", "on_zoom back", "on_zoom trail", "zoomed", "hover", "double on_change",
+                                  "double variable", "value setter", "zoom_to", "items setter"])
+def test_a_callback_may_destroy_the_map_while_it_zooms(tk_root: tk.Tk, case: str) -> None:
+    errors: list[Any] = []
+    tk_root.report_callback_exception = lambda *args: errors.append(args[1])  # type: ignore[method-assign]
+    chosen = tk.StringVar(tk_root)
+    view = make(tk_root, items=SMALL, variable=chosen)
+
+    def destroy(*_args: Any) -> None:
+        view.destroy()
+
+    if case in ("on_zoom enter", "zoomed"):
+        view.value = ("g",)
+        if case == "zoomed":
+            view.bind("<<Zoomed>>", destroy)
+        else:
+            view.on_zoom = destroy
+        key(view, "Return")
+    elif case == "on_zoom back":
+        view.zoom_to(("g",))
+        view.on_zoom = destroy
+        key(view, "BackSpace")
+    elif case == "on_zoom trail":
+        view.zoom_to(("g",))
+        view.update()
+        view.on_zoom = destroy
+        left, right, _index = view.trail._boxes[0]
+        view.trail.event_generate("<ButtonRelease-1>", x=int((left + right) / 2), y=view.trail.winfo_height() // 2)
+    elif case == "hover":
+        view.value = ("g",)
+        x, y = centre(view, ("h",))
+        view.event_generate("<Motion>", x=x, y=y)
+        view.bind("<<Hover>>", destroy)
+        key(view, "Return")
+    elif case in ("double on_change", "double variable"):
+        x, y = centre(view, ("g",))
+        view.event_generate("<ButtonPress-1>", x=x, y=y, time=20000)
+        view.value = ()  # so that the second press chooses again, and tells
+        if case == "double variable":
+            chosen.trace_add("write", destroy)
+        else:
+            view.on_change = destroy
+        view.event_generate("<ButtonPress-1>", x=x, y=y, time=20100)
+    elif case == "value setter":
+        view.zoom_to(("g",))
+        view.on_zoom = destroy
+        view.value = ("h",)
+    elif case == "zoom_to":
+        view.value = ("h",)
+        view.bind("<<Zoomed>>", destroy)
+        view.zoom_to(("g",))
+    else:
+        view.value = ("g", "x")
+        view.zoom_to(("g",))
+        view.on_zoom = destroy
+        view.items = [{"name": "h", "value": 3}]
+    tk_root.update()
+    assert not look.alive(view) and errors == []
+
+
+@pytest.mark.parametrize("new", [[{"name": "new", "value": 1}], [{"name": "g", "value": 0}, {"name": "h", "value": 1}]])
+def test_going_up_chooses_nothing_that_on_zoom_took_away(tk_root: tk.Tk, new: list[Any]) -> None:
+    view = make(tk_root, items=SMALL)
+    view.zoom_to(("g",))
+
+    def reload(_path: Any) -> None:
+        view.items = new
+
+    view.on_zoom = reload
+    key(view, "BackSpace")
+    assert view.value == ()
+
+
+def test_going_up_chooses_nothing_when_on_zoom_goes_elsewhere(tk_root: tk.Tk) -> None:
+    view = make(tk_root, items=SMALL)
+    view.zoom_to(("g",))
+
+    def back_in(path: Any) -> None:
+        if not path:
+            view.zoom_to(("g",))
+
+    view.on_zoom = back_in
+    key(view, "BackSpace")
+    assert view.zoom == ("g",) and view.value == ()
+
+
+# -- a chosen item is in view -----------------------------------------------------------------------------------
+
+TINY = [{"name": "big", "value": 1000}, {"name": "g", "children": [{"name": "x", "value": 1}, {"name": "y", "value": 2}]}]
+
+
+@pytest.mark.parametrize("through", ["value", "variable"])
+def test_an_item_in_a_group_too_small_to_open_is_zoomed_to(tk_root: tk.Tk, through: str) -> None:
+    chosen = tk.StringVar(tk_root)
+    view = make(tk_root, items=TINY, variable=chosen)
+    events = heard(view)
+    if through == "value":
+        view.value = ("g", "x")
+    else:
+        chosen.set("g/x")
+    assert view.value == ("g", "x") and view.zoom == ("g",) and view.area_of(("g", "x"))
+    view.update()
+    assert len(view.find_withtag("chosen")) == 1 and events == ["changed", "zoomed"]
+
+
+def test_an_item_chosen_before_the_map_has_a_size_is_in_view_once_it_has(tk_root: tk.Tk) -> None:
+    zooms: list[Any] = []
+    view = make(tk_root, items=TINY, variable=tk.StringVar(tk_root, value="g/x"), on_zoom=zooms.append)
+    assert view.zoom == ("g",) and view.area_of(("g", "x")) and zooms == []
+    view.destroy()
+    other = treemap.TreeMap(tk_root, items=TINY, on_zoom=zooms.append, width=600, height=400)
+    other.value = ("g", "y")
+    other.pack()
+    other.update()
+    assert other.zoom == ("g",) and other.area_of(("g", "y")) and zooms == [("g",)]
+
+
+def test_lowering_the_depth_keeps_the_chosen_item_in_view(tk_root: tk.Tk) -> None:
+    view = make(tk_root, items=SMALL)
+    view.value = ("g", "x")
+    view.update()
+    assert view.zoom == ()
+    view.depth = 1
+    view.update()
+    assert view.value == ("g", "x") and view.zoom == ("g",) and view.area_of(("g", "x"))
+
+
+# -- limits of the items ----------------------------------------------------------------------------------------
+
+
+def test_a_huge_integer_is_refused_by_name() -> None:
+    with pytest.raises(ValueError, match="value of 'a'"):
+        treemap.items([{"name": "a", "value": 10**400}])
+    with pytest.raises(ValueError, match="value of 'a'"):
+        treemap.Item("a", 10**400)
+
+
+def nested(levels: int) -> treemap.Item:
+    item = treemap.Item("leaf", 1)
+    for _ in range(levels - 1):
+        item = treemap.Item("n", None, (item,))
+    return item
+
+
+def test_ready_made_items_nested_too_deep_are_refused(tk_root: tk.Tk) -> None:
+    assert treemap.items([nested(treemap.MAX_DEPTH)])
+    for data in ([nested(treemap.MAX_DEPTH + 1)], [nested(1500)], [{"name": "top", "children": [nested(treemap.MAX_DEPTH)]}]):
+        with pytest.raises(ValueError, match="deep"):
+            treemap.items(data)
+        with pytest.raises(ValueError, match="deep"):
+            treemap.TreeMap(tk_root, items=data)
+
+
+def test_the_trail_follows_the_background_of_the_map(tk_root: tk.Tk) -> None:
+    frame = tk.Frame(tk_root, background="#ff0000")
+    frame.pack()
+    view = treemap.TreeMap(frame, items=DATA)
+    view.pack()
+    tk_root.deiconify()
+    view.update()
+    frame.configure(background="#0000ff")
+    view.invalidate()
+    view.update()
+    assert str(view.cget("background")) == str(view.trail.cget("background")) == "#0000ff"
