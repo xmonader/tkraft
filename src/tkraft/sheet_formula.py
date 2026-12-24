@@ -22,12 +22,14 @@ formula that cannot be read). ``CellError.reason`` says it in words.
 
 After a change the cells that read the changed ones are found through an index of references, put in order by Tarjan's
 algorithm (its groups of more than one cell are the cycles) and computed once each. A cell whose inputs came out the
-same is not computed. Ranges with the same first row and columns, such as running totals, build on each other, so a
-column of them costs one row per formula.
+same is not computed. Ranges with the same columns and the same first or last row, such as running totals, build on each
+other, so a column of them costs one row per formula. Sums are exact until the end, so that it makes no difference in
+which order the parts are added.
 
 Limits keep a hostile sheet from stopping the program: ``MAX_TEXT`` characters in a cell or a result, ``MAX_DEPTH``
-nested parentheses, numbers below 1.8E+308, and ``MAX_READS`` cells looked at in one recalculation. The formulas left
-when that is used up show ``#VALUE!``.
+nested parentheses, numbers below 1.8E+308, and ``MAX_READS`` cells looked at in one recalculation, where long texts and
+long formulas count as more. The formulas left when that is used up show ``#VALUE!``, and ``spoiled`` has the values that
+were there before, for undo.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ import datetime
 import decimal
 import math
 import re
-from bisect import bisect_left, insort
+from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -47,6 +49,10 @@ MAX_COLUMNS = 16_384
 MAX_TEXT = 32_767  # characters in one cell, typed or computed
 MAX_DEPTH = 64
 MAX_READS = 4_000_000  # cells looked at in one recalculation: about three seconds of work
+MAX_SEARCH = 2 * MAX_READS  # places looked at to find what a change affects; past that every formula is taken
+READ_TEXT = 256  # characters of a text that is compared or joined, for the work of one cell
+MADE_TEXT = 16  # characters of a text that a formula makes, for the same: this limits the memory that they take
+STEPS = 4  # steps of a formula for the work of one cell
 EXACT = 2 ** 53  # whole numbers beyond this are kept as floats, so that they cannot grow without end
 FUNCTIONS = {  # name: the least and the most arguments
     "SUM": (1, None), "AVERAGE": (1, None), "MIN": (1, None), "MAX": (1, None), "COUNT": (1, None), "CONCAT": (1, None),
@@ -473,6 +479,7 @@ class _Ranges:
         self.families: dict[tuple[int, int, int], _Family] = {}
         self.tiles: dict[tuple[int, int, int, int], set[_Family]] = {}
         self.sizes: dict[tuple[int, int], int] = {}
+        self.starts: dict[tuple[int, int, int], list[int]] = {}  # first rows, by the columns and the last row
 
     def add(self, rect: Rect, reader: Address) -> None:
         top, left, bottom, right = rect
@@ -482,6 +489,7 @@ class _Ranges:
         if bottom not in family.readers:
             family.readers[bottom] = set()
             insort(family.ends, bottom)
+            insort(self.starts.setdefault((left, right, bottom), []), top)
             self._place(family)
         family.readers[bottom].add(reader)
 
@@ -492,6 +500,10 @@ class _Ranges:
         if not family.readers[bottom]:
             del family.readers[bottom]
             del family.ends[bisect_left(family.ends, bottom)]
+            starts = self.starts[left, right, bottom]
+            del starts[bisect_left(starts, top)]
+            if not starts:
+                del self.starts[left, right, bottom]
             self._place(family)
             if not family.ends:
                 del self.families[top, left, right]
@@ -514,29 +526,136 @@ class _Ranges:
             self.sizes[tile[:2]] = self.sizes.get(tile[:2], 0) + 1
         family.tiles = tiles
 
-    def holding(self, row: int, column: int) -> Iterator[_Family]:
-        for high, wide in self.sizes:
-            for family in self.tiles.get((high, wide, row >> high, column >> wide), ()):
-                if family.left <= column <= family.right and family.top <= row <= family.ends[-1]:
-                    yield family
+    def all(self) -> Iterator[tuple[_Family, int]]:
+        """Every range, as its family and its last row."""
+        return ((family, end) for family in self.families.values() for end in family.ends)
 
-    def shorter(self, rect: Rect) -> Rect | None:
-        """The longest range of the same family that ends above this one."""
+    def within(self, rect: Rect) -> tuple[Rect, Rect] | None:
+        """The largest other range with the same columns and the same first or last row that lies in this one, and what is
+        left of this one without it."""
         top, left, bottom, right = rect
         family = self.families.get((top, left, right))
         place = bisect_left(family.ends, bottom) if family else 0
-        return (top, left, family.ends[place - 1], right) if family and place else None
+        end = family.ends[place - 1] if family and place else top - 1
+        starts = self.starts.get((left, right, bottom), [])
+        place = bisect_right(starts, top)
+        start = starts[place] if place < len(starts) else bottom + 1
+        if end < top and start > bottom:
+            return None
+        if end - top >= bottom - start:
+            return (top, left, end, right), (end + 1, left, bottom, right)
+        return (start, left, bottom, right), (top, left, start - 1, right)
+
+
+class _Unfound:
+    """The ranges of some families with the same columns that a search has not come to yet. A tree over the families in the
+    order of their first rows, where each node has the last row that is reached below it, leads to those that hold a row
+    without a look at the others."""
+
+    def __init__(self, families: Iterable[_Family]) -> None:
+        self.families = sorted(families, key=lambda family: family.top)
+        self.tops = [family.top for family in self.families]
+        self.size = 1 << (len(self.tops) - 1).bit_length()
+        self.reach = [-1] * self.size + [family.ends[-1] for family in self.families] + [-1] * (self.size - len(self.tops))
+        for node in range(self.size - 1, 0, -1):
+            self.reach[node] = max(self.reach[2 * node], self.reach[2 * node + 1])
+
+    def take(self, row: int) -> list[tuple[_Family, int]]:
+        """The ranges that hold the row, each one only once, as their family and last row."""
+        until, reach, found = bisect_right(self.tops, row), self.reach, []
+        waiting = [(1, 0, self.size)]
+        while waiting:
+            node, start, count = waiting.pop()
+            if start >= until or reach[node] < row:
+                continue
+            if count > 1:
+                waiting += [(2 * node, start, count // 2), (2 * node + 1, start + count // 2, count // 2)]
+                continue
+            family = self.families[start]
+            first = bisect_left(family.ends, row)
+            found += [(family, end) for end in family.ends[first : bisect_right(family.ends, reach[node])]]
+            reach[node] = family.ends[first - 1] if first else -1
+            while node > 1:
+                node //= 2
+                reach[node] = max(reach[2 * node], reach[2 * node + 1])
+        return found
+
+
+class _Search:
+    """Finds the ranges that hold one of many cells. ``visits`` counts the places it looked at."""
+
+    def __init__(self, ranges: _Ranges) -> None:
+        self.ranges = ranges
+        self.tiles: dict[tuple[int, int, int, int], dict[tuple[int, int], _Unfound]] = {}
+        self.visits = 0
+
+    def holding(self, row: int, column: int) -> Iterator[tuple[_Family, int]]:
+        """The ranges that hold the cell, without those that this found for other cells. One may come up to four times."""
+        for high, wide in self.ranges.sizes:
+            self.visits += 1
+            tile = (high, wide, row >> high, column >> wide)
+            if tile not in self.ranges.tiles:
+                continue
+            for (left, right), unfound in self._groups(tile).items():
+                self.visits += 1
+                if left <= column <= right:
+                    yield from unfound.take(row)
+
+    def _groups(self, tile: tuple[int, int, int, int]) -> dict[tuple[int, int], _Unfound]:
+        if tile not in self.tiles:
+            groups: dict[tuple[int, int], list[_Family]] = {}
+            for family in self.ranges.tiles[tile]:
+                groups.setdefault((family.left, family.right), []).append(family)
+            self.visits += len(self.ranges.tiles[tile])
+            self.tiles[tile] = {columns: _Unfound(families) for columns, families in groups.items()}
+        return self.tiles[tile]
+
+
+def _plus(parts: tuple[float, ...], value: float) -> tuple[float, ...]:
+    """One number more in a sum that is kept as parts, so that no digit is lost (the method of ``math.fsum``)."""
+    kept = []
+    for part in parts:
+        if abs(value) < abs(part):
+            value, part = part, value
+        high = value + part
+        low = part - (high - value)
+        if low:
+            kept.append(low)
+        value = high
+    return (*kept, value)
 
 
 @dataclass(frozen=True)
 class _Totals:
-    """What the functions need to know of a range."""
+    """What the functions need to know of a range. The sum is exact: whole numbers, and the parts of the others."""
 
-    total: int | float = 0
+    whole: int = 0
+    parts: tuple[float, ...] = ()
     count: int = 0
     low: int | float = math.inf
     high: int | float = -math.inf
     error: CellError | None = None
+
+    @classmethod
+    def of(cls, number: int | float) -> _Totals:
+        return cls(number, (), 1, number, number) if isinstance(number, int) else cls(0, (number,), 1, number, number)
+
+    @property
+    def total(self) -> int | float:
+        if not self.parts:
+            return self.whole
+        try:
+            return math.fsum(_plus(self.parts, float(self.whole)))
+        except (OverflowError, ValueError):  # past the largest number
+            return math.inf
+
+    def and_then(self, other: _Totals) -> _Totals:
+        """The totals of two ranges, where this one comes first."""
+        parts = self.parts
+        for part in other.parts:
+            parts = _plus(parts, part)
+        return _Totals(self.whole + other.whole, parts, self.count + other.count, min(self.low, other.low), max(self.high, other.high),
+                       self.error or other.error)
 
 
 class _TooMuch(Exception):
@@ -642,7 +761,7 @@ def round_half_up(value: int | float, digits: int) -> Any:
         return 0
     with decimal.localcontext(prec=700, rounding=decimal.ROUND_HALF_UP):
         rounded = decimal.Decimal(repr(value)).quantize(decimal.Decimal(1).scaleb(-digits))
-        return int(rounded) if rounded == rounded.to_integral_value() and abs(rounded) <= EXACT else float(rounded)
+        return int(rounded) if rounded == rounded.to_integral_value() and abs(rounded) <= EXACT else _tidy(float(rounded))
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -663,6 +782,7 @@ class Engine:
         self._ranges = _Ranges()
         self.evaluated = 0  # the formulas computed by the last change
         self.reads = 0  # the cells it looked at
+        self.spoiled: dict[Address, Any] = {}  # when it was too much work, the values from before it, of all it affected
         self._totals: dict[Rect, _Totals] = {}
 
     @staticmethod
@@ -761,6 +881,13 @@ class Engine:
         for rect in formula.ranges:
             self._ranges.remove(rect, cell)
 
+    def restore(self, values: Mapping[Address, Any]) -> set[Address]:
+        """Give formulas the values they had when the sheet was the same as now: what ``spoiled`` had after the change that
+        was undone. Returns the cells whose value changed."""
+        changed = {cell for cell, value in values.items() if cell in self._formulas and not _same(self._values[cell], value)}
+        self._values.update({cell: values[cell] for cell in changed})
+        return changed
+
     def recalculate(self) -> set[Address]:
         """Compute every formula again; returns the cells whose value changed."""
         return self._recalculate(set(self._formulas), {})
@@ -784,7 +911,7 @@ class Engine:
         size, most = self._check_part(axis, at, count, True)
         if size + count > most:
             raise ValueError(f"the sheet has {size} {axis}s and cannot have more than {most}")
-        return self._restructure(axis, inserted(at, count, most), count)
+        return self._restructure(axis, inserted(at, count, most), count, lambda first, last: last < at or last + count < most)
 
     def delete(self, axis: str, at: int, count: int = 1) -> dict[Address, str]:
         """Take rows or columns out. Returns, for undo, the sources that went and those of the formulas that changed, by
@@ -792,7 +919,13 @@ class Engine:
         size, _most = self._check_part(axis, at, count, False)
         if at + count > size or count == size:
             raise ValueError(f"cannot delete {count} {axis}s from number {at + 1} of a sheet with {size}: one must stay")
-        return self._restructure(axis, deleted(at, count), -count)
+        span, empty = deleted(at, count), not any(at <= cell[axis != "row"] < at + count for cell in self._sources)
+
+        def same(first: int, last: int) -> bool:
+            left = span(first, last)
+            return last < at or first >= at + count or (empty and left is not None and left[0] < left[1])
+
+        return self._restructure(axis, span, -count, same)
 
     def _check_part(self, axis: str, at: int, count: int, inserting: bool) -> tuple[int, int]:
         if axis not in AXES:
@@ -804,8 +937,11 @@ class Engine:
             raise ValueError(f"count must be a whole number from 1, not {count!r}")
         return size, most
 
-    def _restructure(self, axis: str, span: Span, growth: int) -> dict[Address, str]:
+    def _restructure(self, axis: str, span: Span, growth: int, same: Callable[[int, int], bool]) -> dict[Address, str]:
+        """``same`` says whether a stretch of rows or columns still has all that was in it. A formula that only reads such
+        ones keeps its value."""
         sources, values, lost, dirty = {}, {}, {}, set()
+        before, side = self._values, 0 if axis == "row" else 1
         for cell, source in self._sources.items():
             place = span(cell[axis != "row"], cell[axis != "row"])
             if place is None:
@@ -815,9 +951,10 @@ class Engine:
             text = source
             if cell in self._formulas:
                 text = _along(source, axis, span)
-                if text != source:
-                    lost[cell] = source
+                if not all(same(ref.rect[side], ref.rect[side + 2]) for ref in self._formulas[cell].references):
                     dirty.add(now)
+                if text != source or now in dirty:  # a range that was cut off at the last row may read the same
+                    lost[cell] = source
             sources[now], values[now] = text, self._values[cell]
         if axis == "row":
             self.rows += growth
@@ -829,6 +966,8 @@ class Engine:
             if is_formula(source):
                 self._link(cell, read_formula(source))
         self._recalculate(dirty, {})
+        if self.spoiled:
+            self.spoiled = before  # by the places that the cells have again after undo
         return lost
 
     def after_move(self, block: Rect, rows: int, columns: int) -> dict[Address, str]:
@@ -848,20 +987,21 @@ class Engine:
         return self._within(rect, cells)
 
     def _affected(self, starts: set[Address]) -> tuple[set[Address], set[Rect]]:
-        """The cells to look at after ``starts`` changed, and the ranges that hold one of them."""
+        """The cells to look at after ``starts`` changed, and the ranges that hold one of them. When the search gets too long
+        it is all formulas and all ranges."""
         cells, rects = set(starts), set()
         waiting = list(starts)
-        lowest: dict[_Family, int] = {}  # the ranges of a family that end below this row are done
+        search = _Search(self._ranges)
         while waiting:
             row, column = waiting.pop()
             readers = list(self._readers.get((row, column), ()))
-            for family in self._ranges.holding(row, column):
-                done = lowest.get(family, MAX_ROWS)
-                if row < done:
-                    lowest[family] = row
-                    for end in family.ends[bisect_left(family.ends, row) : bisect_left(family.ends, done)]:
-                        rects.add((family.top, family.left, end, family.right))
-                        readers += family.readers[end]
+            for family, end in search.holding(row, column):
+                rect = (family.top, family.left, end, family.right)
+                if rect not in rects:
+                    rects.add(rect)
+                    readers += family.readers[end]
+            if search.visits > MAX_SEARCH:
+                return cells | self._formulas.keys(), {(family.top, family.left, end, family.right) for family, end in self._ranges.all()}
             for reader in readers:
                 if reader not in cells:
                     cells.add(reader)
@@ -876,15 +1016,16 @@ class Engine:
                 return []
             self._charge(1 + len(formula.cells))
             return [*(cell for cell in formula.cells if cell in cells), *(rect for rect in formula.ranges if rect in rects)]
-        shorter = self._ranges.shorter(node)
-        if shorter is None:
+        inner = self._ranges.within(node)
+        if inner is None:
             return self._look(node, cells)
-        return [*([shorter] if shorter in rects else []), *self._look((shorter[2] + 1, node[1], node[2], node[3]), cells)]
+        part, rest = inner
+        return [*([part] if part in rects else []), *self._look(rest, cells)]
 
     def _recalculate(self, starts: set[Address], old: dict[Address, Any]) -> set[Address]:
         """Compute what depends on ``starts``, cells whose source changed; ``old`` has the values they had."""
         self.evaluated = self.reads = 0
-        self._totals = {}
+        self._totals, self.spoiled = {}, {}
         if not starts:
             return set()
         cells, rects = self._affected(starts)
@@ -901,19 +1042,20 @@ class Engine:
                         changed.add(node)
                     continue
                 if node in self._formulas:
-                    waiting.discard(node)
                     was = self._values.get(node)
                     if looped:
                         self._values[node] = CellError(CYCLE, "The cell needs its own result")
                     elif node in starts or was == CellError(CYCLE) or any(need in changed for need in needs[node]):
                         self._values[node] = self._evaluate(self._formulas[node])
                         self.evaluated += 1
+                    waiting.discard(node)  # only now: the work may have been too much for this one
                 if not _same(before[node], self._values.get(node)):
                     changed.add(node)
 
         try:
             self._in_order(sorted(cells), lambda node: self._needs(node, cells, rects), ready)
         except _TooMuch:
+            self.spoiled = before
             for cell in waiting:
                 self._values[cell] = CellError(VALUE, f"The formulas need too much work: more than {MAX_READS} cells to look at")
         self._totals = {}
@@ -967,6 +1109,7 @@ class Engine:
     # -- one formula
 
     def _evaluate(self, formula: Formula) -> Any:
+        self._charge(len(formula.steps) // STEPS)
         stack: list[Any] = []
         for step, detail in formula.steps:
             if step == "value":
@@ -976,7 +1119,8 @@ class Engine:
                 stack.append(_Area(detail, step == "cell") if inside else CellError(REF, f"{cell_name(detail[2], detail[3])} is outside the sheet"))
             elif step == "operator":
                 second, first = self._one(stack.pop()), self._one(stack.pop())
-                stack.append(_operate(detail, first, second))
+                found = _operate(detail, first, second)
+                stack.append(self._made(found) if detail == "&" else found)
             elif step == "minus":
                 stack.append(_operate("-", 0, self._one(stack.pop())))
             elif step == "percent":
@@ -995,11 +1139,19 @@ class Engine:
 
     def _one(self, value: Any) -> Any:
         """The value itself, where a reference stands for the value of its cell."""
-        if not isinstance(value, _Area):
-            return value
-        if not value.single and value.rect[:2] != value.rect[2:]:
-            return CellError(VALUE, "A range stands where one value is needed")
-        return self._values.get(value.rect[:2])
+        if isinstance(value, _Area):
+            if not value.single and value.rect[:2] != value.rect[2:]:
+                return CellError(VALUE, "A range stands where one value is needed")
+            value = self._values.get(value.rect[:2])
+        if isinstance(value, str):
+            self._charge(len(value) // READ_TEXT)
+        return value
+
+    def _made(self, value: Any) -> Any:
+        """A text that a formula put together, after counting the room that it takes."""
+        if isinstance(value, str):
+            self._charge(len(value) // MADE_TEXT)
+        return value
 
     def _call(self, name: str, arguments: list[Any]) -> Any:
         if name not in FUNCTIONS:
@@ -1009,7 +1161,7 @@ class Engine:
             return CellError(VALUE, f"{name} takes {least if least == most else f'{least} or more' if most is None else f'{least} to {most}'} arguments, "
                                     f"not {len(arguments)}")
         if name == "CONCAT":
-            return _join(self._each(arguments))
+            return self._made(_join(self._each(arguments)))
         if name in ("SUM", "AVERAGE", "MIN", "MAX", "COUNT"):
             return self._aggregate(name, arguments)
         values = [self._one(argument) for argument in arguments]
@@ -1045,13 +1197,14 @@ class Engine:
                 yield argument
 
     def _aggregate(self, name: str, arguments: list[Any]) -> Any:
-        total, count, low, high = 0, 0, math.inf, -math.inf
+        total: int | float = 0
+        count, low, high = 0, math.inf, -math.inf
         for argument in arguments:
             if isinstance(argument, _Area):
                 part = self._total(argument.rect)
             else:
                 number = _as_number(argument)
-                part = _Totals(error=number) if isinstance(number, CellError) else _Totals(number, 1, number, number)
+                part = _Totals(error=number) if isinstance(number, CellError) else _Totals.of(number)
             if part.error is not None and name != "COUNT":
                 return part.error
             total, count, low, high = total + part.total, count + part.count, min(low, part.low), max(high, part.high)
@@ -1064,40 +1217,36 @@ class Engine:
         return (low if name == "MIN" else high) if count else 0
 
     def _total(self, rect: Rect) -> _Totals:
-        """The totals of a range, built on those of the next shorter range of its family."""
-        chain = [rect]
-        while chain[-1] not in self._totals:
-            shorter = self._ranges.shorter(chain[-1])
-            if shorter is None:
-                break
-            chain.append(shorter)
-        found = self._totals.get(chain[-1])
-        if found is not None:
-            chain.pop()
-            top = chain[-1] if chain else rect
-        while chain:
-            top = chain.pop()
-            if found is None:
-                found = self._add(_Totals(), top)
-            else:
-                shorter = self._ranges.shorter(top)
-                assert shorter is not None  # it was found on the way down
-                found = self._add(found, (shorter[2] + 1, top[1], top[2], top[3]))
-            self._totals[top] = found
-        assert found is not None
-        return found
+        """The totals of a range, built on those of the largest range in it, and so on."""
+        chain: list[tuple[Rect, Rect | None, Rect]] = []  # a range, the one in it, and the rest
+        now: Rect | None = rect
+        while now is not None and now not in self._totals:
+            part, rest = self._ranges.within(now) or (None, now)
+            chain.append((now, part, rest))
+            now = part
+        for whole, part, rest in reversed(chain):
+            found = self._add(rest)
+            if part is not None:
+                known = self._totals[part]
+                found = known.and_then(found) if part[0] == whole[0] else found.and_then(known)
+            self._totals[whole] = found
+        return self._totals[rect]
 
-    def _add(self, start: _Totals, rect: Rect) -> _Totals:
-        total, count, low, high, error = start.total, start.count, start.low, start.high, start.error
+    def _add(self, rect: Rect) -> _Totals:
+        """The totals of a range from its cells."""
+        whole, parts, count, low, high, error = 0, (), 0, math.inf, -math.inf, None
         for cell in self._look(rect, self._values):
             value = self._values[cell]
             if isinstance(value, int | float) and not isinstance(value, bool):
-                total += value
+                if isinstance(value, int):
+                    whole += value
+                else:
+                    parts = _plus(parts, value)
                 count += 1
                 low, high = min(low, value), max(high, value)
             elif error is None and isinstance(value, CellError):
                 error = value
-        return _Totals(total, count, low, high, error)
+        return _Totals(whole, parts, count, low, high, error)
 
 
 # -- series ------------------------------------------------------------------------------------------
@@ -1120,7 +1269,7 @@ def continue_series(sources: Sequence[str], count: int, backwards: bool = False)
         steps = [decimal.Decimal(repr(value)) for value in values]
 
         def write(number: Any) -> str:
-            return number_text(float(number))
+            return str(int(number)) if number == number.to_integral_value() and abs(number) <= EXACT else number_text(float(number))
     elif all(isinstance(value, str) and _DATE.fullmatch(value) for value in values):
         try:
             steps = [decimal.Decimal(datetime.date.fromisoformat(value).toordinal()) for value in values]

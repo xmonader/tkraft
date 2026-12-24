@@ -127,7 +127,7 @@ DATA = {"A1": "1", "A2": "2.5", "A3": "text", "A4": "TRUE", "A5": "", "A6": "-4"
     ("=AVERAGE(A1:A2)", 1.75), ("=AVERAGE(A3)", "#DIV/0!"), ("=MIN(A1:A6)", -4), ("=MAX(A1:B6)", 10), ("=MAX(A3)", 0), ("=COUNT(A1:B6)", 4),
     ('=COUNT(1,"2","x",TRUE,1/0)', 3), ("=IF(A1>0,\"yes\",\"no\")", "yes"), ("=IF(A6>0,1)", False), ("=IF(1,2,1/0)", 2), ("=IF(0,1/0,3)", 3),
     ('=IF("x",1,2)', "#VALUE!"), ("=IF(1/0,1,2)", "#DIV/0!"), ("=IF(TRUE,,2)", 0), ("=ROUND(2.675,2)", 2.68), ("=ROUND(-2.5,0)", -3), ("=ROUND(1234,-2)", 1200),
-    ("=ROUND(2.5)", 3), ("=ROUND(1.5,99999)", 1.5), ("=ROUND(15,-99999)", 0), ("=ROUND(1e300,2)", 1e300), ("=ABS(A6)", 4), ('=LEN("abcd")', 4), ("=LEN(A5)", 0),
+    ("=ROUND(2.5)", 3), ("=ROUND(1.5,99999)", 1.5), ("=ROUND(15,-99999)", 0), ("=ROUND(1e300,2)", 1e300), ("=ROUND(1.79E308,-308)", "#VALUE!"), ("=ABS(A6)", 4), ('=LEN("abcd")', 4), ("=LEN(A5)", 0),
     ("=LEN(12.5)", 4), ('=CONCAT(A1:A4,"-",B1)', "12.5textTRUE-10"), ("=CONCAT(1/0)", "#DIV/0!"), ("=SUM($A$1:A$2)", 3.5), ("=SUM(B1:A1)", 11),
 ])
 def test_functions(formula: str, value: Any) -> None:
@@ -189,7 +189,7 @@ def test_random_edits_give_what_a_fresh_sheet_gives() -> None:
     def content() -> str:
         one, two = chance.choice(names), chance.choice(names)
         return chance.choice(["", str(chance.randint(-5, 5)), "word", f"={one}+{two}", f"=SUM({one}:{two})", f"=IF({one}>0,{two},1)", f"=COUNT({one}:{two})",
-                              f"=SUM(A$1:{one})", f"=1/{one}"])
+                              f"=SUM(A$1:{one})", f"=SUM({one}:D$8)", f"=1/{one}"])
 
     made, kept = engine(rows=8, columns=4), dict[str, str]()
     for _ in range(400):
@@ -273,16 +273,87 @@ def test_running_totals_cost_one_row_each() -> None:
     assert made.value(count - 1, 1) == count + 1 and made.reads < 10 * count
 
 
+def test_totals_from_here_to_the_end_cost_one_row_each() -> None:
+    count = 4000
+    made = Engine(count, 3)
+    made.set_many({**{(row, 0): "1" for row in range(count)}, **{(row, 1): f"=SUM(A{row + 1}:A${count})" for row in range(count)}})
+    assert [str(made.value(row, 1)) for row in range(count)] == [str(count - row) for row in range(count)]
+    assert made.reads < 20 * count
+    assert len(made.set_many({(count - 1, 0): "2"})) == count + 1 and made.value(0, 1) == count + 1 and made.reads < 20 * count
+
+
+def test_the_search_for_what_a_change_affects_looks_at_each_range_few_times() -> None:
+    def visits(count: int) -> int:
+        """How many functions are called while every row changes, with a total from each row to the end."""
+        made = Engine(count, 3)
+        made.set_many({(row, 1): f"=COUNT(A{row + 1}:A${count})" for row in range(count)})
+        calls = 0
+
+        def count_calls(_frame: Any, event: str, _argument: Any) -> None:
+            nonlocal calls
+            calls += event in ("call", "c_call")
+
+        sys.setprofile(count_calls)
+        try:
+            made.set_many({(row, 0): "x" for row in range(count)})
+        finally:
+            sys.setprofile(None)
+        return calls
+
+    assert visits(1200) < 6 * visits(300), "four times the rows, not sixteen times the work"
+
+
+def test_a_search_that_gets_too_long_computes_everything_instead(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sf, "MAX_SEARCH", 3)
+    made = engine({f"{column}{row}": str(row) for column in "ABC" for row in range(1, 30)}, rows=40)
+    put(made, {"E1": "=SUM(A1:C20)", "E2": "=SUM(A2:B25)", "E3": "=E1+E2", "E4": "=COUNT(C1:C40)", "F1": "=SUM(E1:E3)", "F2": "=F2"})
+    told = put(made, {f"A{row}": "0" for row in range(1, 30)})
+    assert [at(made, name) for name in ("E1", "E2", "E3", "E4", "F1", "F2")] == [420, 324, 744, 29, 1488, "#CYCLE!"]
+    assert told == {*(f"A{row}" for row in range(1, 30)), "E1", "E2", "E3", "F1"}
+
+
+def test_a_sum_is_the_same_whatever_other_ranges_there_are() -> None:
+    numbers = {"A1": "1E16", "A2": "1", "A3": "-1E16", "A4": "0.1", "A5": "0.2"}
+    others = {"C1": "=SUM(A2:A5)", "C2": "=SUM(A3:A5)", "C3": "=SUM(A4:A5)", "C4": "=SUM(A1:A2)", "C5": "=SUM(A1:A3)"}
+    assert at(engine({**numbers, "B1": "=SUM(A1:A5)"}), "B1") == at(engine({**numbers, **others, "B1": "=SUM(A1:A5)"}), "B1") == 1.3
+
+
+def test_comparing_long_texts_counts_as_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sf, "MAX_READS", 400_000)  # a tenth of the time
+    made = Engine(100, 26)
+    many = "=" + "+".join(["(Z1=Z1)"] * 4000)
+    made.set_many({(0, 25): "\u00c9" * sf.MAX_TEXT, **{(row, 0): many for row in range(3)}})
+    values = [made.value(row, 0) for row in range(3)]
+    assert made.reads > sf.MAX_READS and isinstance(values[-1], sf.CellError) and "too much" in values[-1].reason
+    assert all(value == 4000 or isinstance(value, sf.CellError) for value in values)
+
+
+def test_the_steps_of_a_formula_count_as_work() -> None:
+    made = engine({"A1": "=1" + "+1" * 9000})
+    assert at(made, "A1") == 9001 and made.reads > 4000
+
+
+def test_the_texts_that_formulas_make_have_a_limit_together() -> None:
+    made = Engine(5001, 2)
+    made.set_many({(0, 0): "x" * (sf.MAX_TEXT - 1), **{(row, 0): '=A$1&"1"' if row % 2 else '=CONCAT(A$1,"1")' for row in range(1, 5001)}})
+    made_texts = [value for (row, _column), value in made.values() if row and isinstance(value, str)]
+    assert made_texts and sum(map(len, made_texts)) < 80_000_000 and any(isinstance(value, sf.CellError) for _where, value in made.values())
+    made = Engine(5001, 1)
+    made.set_many({(0, 0): "x" * sf.MAX_TEXT, **{(row, 0): "=A$1" for row in range(1, 5001)}})
+    assert made.value(5000, 0) == "x" * sf.MAX_TEXT, "the same text again takes no room"
+
+
 def test_too_much_work_ends_with_an_error_that_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sf, "MAX_READS", 2000)
-    made = Engine(200, 5)
-    made.set_many({**{(row, 0): "1" for row in range(200)}, **{(row, 1): f"=SUM(A{row + 1}:A200)" for row in range(200)}})
+    made = Engine(300, 5)
+    made.set_many({**{(row, 0): "1" for row in range(300)}, **{(row, 1): f"=SUM(A{row + 1}:A{row + 100})" for row in range(200)}})
     values = [made.value(row, 1) for row in range(200)]
+    assert all(value == 100 or isinstance(value, sf.CellError) for value in values), "none is left without a result"
     failed = [value for value in values if isinstance(value, sf.CellError)]
     assert failed and all("too much" in value.reason for value in failed) and made.reads <= 2400
     monkeypatch.setattr(sf, "MAX_READS", 10 ** 7)
     made.recalculate()
-    assert [made.value(row, 1) for row in range(200)] == [200 - row for row in range(200)]
+    assert [made.value(row, 1) for row in range(200)] == [100] * 200
 
 
 def test_bad_cells_and_sizes_are_refused_before_anything_changes() -> None:
@@ -341,7 +412,8 @@ def test_undoing_a_structural_change_gives_the_same_sheet() -> None:
     chance = random.Random(3)
     names = [f"{column}{row}" for column in "ABCDE" for row in range(1, 9)]
     for _ in range(150):
-        cells = {name: chance.choice(["1", "2", f"={chance.choice(names)}", f"=SUM({chance.choice(names)}:{chance.choice(names)})", f"= {chance.choice(names).lower()}*2"])
+        cells = {name: chance.choice(["1", "2", f"={chance.choice(names)}", f"=SUM({chance.choice(names)}:{chance.choice(names)})", f"= {chance.choice(names).lower()}*2",
+                                     f"=SUM({chance.choice(names)}:{chance.choice(['E1048576', 'XFD8', 'E9'])})"])
                  for name in chance.sample(names, 14)}
         made = engine(cells, 9, 6)
         before = (made.rows, made.columns, dict(made.items()), {where: str(value) for where, value in made.values()})
@@ -355,6 +427,59 @@ def test_undoing_a_structural_change_gives_the_same_sheet() -> None:
         back(axis, spot, count)
         made.set_many(lost)
         assert (made.rows, made.columns, dict(made.items()), {where: str(value) for where, value in made.values()}) == before
+
+
+def test_undoing_an_insert_restores_ranges_that_reach_the_last_row_or_column() -> None:
+    cells = {"A1": "=SUM(B5:B1048576)", "A2": "=SUM($C$1:$C$1048576)", "A3": "=SUM(B9:XFD9)", "B6": "4", "A4": "=B1048576"}
+    for axis in sf.AXES:
+        made = engine(cells)
+        before = {where: str(value) for where, value in made.values()}
+        lost = made.insert(axis, 10, 1)
+        made.delete(axis, 10, 1)
+        made.set_many(lost, checked=True)
+        assert {sf.cell_name(*where): text for where, text in made.items()} == cells
+        assert {where: str(value) for where, value in made.values()} == before
+
+
+def test_a_range_that_gets_inside_the_sheet_when_it_grows_is_computed() -> None:
+    made = Engine(sf.MAX_ROWS - 1, 3)
+    put(made, {"A1": "=SUM(B1:B1048576)", "B1": "5"})
+    assert at(made, "A1") == "#REF!"
+    made.insert("row", 3, 1)
+    assert source(made, "A1") == "=SUM(B1:B1048576)" and at(made, "A1") == 5
+
+
+def test_formulas_whose_references_only_moved_are_not_computed_again() -> None:
+    made = Engine(200, 5)
+    made.set_many({**{(row, 0): str(row) for row in range(200)}, **{(row, 1): f"=SUM(A{row + 1}:A{row + 50})" for row in range(100)}})
+    made.insert("row", 30, 2)
+    assert made.evaluated == 0 and made.value(0, 1) == sum(range(50)) and made.value(101, 1) == sum(range(99, 149))
+    made.delete("row", 30, 2)
+    assert made.evaluated == 0 and made.source(99, 1) == "=SUM(A100:A149)"
+    made.delete("row", 30, 1)
+    assert made.evaluated > 0 and made.value(0, 1) == sum(range(50)) - 30
+
+
+def test_a_range_that_shrinks_to_one_cell_has_its_value() -> None:
+    made = engine({"A1": "7", "C1": "=A1:A2"})
+    assert at(made, "C1") == "#VALUE!"
+    made.delete("row", 1, 1)
+    assert source(made, "C1") == "=A1:A1" and at(made, "C1") == 7
+
+
+def test_values_lost_to_the_limit_can_be_put_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    made = Engine(200, 5)
+    made.set_many({(row, 0): "1" for row in range(200)})
+    made.set_many({(row, 1): f"=SUM(A{row + 1}:A{row + 50})" for row in range(100)})
+    monkeypatch.setattr(sf, "MAX_READS", 1000)
+    made.set_many({(row, 0): "2" for row in range(200)})
+    known = made.spoiled
+    assert known and any(isinstance(made.value(row, 1), sf.CellError) for row in range(100))
+    made.set_many({(row, 0): "1" for row in range(200)})
+    made.restore(known)
+    assert [made.value(row, 1) for row in range(100)] == [50] * 100
+    made.set_many({(199, 4): "1"})
+    assert made.spoiled == {}
 
 
 def test_impossible_inserts_and_deletes_are_refused() -> None:
@@ -398,6 +523,8 @@ def test_more_room_makes_a_reference_good() -> None:
     (["3", "4"], 2, True, ["2", "1"]), (["5"], 2, False, None), (["1", "2", "4"], 2, False, None), (["Item 9"], 2, False, ["Item 10", "Item 11"]),
     (["x08", "x10"], 2, False, ["x12", "x14"]), (["a1", "b2"], 1, False, None), (["Item 1"], 2, True, None), (["word"], 1, False, None), ([""], 1, False, None),
     (["2024-02-28"], 2, False, ["2024-02-29", "2024-03-01"]), (["2024-01-01", "2024-01-08"], 1, False, ["2024-01-15"]), (["9999-12-31"], 1, False, None),
+    (["1000000000000001", "1000000000000002"], 2, False, ["1000000000000003", "1000000000000004"]),
+    (["4111111111111111", "4111111111111112"], 2, True, ["4111111111111110", "4111111111111109"]), (["1E+20", "2E+20"], 1, False, ["3E+20"]),
     (["=A1", "=A2"], 1, False, None), (["1", "x"], 1, False, None), (["TRUE", "FALSE"], 1, False, None), (["1.5"], 1, False, None),
 ])
 def test_a_series_goes_on(start: list[str], count: int, backwards: bool, after: list[str] | None) -> None:

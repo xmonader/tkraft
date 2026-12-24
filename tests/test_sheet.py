@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import io
 import random
+import sys
 import tkinter as tk
 import weakref
 from collections.abc import Callable
@@ -170,6 +171,18 @@ def test_a_number_that_does_not_fit_is_never_cut(tk_root: tk.Tk) -> None:
     sheet.set_format("A1", number="0.00")
     first, second, third, fourth = drawn(sheet, "cell")
     assert set(first) == {"#"} and second.startswith("0.3") and len(second) < 8 and third.endswith("\u2026") and "\n" not in fourth
+
+
+def test_a_number_shows_as_many_digits_as_fit(tk_root: tk.Tk) -> None:
+    sheet = make(tk_root, {"A1": 1234567.5})
+    font = look.font(sheet.view)
+    room = font.measure("1234568")
+    shorter = [f"{1234567.5:.{digits}g}".upper() for digits in range(1, 16)]
+    for wide in range(room, room + 30):
+        sheet.set_column_width(0, (wide + 2 * sheet.view.px(6)) * 100 / sheet.view.px(100))
+        left, _top, right, _bottom = sheet.cell_box("A1")
+        fitting = [text for text in shorter if font.measure(text) <= right - left - 2 * sheet.view.px(6)]
+        assert drawn(sheet, "cell") == [fitting[-1]]
 
 
 # -- moving and selecting ----------------------------------------------------------------------------
@@ -544,6 +557,103 @@ def test_copying_a_whole_column_stops_at_the_data(tk_root: tk.Tk) -> None:
         sheet.copy()
 
 
+def test_a_whole_column_or_row_is_pasted_once(tk_root: tk.Tk) -> None:
+    sheet = make(tk_root, {**{f"A{row}": row for row in range(1, 6)}, "B8": "kept"})
+    click(sheet, heading(sheet, "A"))
+    key(sheet, "<Control-c>")
+    click(sheet, heading(sheet, "B"))
+    key(sheet, "<Control-v>")
+    assert {name: text for name, text in sheet.value.items() if name[0] == "B"} == {**{f"B{row}": str(row) for row in range(1, 6)}, "B8": "kept"}
+    click(sheet, heading(sheet, "C"))
+    click(sheet, heading(sheet, "D"), SHIFT)
+    key(sheet, "<Control-v>")
+    assert [sheet.get(name) for name in ("C5", "D5", "C6", "D6", "E5")] == [5, 5, None, None, None], "but once in each column"
+    sheet.value = {"A1": 1, "B1": 2}
+    click(sheet, heading(sheet, row=1))
+    key(sheet, "<Control-c>")
+    click(sheet, heading(sheet, row=2))
+    click(sheet, heading(sheet, row=3), SHIFT)
+    key(sheet, "<Control-v>")
+    assert sheet.value == {"A1": "1", "B1": "2", "A2": "1", "B2": "2", "A3": "1", "B3": "2"}
+
+
+def test_a_refused_delete_between_cut_and_paste_changes_nothing(tk_root: tk.Tk) -> None:
+    sheet = make(tk_root, {"A1": 5, "C1": "=A1"})
+    sheet.cut()
+    with pytest.raises(ValueError, match="one must stay"):
+        sheet.delete_rows(0, 100)
+    sheet.select("B3")
+    sheet.paste()
+    assert sheet.source("C1") == "=B3" and sheet.get("C1") == 5
+
+
+def test_many_formats_are_copied_and_pasted_in_step_with_their_number(tk_root: tk.Tk) -> None:
+    def calls(count: int, act: Callable[[Sheet], Any]) -> int:
+        sheet = Sheet(tk_root, [[row] for row in range(count)], rows=2 * count)
+        for start in range(0, count, 2):
+            sheet.set_format((start, 0), number="0.00")
+        sheet.select((0, 0, count - 1, 0))
+        found = 0
+
+        def count_calls(_frame: Any, event: str, _argument: Any) -> None:
+            nonlocal found
+            found += event in ("call", "c_call")
+
+        if act is not Sheet.copy:
+            sheet.copy()
+            sheet.select((0, 2))
+        sys.setprofile(count_calls)
+        try:
+            act(sheet)
+        finally:
+            sys.setprofile(None)
+        assert len(sheet.formats) == (count // 2 if act is Sheet.copy else count) and sheet.clipboard_get().startswith("0.00\n1\n2.00\n3")
+        if act is Sheet.paste:
+            assert shown(sheet, "C1", "C2", "C3") == ["0.00", "1", "2.00"]
+        elif act is fill:
+            assert shown(sheet, f"A{count + 1}", f"A{count + 2}") == [f"{count}.00", str(count + 1)]
+        sheet.destroy()
+        return found
+
+    def fill(sheet: Sheet) -> None:
+        sheet.fill((0, 0, sheet.rows // 2 - 1, 0), (0, 0, sheet.rows - 1, 0))
+
+    for act in (Sheet.copy, Sheet.paste, fill):
+        assert calls(400, act) < 7 * calls(100, act), "four times the formats, not sixteen times the work"
+
+
+def test_formats_added_together_are_as_those_added_one_by_one() -> None:
+    chance = random.Random(8)
+
+    def one_by_one(formats: dict[Any, str], rect: Any, kind: str, value: str) -> dict[Any, str]:
+        """The rule: what the new one covers goes, and a plain one is only kept where it hides another."""
+        def over(one: Any) -> bool:
+            return one[0] <= rect[2] and rect[0] <= one[2] and one[1] <= rect[3] and rect[1] <= one[3]
+
+        def covered(one: Any) -> bool:
+            return rect[0] <= one[0] and rect[1] <= one[1] and one[2] <= rect[2] and one[3] <= rect[3]
+
+        kept = {(one, name): given for (one, name), given in formats.items() if name != kind or not covered(one)}
+        if value != sheets.PLAIN[kind] or any(name == kind and over(one) for one, name in kept):
+            kept[rect, kind] = value
+        return kept
+
+    def some() -> tuple[Any, str, str]:
+        rows, columns = sorted(chance.choices(range(6), k=2)), sorted(chance.choices(range(5), k=2))
+        kind = chance.choice(["number", "align"])
+        return (rows[0], columns[0], rows[1], columns[1]), kind, chance.choice(["general", "0", "0.0"] if kind == "number" else ["auto", "left"])
+
+    for _ in range(400):
+        expected: dict[Any, str] = {}
+        for one in (first := [some() for _ in range(chance.randint(0, 6))]):
+            expected = one_by_one(expected, *one)
+        found = sheets.with_formats({}, first)
+        assert list(found.items()) == list(expected.items())
+        for one in (more := [some() for _ in range(chance.randint(1, 8))]):
+            expected = one_by_one(expected, *one)
+        assert list(sheets.with_formats(found, more).items()) == list(expected.items())
+
+
 def test_two_sheets_share_what_was_copied(tk_root: tk.Tk) -> None:
     first, second = make(tk_root, {"A1": "=1+1"}), make(tk_root, {"A1": 4})
     first.copy()
@@ -600,6 +710,50 @@ def test_rows_and_columns_come_and_go_with_their_look(tk_root: tk.Tk) -> None:
     assert sheet.get("C5") == 3 and sheet.rows == 101
 
 
+def test_undoing_an_insert_restores_a_range_to_the_last_row(tk_root: tk.Tk) -> None:
+    sheet = make(tk_root, {"A1": "=SUM(B5:B1048576)"})
+    for _ in range(2):
+        sheet.insert_rows(10)
+        sheet.undo()
+        assert sheet.source("A1") == "=SUM(B5:B1048576)"
+    sheet.redo()
+    sheet.undo()
+    assert sheet.source("A1") == "=SUM(B5:B1048576)"
+
+
+def test_undo_brings_back_the_values_lost_to_too_much_work(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    sheet = make(tk_root, rows=400, columns=4)
+    sheet.set_many({(row, 0): 1 for row in range(350)})
+    for start in range(0, 300, 100):
+        sheet.set_many({(row, 1): f"=SUM(A{row + 1}:A{row + 50})" for row in range(start, start + 100)})
+    before = {cell: sheet.get(cell) for cell in sheet.value}
+    monkeypatch.setattr(sheet_formula, "MAX_READS", 8000)
+
+    def errors() -> int:
+        return sum(isinstance(sheet.get((row, 1)), sheet_formula.CellError) for row in range(sheet.rows))
+
+    sheet.insert_rows(0)
+    assert errors() == 0, "nothing but the places changed"
+    sheet.undo()
+    assert {cell: sheet.get(cell) for cell in sheet.value} == before
+    for act in (lambda: sheet.set_many({(row, 0): 2 for row in range(350)}), lambda: sheet.delete_rows(20, 1), lambda: sheet.resize(500, 4)):
+        monkeypatch.setattr(sheet_formula, "MAX_READS", 500)
+        act()
+        assert errors() or sheet.rows == 500
+        sheet.undo()
+        assert {cell: sheet.get(cell) for cell in sheet.value} == before
+    sheet.set_many({(row, 0): 2 for row in range(350)})
+    assert errors()
+    sheet.set_column_width(0, 50)
+    sheet.undo()
+    assert errors(), "a step that computes nothing has no values to put back"
+    sheet.undo()
+    assert {cell: sheet.get(cell) for cell in sheet.value} == before
+    sheet.redo()
+    sheet.undo()
+    assert {cell: sheet.get(cell) for cell in sheet.value} == before
+
+
 def test_the_keyboard_inserts_and_deletes(tk_root: tk.Tk) -> None:
     sheet = make(tk_root, DATA)
     sheet.select("A2:A3")
@@ -631,6 +785,46 @@ def test_the_border_of_a_heading_changes_the_size(tk_root: tk.Tk) -> None:
     assert sheet.column_width(1) == sheets.LEAST
     double_click(sheet, heading(sheet, "B", border=True))
     assert sheet.column_width(1) > width and drawn(sheet, "cell") == ["a rather long text in the cell"]
+
+
+def test_what_a_program_does_while_a_border_is_dragged_stays(tk_root: tk.Tk) -> None:
+    sheet = make(tk_root, {"A1": 5, "B1": 6})
+    width = sheet.column_width(0)
+    x, y = heading(sheet, "A", border=True)
+    mouse(sheet, "<ButtonPress-1>", (x, y))
+    mouse(sheet, "<B1-Motion>", (x + 30, y), 0x100)
+    assert sheet.column_width(0) == width + 30 and sheet.cell_box("B1")[0] == sheet.cell_box("A1")[0] + round(width + 30)
+    sheet.set_format("A1", number="0.00")
+    mouse(sheet, "<B1-Motion>", (x + 40, y), 0x100)
+    assert sheet.text("A1") == "5.00"
+    mouse(sheet, "<ButtonRelease-1>", (x + 40, y), 0x100)
+    assert sheet.text("A1") == "5.00" and sheet.column_width(0) == width + 40 and sheet.undo_count == 2
+    sheet.undo()
+    assert sheet.text("A1") == "5.00" and sheet.column_width(0) == width
+    sheet.undo()
+    assert sheet.text("A1") == "5" and sheet.column_width(0) == width, "the step of the format knows nothing of the drag"
+
+
+def test_disabling_a_sheet_ends_the_drag_of_a_border(tk_root: tk.Tk) -> None:
+    sheet = make(tk_root)
+    width, x, y = sheet.column_width(0), *heading(sheet, "A", border=True)
+    mouse(sheet, "<ButtonPress-1>", (x, y))
+    mouse(sheet, "<B1-Motion>", (x + 30, y), 0x100)
+    sheet.configure(state="disabled")
+    mouse(sheet, "<ButtonRelease-1>", (x + 30, y), 0x100)
+    sheet.configure(state="normal")
+    assert sheet.column_width(0) == width and not sheet.can_undo and heading(sheet, "A", border=True) == (x, y)
+
+
+def test_a_border_of_a_column_that_moved_away_is_let_go(tk_root: tk.Tk) -> None:
+    sheet = make(tk_root, columns=3)
+    width, x, y = sheet.column_width(0), *heading(sheet, "C", border=True)
+    mouse(sheet, "<ButtonPress-1>", (x, y))
+    mouse(sheet, "<B1-Motion>", (x + 30, y), 0x100)
+    sheet.delete_columns(0)
+    mouse(sheet, "<B1-Motion>", (x + 40, y), 0x100)
+    mouse(sheet, "<ButtonRelease-1>", (x + 40, y), 0x100)
+    assert [sheet.column_width(column) for column in range(2)] == [width] * 2 and sheet.undo_count == 1
 
 
 def test_the_keyboard_changes_the_size(tk_root: tk.Tk) -> None:
@@ -816,6 +1010,18 @@ def test_a_disabled_sheet_takes_nothing(tk_root: tk.Tk) -> None:
     sheet.configure(state="normal")
     key(sheet, "<Down>")
     assert sheet.active == "A2"
+
+
+def test_disabling_a_sheet_closes_its_menu(tk_root: tk.Tk) -> None:
+    sheet = make(tk_root, {"A1": 5})
+    key(sheet, "<Shift-F10>")
+    assert sheet.menu.is_open
+    clear = {item.text: item for item in sheet.menu.items if item}["Clear"]
+    sheet.configure(state="disabled")
+    sheet.update()
+    assert not sheet.menu.is_open
+    clear.command()
+    assert sheet.value == {"A1": "5"}, "an entry that was chosen before does nothing either"
 
 
 # -- files -------------------------------------------------------------------------------------------

@@ -159,14 +159,44 @@ def _area(rect: Rect) -> int:
     return (rect[2] - rect[0] + 1) * (rect[3] - rect[1] + 1)
 
 
-def with_format(given: Formats, rect: Rect, key: str, value: str) -> Formats:
-    """The formats with one more. What it covers goes, and a plain one is only kept where it hides another."""
-    found = {place: kept for place, kept in given.items() if place[1] != key or _overlap(place[0], rect) != place[0]}
-    if value != PLAIN[key] or any(name == key and _overlap(other, rect) for other, name in found):
-        found[rect, key] = value
-    if len(found) > MAX_FORMATS:
-        raise ValueError(f"the sheet cannot have more than {MAX_FORMATS} ranges with a format")
+def with_formats(given: Formats, more: Iterable[tuple[Rect, str, str]]) -> Formats:
+    """The formats with some more, one after the other. What a new one covers goes, and a plain one is only kept where it
+    hides another. Those covered are looked up by their first cell, as there may be thousands of new ones."""
+    more, found = list(more), dict(given)
+    if not more:
+        return found
+    around = (min(rect[0] for rect, _key, _value in more), min(rect[1] for rect, _key, _value in more),
+              max(rect[2] for rect, _key, _value in more), max(rect[3] for rect, _key, _value in more))
+    near: dict[str, dict[Rect, None]] = {key: {} for key in PLAIN}  # those that a new one may touch, the oldest first
+    corners: dict[tuple[str, int, int], list[Rect]] = {}
+    for rect, key in given:
+        if _overlap(rect, around):
+            near[key][rect] = None
+            corners.setdefault((key, *rect[:2]), []).append(rect)
+    for rect, key, value in more:
+        others: Iterable[Rect] = near[key]
+        if _area(rect) < len(near[key]):
+            others = [other for row in range(rect[0], rect[2] + 1) for column in range(rect[1], rect[3] + 1) for other in corners.get((key, row, column), ())]
+        for other in [other for other in others if _overlap(other, rect) == other]:
+            del found[other, key], near[key][other]
+            corners[key, other[0], other[1]].remove(other)
+        if value != PLAIN[key] or any(_overlap(other, rect) for other in near[key]):
+            found[rect, key] = value
+            near[key][rect] = None
+            corners.setdefault((key, *rect[:2]), []).append(rect)
+        if len(found) > MAX_FORMATS:
+            raise ValueError(f"the sheet cannot have more than {MAX_FORMATS} ranges with a format")
     return found
+
+
+def with_format(given: Formats, rect: Rect, key: str, value: str) -> Formats:
+    """The formats with one more."""
+    return with_formats(given, [(rect, key, value)])
+
+
+def _plain(rect: Rect) -> list[tuple[Rect, str, str]]:
+    """What takes the formats of a range away."""
+    return [(rect, key, value) for key, value in PLAIN.items()]
 
 
 class _Axis:
@@ -206,6 +236,7 @@ class _Clip:
     formats: list[tuple[Rect, str, str]]
     cut: bool
     structure: int  # of the owner: after rows came or went, ``rect`` is not the place any more
+    whole: tuple[bool, bool]  # whether these are whole columns and whole rows, of which only the filled part is here
 
 
 @dataclass
@@ -215,7 +246,8 @@ class _Drag:
     start: int = 0
     size: int = 0
     pointer: tuple[int, int] = (0, 0)
-    looks: Looks | None = None
+    wanted: float | None = None  # the size that the row or column has while its border is dragged
+    structure: int = 0  # of the sheet, as in ``_Clip``
     target: Rect | None = field(default=None)
 
 
@@ -400,14 +432,23 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         """Do a change and record it. ``forward`` and ``backward`` return the cells that changed; ``place`` is the selection
         after it."""
         before = self._place
-        changed = forward()
+        known: dict[Address, Any] = {}  # the values from before a change that was too much work
+
+        def do() -> set[Address]:
+            nonlocal known
+            self._engine.spoiled = {}  # of an older change, when this one computes nothing
+            changed = forward()
+            known = self._engine.spoiled
+            return changed
+
+        changed = do()
         self._place = after = place or before
 
         def undo() -> None:
-            self._undone, self._place = backward(), before
+            self._undone, self._place = backward() | self._engine.restore(known), before
 
         def redo() -> None:
-            self._undone, self._place = forward(), after
+            self._undone, self._place = do(), after
 
         self._undo.record(name, undo, redo)
         self._finish(changed, see=place is not None)
@@ -517,13 +558,13 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
 
         def change(insert: bool) -> set[Address]:
             shot = self._snapshot()
-            self._structure += 1
+            gone = (self._engine.insert if insert else self._engine.delete)(axis, at, count)
+            self._structure += 1  # not when it was refused
             if insert is inserting:
                 lost.clear()
-                lost.update((self._engine.insert if insert else self._engine.delete)(axis, at, count))
+                lost.update(gone)
                 self._looks = self._looks_along(before, axis, at, count, insert)
             else:
-                (self._engine.insert if insert else self._engine.delete)(axis, at, count)
                 self._engine.set_many(lost, checked=True)
                 self._looks = before
             return self._difference(shot)
@@ -562,11 +603,18 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
     def _scale(self) -> float:
         return self.view.px(100) / 100
 
+    def _sizes(self, axis: str) -> dict[int, float]:
+        """The rows or columns with a size of their own, also the one whose border is dragged."""
+        sizes, drag = self._looks[1 if axis == "row" else 2], self._drag
+        if drag is None or drag.wanted is None or drag.kind != f"{axis}-border" or drag.structure != self._structure:
+            return sizes
+        return {**sizes, drag.index: drag.wanted}
+
     def column_width(self, column: int) -> float:
-        return self._looks[2].get(ctl.whole(column, "column", 0, self.columns - 1), self._usual_width)
+        return self._sizes("column").get(ctl.whole(column, "column", 0, self.columns - 1), self._usual_width)
 
     def row_height(self, row: int) -> float:
-        height = self._looks[1].get(ctl.whole(row, "row", 0, self.rows - 1))
+        height = self._sizes("row").get(ctl.whole(row, "row", 0, self.rows - 1))
         return self._row_px / self._scale() if height is None else height
 
     def set_column_width(self, column: int, width: float) -> None:
@@ -583,9 +631,9 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
             sizes[index] = size
         return (looks[0], sizes, looks[2]) if axis == "row" else (looks[0], looks[1], sizes)
 
-    def _set_size(self, axis: str, index: int, size: float | None, before: Looks | None = None) -> None:
-        """Change a size as a step; ``before`` has the looks from before the mouse began to change it."""
-        old = before or self._looks
+    def _set_size(self, axis: str, index: int, size: float | None) -> None:
+        """Change a size as a step."""
+        old = self._looks
         new = self._with_size(old, axis, index, size)
 
         def put(looks: Looks) -> set[Address]:
@@ -595,7 +643,6 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         if new != old:
             self._perform(f"{axis.capitalize()} size", lambda: put(new), lambda: put(old))
         else:
-            self._looks = old
             self._finish(set())
 
     def fit_column(self, column: int) -> None:
@@ -661,12 +708,6 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         """The formats of a range, by the place in it."""
         return [(_moved(part, -rect[0], -rect[1]), key, value) for (other, key), value in self._looks[0].items()
                 if (part := _overlap(other, rect)) is not None]
-
-    @staticmethod
-    def _plain(formats: Formats, rect: Rect) -> Formats:
-        for key, value in PLAIN.items():
-            formats = with_format(formats, rect, key, value)
-        return formats
 
     # -- selection ---------------------------------------------------------------------------------------
 
@@ -857,6 +898,8 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
 
     def _attempt(self, act: Callable[..., Any], *arguments: Any, reading: bool = False) -> None:
         """Do what the user asked for, unless the sheet is only to be read; say so when it is not possible."""
+        if not self.enabled:  # an entry of a menu that was open
+            return
         if self.read_only and not reading:
             self._refuse("the sheet is read only")
             return
@@ -910,25 +953,25 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
 
     def _filled_formats(self, given: Rect, wanted: Rect, down: bool) -> Formats:
         """The formats after a fill: those of the source, repeated like the cells."""
-        formats, copied = self._looks[0], self._formats_in(given)
+        copied, more = self._formats_in(given), []
         axis = 0 if down else 1
         length = given[axis + 2] - given[axis] + 1
         for first, last in ((wanted[axis], given[axis] - 1), (given[axis + 2] + 1, wanted[axis + 2])):
             if first > last:
                 continue
             part = (first, given[1], last, given[3]) if down else (given[0], first, given[2], last)
-            formats = self._plain(formats, part)
+            more += _plain(part)
             for rect, key, value in copied:
                 if rect[axis] == 0 and rect[axis + 2] == length - 1:  # the same all along: one range does
                     stretched = (first, given[1] + rect[1], last, given[1] + rect[3]) if down else (given[0] + rect[0], first, given[0] + rect[2], last)
-                    formats = with_format(formats, stretched, key, value)
+                    more.append((stretched, key, value))
                     continue
                 for turn in range((first - given[axis]) // length, (last - given[axis]) // length + 1):
                     away = given[axis] + turn * length
                     tile = _overlap(_moved(rect, away if down else given[0], given[1] if down else away), part)
                     if tile is not None:
-                        formats = with_format(formats, tile, key, value)
-        return formats
+                        more.append((tile, key, value))
+        return with_formats(self._looks[0], more)
 
     def _fill_selection(self, down: bool) -> None:
         """Ctrl+D and Ctrl+R: the first rows (or columns) of the selection that hold something fill the rest of it."""
@@ -960,23 +1003,28 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
     def _copy(self, cut: bool) -> None:
         top, left, bottom, right = rect = self.selection
         filled = self._engine.filled(rect)
-        if self._whole("column"):
+        whole = self._whole("column"), self._whole("row")
+        if whole[0]:
             bottom = max((row for row, _column in filled), default=top)
-        if self._whole("row"):
+        if whole[1]:
             right = max((column for _row, column in filled), default=left)
         rect = (top, left, bottom, right)
         if _area(rect) > MAX_CELLS:
             raise ValueError(f"cannot copy {_area(rect)} cells: the most is {MAX_CELLS}")
-        known = {cell: self._text(cell) for cell in filled}
+        formats, numbers = self._formats_in(rect), dict[Address, str]()
+        for part, key, value in formats:
+            if key == "number":
+                numbers.update(dict.fromkeys(self._engine.filled(_moved(part, top, left)), value))
+        known = {cell: formulas.format_value(self._engine.value(*cell), numbers.get(cell, PLAIN["number"])) for cell in filled}
         text = write_table([known.get((row, column), "") for column in range(left, right + 1)] for row in range(top, bottom + 1))
         sources = {(row - top, column - left): self._engine.source(row, column) for row, column in filled}
-        self._root().__dict__[CLIP] = _Clip(text, weakref.ref(self), rect, sources, self._formats_in(rect), cut, self._structure)
+        self._root().__dict__[CLIP] = _Clip(text, weakref.ref(self), rect, sources, formats, cut, self._structure, whole)
         self.clipboard_clear()
         self.clipboard_append(text)
 
     def paste(self, text: str | None = None) -> bool:
-        """Put what was copied, or tab separated ``text``, at the selection; a selection that is a multiple of it is filled.
-        False when there is nothing to paste, ValueError when it does not fit."""
+        """Put what was copied, or tab separated ``text``, at the selection; a selection that is a multiple of it is filled,
+        but whole columns are not repeated downwards and whole rows not to the right. False when there is nothing to paste, ValueError when it does not fit."""
         clip = None
         if text is None:
             try:
@@ -998,8 +1046,10 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         top, left, bottom, right = self.selection
         down, across = 1, 1
         if not (clip and clip.cut):
-            down, across = (bottom - top + 1) // height, (right - left + 1) // width
-            if not down or not across or (bottom - top + 1) % height or (right - left + 1) % width:
+            high = height if clip and clip.whole[0] else bottom - top + 1
+            wide = width if clip and clip.whole[1] else right - left + 1
+            down, across = high // height, wide // width
+            if not down or not across or high % height or wide % width:
                 down = across = 1
         dest = (top, left, top + height * down - 1, left + width * across - 1)
         if dest[2] >= self.rows or dest[3] >= self.columns:
@@ -1008,7 +1058,7 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         if _area(dest) > MAX_CELLS:
             raise ValueError(f"cannot paste into {_area(dest)} cells: the most is {MAX_CELLS}")
         changes = dict.fromkeys(self._engine.filled(dest), "")
-        formats = self._looks[0] if clip is None else self._plain(self._looks[0], dest)
+        more = [] if clip is None else _plain(dest)
         for tile_row in range(top, dest[2] + 1, height):
             for tile_column in range(left, dest[3] + 1, width):
                 for (row, column), source in sources.items():
@@ -1016,8 +1066,9 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
                         rows, columns = tile_row - clip.rect[0], tile_column - clip.rect[1]
                         source = formulas.moved(source, clip.rect, rows, columns) if clip.cut else formulas.shift(source, rows, columns)
                     changes[tile_row + row, tile_column + column] = source
-                for rect, key, value in clip.formats if clip is not None else ():
-                    formats = with_format(formats, _moved(rect, tile_row, tile_column), key, value)
+                if clip is not None:
+                    more += [(_moved(rect, tile_row, tile_column), key, value) for rect, key, value in clip.formats]
+        formats = with_formats(self._looks[0], more)
         if clip is not None and clip.cut and clip.owner() is self and clip.structure == self._structure:
             follow = self._engine.after_move(clip.rect, top - clip.rect[0], left - clip.rect[1])
             changes.update({cell: source for cell, source in follow.items() if not _inside(dest, cell)})
@@ -1305,7 +1356,7 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
             if not self.read_only:
                 axis, index = (kind.removesuffix("-border"), column if kind.startswith("column") else row)
                 lines = self._columns_axis if axis == "column" else self._rows_axis
-                self._drag = _Drag(kind, index, event.x if axis == "column" else event.y, lines.of(index), pointer, self._looks)
+                self._drag = _Drag(kind, index, event.x if axis == "column" else event.y, lines.of(index), pointer, structure=self._structure)
         elif kind == "corner":
             self.select_all()
         elif kind == "column":
@@ -1371,8 +1422,7 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         if drag.kind.endswith("-border"):
             axis = drag.kind.removesuffix("-border")
             size = drag.size + drag.pointer[axis == "row"] - drag.start
-            assert drag.looks is not None
-            self._looks = self._with_size(drag.looks, axis, drag.index, self._dragged_size(size))
+            drag.wanted = self._dragged_size(size)
             self._measure()
             return
         row, column = self._under_pointer()
@@ -1419,9 +1469,8 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         self.view.invalidate()
         if drag.kind.endswith("-border"):
             axis = drag.kind.removesuffix("-border")
-            size = (self._looks[1] if axis == "row" else self._looks[2]).get(drag.index)
-            if self._looks is not drag.looks:
-                self._set_size(axis, drag.index, size, drag.looks)
+            if drag.wanted is not None and drag.structure == self._structure:
+                self._set_size(axis, drag.index, drag.wanted)
         elif drag.kind == "fill" and drag.target is not None:
             self._attempt(self.fill, self.selection, drag.target)
         if look.alive(self):
@@ -1582,9 +1631,9 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         self._row_px = max(px(24), look.line_height(self.view) + px(8))
         self._head_h = self._row_px
         self._head_w = max(px(32), self._font.measure("0" * len(str(self.rows))) + 2 * self._pad)
-        self._rows_axis = _Axis(self.rows, self._row_px, {index: max(1, round(size * scale)) for index, size in self._looks[1].items() if index < self.rows})
+        self._rows_axis = _Axis(self.rows, self._row_px, {index: max(1, round(size * scale)) for index, size in self._sizes("row").items() if index < self.rows})
         self._columns_axis = _Axis(self.columns, max(1, round(self._usual_width * scale)),
-                                   {index: max(1, round(size * scale)) for index, size in self._looks[2].items() if index < self.columns})
+                                   {index: max(1, round(size * scale)) for index, size in self._sizes("column").items() if index < self.columns})
         self.view.invalidate()
 
     def _colours(self) -> dict[str, str]:
@@ -1620,7 +1669,9 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
 
     def _apply_enabled(self) -> None:
         self.cancel()
+        self.menu.close()
         self._drag = self._hot = None
+        self._measure()  # a border that was dragged goes back
         self.view.configure(state="normal" if self.enabled else "disabled", cursor="")
         self._edge()
 
@@ -1726,14 +1777,8 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
             return found
         text, wide = formulas.format_value(value, pattern), self._font.measure
         if wide(text) > room and pattern == "general":
-            low, high, best = 1, 15, ""
-            while low <= high:  # the most digits that fit
-                digits = (low + high) // 2
-                shorter = f"{value:.{digits}g}".upper()
-                if wide(shorter) <= room:
-                    low, best = digits + 1, shorter
-                else:
-                    high = digits - 1
+            shorter = (f"{value:.{digits}g}".upper() for digits in range(15, 0, -1))  # 1.2E+06 is as wide as 1234568
+            best = next((found for found in shorter if wide(found) <= room), "")
             text = best if best and (isinstance(value, float) or "E" in best) else text
         if wide(text) > room:
             text = "#" * max(1, room // max(1, wide("#")))
