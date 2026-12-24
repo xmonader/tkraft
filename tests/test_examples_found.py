@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import time
 import tkinter as tk
 
@@ -342,6 +343,35 @@ def test_a_host_name_that_cannot_be_encoded_fails_a_connect_and_a_datagram(tk_ro
         assert sender.send_to("hello", "127.0.0.1", sender.port) is True
     finally:
         sender.stop()
+
+
+def test_a_value_error_from_a_lookup_fails_a_connect(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Newer Python says ValueError for a host with a null character, where older ones say TypeError."""
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise ValueError("getaddrinfo() host must not contain null characters")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    said: list[str] = []
+    client = net.TcpClient(tk_root, host="tea\x00pot", port=9, timeout=1)
+    client.failed = lambda _owner, message: said.append(message)
+    client.connect()
+    pump(tk_root, lambda: said)
+    assert len(said) == 1 and said[0].startswith("Cannot connect to ") and not client.is_connected
+
+
+def test_a_host_name_with_a_null_character_does_not_reach_what_stands_before_it(tk_root: tk.Tk) -> None:
+    listener = socket.create_server(("127.0.0.1", 0))
+    said: list[str] = []
+    client = net.TcpClient(tk_root, host="127.0.0.1\x00elsewhere", port=listener.getsockname()[1], timeout=1)
+    client.failed = lambda _owner, message: said.append(message)
+    client.connected = lambda _owner: said.append("connected")
+    try:
+        client.connect()
+        pump(tk_root, lambda: said)
+        assert len(said) == 1 and said[0].startswith("Cannot connect to ") and not client.is_connected
+    finally:
+        client.stop()
+        listener.close()
 
 
 def page_of(view: tk.Misc) -> tk.Text:

@@ -32,8 +32,9 @@ from .thread import Dispatcher
 MAX_BACKLOG = 2000  # events waiting for the Tk thread before reading pauses
 ACCEPT_RETRY_SECONDS = 0.2
 # What a socket raises for an address it cannot use: the system refuses it (OSError), the port does not fit
-# (OverflowError), or the host is no possible name (UnicodeError from a lookup, TypeError from bind and sendto).
-BAD_ADDRESS = (OSError, OverflowError, UnicodeError, TypeError)
+# (OverflowError), or the host is no possible name (ValueError, which includes UnicodeError, or TypeError: which of the
+# two a null character gives depends on the call and on the Python version).
+BAD_ADDRESS = (OSError, OverflowError, ValueError, TypeError)
 
 
 def _fire(owner: Any, handler: Callable[..., Any] | None, *args: Any) -> None:
@@ -408,6 +409,8 @@ class TcpClient(_Stream):
 
     def _run(self, attempt: int) -> None:
         try:
+            if "\0" in self.host:  # some versions of Python look up only what stands before it
+                raise ValueError("host name must not contain null characters")
             sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
         except BAD_ADDRESS as error:
             self._post(self.failed, f"Cannot connect to {self.host}:{self.port}: {error}")
@@ -512,7 +515,7 @@ class UdpSocket(_Component):
         try:
             sock.sendto(payload, (host, int(port)))
             return True
-        except (*BAD_ADDRESS, ValueError):
+        except BAD_ADDRESS:
             return False
 
     def stop(self) -> None:
