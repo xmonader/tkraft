@@ -189,6 +189,115 @@ def test_spinner_holding_a_button_repeats(tk_root: tk.Tk, monkeypatch: pytest.Mo
     assert s.value == reached
 
 
+def modal(root: tk.Tk, seconds: float, inside: list[int]) -> None:
+    """A dialog with a grab, closed by itself. It takes the button release, as a real one does."""
+    box = tk.Toplevel(root)
+    box.wait_visibility()
+    box.grab_set()
+    inside.append(1)
+    box.after(int(seconds * 1000), box.destroy)
+    root.wait_window(box)
+
+
+@pytest.mark.parametrize("opens_at", (1, 4))
+def test_spinner_stops_repeating_when_a_dialog_takes_the_grab(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch, opens_at: int) -> None:
+    monkeypatch.setattr(spin, "REPEAT_AFTER_MS", 100)
+    monkeypatch.setattr(spin, "REPEAT_MS", 20)
+    tk_root.deiconify()
+    s = show(spin.DomainSpinner(tk_root, list(range(1000))))
+    opened: list[int] = []
+    s.on_change = lambda value: modal(tk_root, 0.4, opened) if value == opens_at else None
+    press(s, *up(s))
+    wait(tk_root, 0.8)
+    assert opened and s.value == opens_at, "nothing repeats during the dialog or after it"
+
+
+def test_spinner_repeats_inside_a_dialog_that_has_the_grab(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spin, "REPEAT_AFTER_MS", 20)
+    monkeypatch.setattr(spin, "REPEAT_MS", 10)
+    tk_root.deiconify()
+    box = tk.Toplevel(tk_root)
+    s = show(spin.DomainSpinner(box, list(range(1000))))
+    box.grab_set()  # ``show`` has mapped it
+    press(s, *up(s))
+    wait(tk_root, 0.25)
+    release(s, *up(s))
+    assert s.value > 3
+    box.destroy()
+
+
+def test_spinner_stops_repeating_when_the_pointer_moves_with_the_button_up(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spin, "REPEAT_AFTER_MS", 20)
+    monkeypatch.setattr(spin, "REPEAT_MS", 10)
+    tk_root.deiconify()
+    s = show(spin.DomainSpinner(tk_root, list(range(1000))))
+    press(s, *up(s))
+    s.event_generate("<Motion>", x=up(s)[0], y=up(s)[1])  # no button in the state: its release was lost
+    wait(tk_root, 0.2)
+    assert s.value == 1
+
+
+def test_spinner_repeats_only_while_the_pointer_is_on_the_button(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spin, "REPEAT_AFTER_MS", 20)
+    monkeypatch.setattr(spin, "REPEAT_MS", 10)
+    tk_root.deiconify()
+    s = show(spin.DomainSpinner(tk_root, list(range(1000))))
+    press(s, *up(s))
+    s.event_generate("<Motion>", x=5, y=5, state=0x100)
+    wait(tk_root, 0.2)
+    assert s.value == 1
+    s.event_generate("<Motion>", x=up(s)[0], y=up(s)[1], state=0x100)
+    wait(tk_root, 0.2)
+    release(s, *up(s))
+    assert s.value > 3, "back on the button it goes on"
+
+
+def test_spinner_disabled_leaves_the_wheel_to_the_parent(tk_root: tk.Tk) -> None:
+    tk_root.deiconify()
+    heard: list[int] = []
+    for sequence in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
+        tk_root.bind(sequence, lambda _event: heard.append(1), add="+")
+    s = show(spin.DomainSpinner(tk_root, DAYS, value="Friday"))
+    s.event_generate("<Button-4>")
+    assert heard == [], "an enabled spinner keeps the wheel"
+    s.configure(state="disabled")
+    s.event_generate("<Button-4>")
+    s.event_generate("<Button-5>")
+    s.event_generate("<MouseWheel>", delta=120)
+    assert len(heard) == 3
+
+
+@pytest.mark.parametrize("kind", ("spinner", "bar"))
+def test_destroy_removes_the_variable_trace(tk_root: tk.Tk, kind: str) -> None:
+    var = tk.StringVar(tk_root)
+    control = spin.DomainSpinner(tk_root, DAYS, variable=var) if kind == "spinner" else spin.ScrollBar(tk_root, variable=var)
+    assert len(var.trace_info()) == 1
+    control.destroy()
+    assert var.trace_info() == []
+
+
+def test_spinner_forgets_typed_text_when_the_focus_leaves(tk_root: tk.Tk) -> None:
+    tk_root.deiconify()
+    entry = show(tk.Entry(tk_root))
+    s = focus(show(spin.DomainSpinner(tk_root, DAYS)))
+    key(s, "t")
+    focus(entry)
+    focus(s)
+    key(s, "h")
+    assert s.value == "Tuesday", "h starts over, and no day begins with it"
+
+
+def test_spinner_reports_a_value_corrected_by_another_trace_once(tk_root: tk.Tk) -> None:
+    tk_root.deiconify()
+    var = tk.StringVar(tk_root)
+    s = show(spin.DomainSpinner(tk_root, ["a", "b", "c"], variable=var))
+    var.trace_add("write", lambda *_args: var.set("c") if var.get() == "b" else None)
+    seen: list[Any] = []
+    s.on_change = seen.append
+    click(s, *up(s))
+    assert s.value == "c" and var.get() == "c" and seen == ["c"]
+
+
 def test_spinner_variable_goes_both_ways(tk_root: tk.Tk) -> None:
     tk_root.deiconify()
     var = tk.StringVar(tk_root, "Friday")
@@ -413,6 +522,48 @@ def test_scroll_bar_takes_focus_by_tab_and_not_by_click(tk_root: tk.Tk) -> None:
     b = bar(tk_root)
     click(b, *middle(b, 100))
     assert tk_root.focus_get() is entry and int(b.cget("takefocus")) == 1
+
+
+def test_scroll_bar_stops_repeating_when_a_dialog_takes_the_grab(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spin, "REPEAT_AFTER_MS", 100)
+    monkeypatch.setattr(spin, "REPEAT_MS", 20)
+    b = bar(tk_root, "win95", page=0.2)
+    opened: list[int] = []
+    seen: list[float] = []
+
+    def changed(value: float) -> None:
+        seen.append(value)
+        if len(seen) < 3:  # a bar that goes on repeating would open dialog upon dialog
+            modal(tk_root, 0.4, opened)
+
+    b.on_change = changed
+    press(b, *middle(b, 196))
+    wait(tk_root, 0.8)
+    assert len(opened) == 1 and len(seen) == 1 and b.value == pytest.approx(0.02)
+
+
+@pytest.mark.parametrize("make", (tk.DoubleVar, tk.StringVar))
+def test_scroll_bar_with_command_and_variable_does_not_send_set_back(tk_root: tk.Tk, make: type) -> None:
+    tk_root.deiconify()
+    listbox = tk.Listbox(tk_root, height=7)
+    listbox.insert("end", *range(37))
+    listbox.pack(side="left")
+    calls: list[tuple[Any, ...]] = []
+    seen: list[float] = []
+
+    def command(*args: Any) -> None:
+        calls.append(args)
+        listbox.yview(*args)
+
+    b = bar(tk_root, command=command, variable=make(tk_root))
+    listbox.configure(yscrollcommand=b.set)
+    tk_root.update()
+    calls.clear()
+    b.on_change = seen.append
+    for _ in range(6):
+        listbox.yview("scroll", 1, "units")
+        tk_root.update()
+    assert calls == [] and len(seen) == 6 and b.value == listbox.yview()[0]
 
 
 def test_scroll_bar_variable_goes_both_ways(tk_root: tk.Tk) -> None:

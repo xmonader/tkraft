@@ -69,6 +69,7 @@ class _Repeating(Pressable):
     def __init__(self, master: tk.Misc, state: str = "normal", **options: Any) -> None:
         super().__init__(master, state=state, **options)
         self._repeat = Ticker(self, REPEAT_AFTER_MS, self._again)
+        self._watch = Ticker(self, REPEAT_MS, self._watch_grab)  # also runs while a step is busy in a dialog
 
     def press(self, part: str) -> None:
         """A part acts when the button goes down, not when it comes up."""
@@ -86,15 +87,41 @@ class _Repeating(Pressable):
     def _start_repeating(self) -> None:
         self._repeat.interval = REPEAT_AFTER_MS
         self._repeat.start()
+        self._watch.interval = REPEAT_MS
+        self._watch.start()
+
+    def _stop_repeating(self) -> None:
+        self._repeat.stop()
+        self._watch.stop()
+
+    def _watch_grab(self) -> bool:
+        """Let go when another window takes the grab: the button release goes there and never comes here."""
+        if not self.held:
+            return False
+        grab = str(self.tk.call("grab", "current", self))
+        if not grab or f"{self}.".startswith(f"{grab.rstrip('.')}."):  # none, or this control or a parent of it
+            return True
+        self._let_go()
+        return False
+
+    def _let_go(self) -> None:
+        self.held = ""
+        self._stop_repeating()
+        self.invalidate()
+
+    def _pointer_moved(self, event: tk.Event) -> None:
+        if self.held and not int(event.state) & 0x100:  # button 1 is up: the release was lost
+            self._let_go()
+        super()._pointer_moved(event)
 
     def _pointer_released(self, event: tk.Event) -> None:
-        self._repeat.stop()
+        self._stop_repeating()
         super()._pointer_released(event)
 
     def _apply_enabled(self) -> None:
         super()._apply_enabled()
         if not self.enabled:
-            self._repeat.stop()
+            self._stop_repeating()
 
 
 # -- domain spinner ---------------------------------------------------------------------------------
@@ -201,10 +228,13 @@ class DomainSpinner(_Repeating):
         self._announce(old)
 
     def _announce(self, old: Any) -> None:
-        text = self._texts[self._index] if self._index >= 0 else ""
+        index = self._index
+        text = self._texts[index] if index >= 0 else ""
         if self._variable is not None and self._variable.get() != text:
             self._variable.set(text)
         self.invalidate()
+        if self._index != index:
+            return  # another trace corrected the variable, and ``_from_variable`` has reported that
         new = self.value
         if new is not old and new != old:
             self._changed()
@@ -482,6 +512,11 @@ class ScrollBar(_Repeating):
             return fallback
 
     def _from_variable(self) -> None:
+        try:
+            if float(self._variable.get()) == self._first:  # type: ignore[union-attr]
+                return  # what ``_store`` wrote; rounding it would make it look new
+        except (tk.TclError, ValueError):
+            return  # half typed text
         first = self._read(self._first)
         if first != self._first:
             self._first = first
