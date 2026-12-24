@@ -362,6 +362,7 @@ class Skin:
         if self.theme.shape.chosen is not None:
             chosen, on_chosen = self.role("chosen", chosen), p["text"]
         style.map("Treeview", background=[("selected", chosen)], foreground=[("disabled", p["text_disabled"]), ("selected", on_chosen)])
+        style.configure("Treeview.Cell", padding=(max(0, px(8) - 4), 0))  # Tk adds 4 pixels: the text stands below its heading
         style.configure("Treeview.Heading", background=p["surface"], foreground=p["text_muted"], font="TkHeadingFont", relief="flat",
                         padding=(px(8), px(7)), borderwidth=0, bordercolor=p["surface"], lightcolor=p["surface"], darkcolor=p["surface"])
         style.map("Treeview.Heading", background=[("active", p["hover"])], foreground=[("active", p["text"])])

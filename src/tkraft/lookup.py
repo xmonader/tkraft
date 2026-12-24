@@ -6,7 +6,9 @@
 
 The list comes from any model (a Query, a MemoryTable, a table you filled yourself). Two rows with the
 same name are told apart by their id: "John" and "John (7)". When the model reloads the chosen id stays
-if its row is still there, and the box empties if it is not. ``strict`` (the default) accepts only names
+if its row is still there, and the box empties if it is not; the id is remembered, so the name comes back
+if a later list holds it. ``hold_value(id)`` sets an id that need not be in the list yet, and ``reloading``
+is true while the box follows its model, which is no choice of the user's. ``strict`` (the default) accepts only names
 in the list; ``value`` is None or the id, so the control works with the batch 6 binding and validation
 (``bind``, ``validate``) like any other value control.
 """
@@ -30,6 +32,7 @@ class LookupCombo(pickers.AutoCombobox):
         self._ids: list[Any] = []
         self._by_label: dict[str, Any] = {}
         self._wanted: Any = None
+        self.reloading = False
         self.key = key
         self.text_column = text
         super().__init__(master, **options)
@@ -39,7 +42,7 @@ class LookupCombo(pickers.AutoCombobox):
     # -- the list ------------------------------------------------------------------------------------------------
     def _model_changed(self, change: models.Change) -> None:
         source = self.model
-        keep = self.value if self._by_label else self._wanted
+        keep = self._wanted
         if source is None or not source.columns:
             self._ids = []
             labels: list[str] = []
@@ -59,10 +62,13 @@ class LookupCombo(pickers.AutoCombobox):
                 labels.append(label)
         self._by_label = dict(zip(labels, self._ids))
         self.items = labels
-        self._set_id(keep, quiet=True)
+        before, self.reloading = self.reloading, True
+        try:
+            self._set_id(keep, quiet=True)
+        finally:
+            self.reloading = before
 
     def _set_id(self, identifier: Any, quiet: bool = False) -> None:
-        self._wanted = identifier
         label = ""
         if identifier is not None:
             for text, found in self._by_label.items():
@@ -74,11 +80,24 @@ class LookupCombo(pickers.AutoCombobox):
         if quiet:
             self._silent += 1
         try:
-            self._accept(label)
+            self._accept(label, wanted=identifier)
         finally:
             self._silent = silent
         if quiet and before != self.value:
             self._changed()
+
+    def _accept(self, text: str, **wanted: Any) -> None:
+        # The id to show: the one given, else (the user chose or emptied the box) the one of the new name.
+        if "wanted" in wanted:
+            self._wanted = wanted["wanted"]
+        elif text != self._value:
+            self._wanted = self._by_label.get(text)
+        super()._accept(text)
+
+    def hold_value(self, identifier: Any) -> None:
+        """Show the name of ``identifier``. An id the list does not have leaves the box empty, without an
+        error, and its name appears once the list holds it."""
+        self._set_id(None if identifier == "" else identifier)
 
     # -- the value: an id --------------------------------------------------------------------------------------------
     @property

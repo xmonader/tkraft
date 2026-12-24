@@ -1,5 +1,7 @@
 """Runtime support for TKraft non-visual components. Standard library only."""
 
+import contextlib
+import datetime
 import os
 import re
 import sqlite3
@@ -1062,7 +1064,15 @@ class DataLink:
     Typing in the control buffers an edit (``DataSource.set_field``); it is written to the
     database when the record is posted (``post()``, a DBNavigator, or moving to another
     record). Supported controls are Entry, Spinbox and Combobox (through their
-    ``StringVar``), Checkbutton (``BooleanVar``), Text, and Label (display only).
+    ``StringVar``), Checkbutton (``BooleanVar``), Text, and Label (display only), and any
+    other control with a ``value`` and ``watch``/``unwatch`` methods (see ``look.Watchable``),
+    such as a LookupCombo, which stores the id of the name shown, or a DateField.
+
+    Such a control gets the field's value, or ``hold_value(value)`` when it has that method;
+    a value it refuses leaves it empty (a control that cannot be empty, such as a Slider, stays
+    as it was) and the field unchanged. Dates and times are stored as
+    ISO text and lists as comma separated text. Changes made while its ``reloading`` is true
+    are not edits.
     """
 
     def __init__(self, widget, source, field, variable=None):
@@ -1076,6 +1086,8 @@ class DataLink:
             "TCombobox": "text", "Checkbutton": "check", "TCheckbutton": "check",
             "Text": "memo", "Label": "label", "TLabel": "label",
         }.get(widget.winfo_class())
+        if self._kind is None and hasattr(type(widget), "value") and hasattr(widget, "watch") and hasattr(widget, "unwatch"):
+            self._kind = "value"
         if self._kind is None:
             raise TypeError(f"Cannot bind a {widget.winfo_class()} widget to data")
         if self._kind in {"text", "check"} and variable is None:
@@ -1088,6 +1100,9 @@ class DataLink:
             self._trace = variable.trace_add("write", self._variable_written)
         elif self._kind == "memo":
             widget.bind("<<Modified>>", self._memo_modified, add="+")
+        elif self._kind == "value":
+            self._many = isinstance(widget.value, (list, tuple))
+            widget.watch(self._control_changed)
         self._apply_readonly()
         self._unsubscribe = source.subscribe(self._source_changed)
         self._invalid = None  # what to restore when the control stops being marked
@@ -1106,6 +1121,14 @@ class DataLink:
         state = "readonly" if self._kind == "text" else "disabled"
         if self._kind == "label":
             return
+        if self._kind == "value":
+            if "readonly" in getattr(widget, "STATES", ()):
+                widget.configure(state="readonly")
+            elif hasattr(widget, "set_enabled"):
+                widget.set_enabled(False)
+            else:
+                widget.configure(state=state)
+            return
         if hasattr(widget, "state"):  # a ttk widget
             widget.state([state])
         else:
@@ -1114,6 +1137,8 @@ class DataLink:
     def _widget_destroyed(self, event):
         if event.widget is self.widget:
             self._unsubscribe()
+            if self._kind == "value":
+                self.widget.unwatch(self._control_changed)
             if self in self.source._controls:
                 self.source._controls.remove(self)
 
@@ -1130,7 +1155,11 @@ class DataLink:
             return
         widget = self.widget
         try:
-            if widget.winfo_class().startswith("T"):
+            flag = getattr(type(widget), "invalid", None)
+            if self._kind == "value" and getattr(flag, "fset", None) is not None:
+                self._invalid = ("flag", widget.invalid)
+                widget.invalid = True
+            elif widget.winfo_class().startswith("T"):
                 base = widget.cget("style") or widget.winfo_class()
                 name = "TkradInvalid." + base
                 style = ttk.Style(widget)
@@ -1151,7 +1180,7 @@ class DataLink:
                     highlightcolor=INVALID_BORDER, highlightthickness=2,
                 )
             if focus:
-                widget.focus_set()
+                getattr(widget, "entry", widget).focus_set()
                 if hasattr(widget, "selection_range") and self._kind == "text":
                     widget.selection_range(0, "end")
         except tk.TclError:
@@ -1163,7 +1192,9 @@ class DataLink:
         if invalid is None:
             return
         try:
-            if invalid[0] == "style":
+            if invalid[0] == "flag":
+                self.widget.invalid = invalid[1]
+            elif invalid[0] == "style":
                 self.widget.configure(style=invalid[1])
             else:
                 self.widget.configure(**invalid[1])
@@ -1192,6 +1223,8 @@ class DataLink:
             elif self._kind == "text":
                 if self.variable.get() != self._text(value):
                     self.variable.set(self._text(value))
+            elif self._kind == "value":
+                self._show_value(value)
             elif self._kind == "label":
                 shown = self._label_text(value)
                 if str(self.widget.cget("text")) != shown:
@@ -1202,6 +1235,49 @@ class DataLink:
             pass  # the control is being destroyed
         finally:
             self._updating = False
+
+    def _show_value(self, value):
+        """Put ``value`` in a control with a ``value`` of its own."""
+        widget = self.widget
+        hold = getattr(widget, "hold_value", None)
+        if hold is not None:
+            hold(value)
+            return
+        if self._same(self._stored(widget.value), value):
+            return
+        if self._many:
+            value = [part.strip() for part in self._text(value).split(",") if part.strip()]
+        try:
+            widget.value = value
+        except (TypeError, ValueError):  # not a value of this control: show nothing, keep the field
+            with contextlib.suppress(TypeError, ValueError):
+                widget.value = None
+
+    @staticmethod
+    def _stored(value):
+        """A control's value as the database holds it."""
+        if isinstance(value, datetime.datetime):
+            return value.isoformat(" ")
+        if isinstance(value, (datetime.date, datetime.time)):
+            return value.isoformat()
+        if isinstance(value, (list, tuple)):
+            return ",".join(str(item) for item in value)
+        return value
+
+    @staticmethod
+    def _same(shown, value):
+        """Whether a control showing ``shown`` leaves ``value`` as it is (an id 1 is the text "1")."""
+        if value is None:
+            return shown is None or shown == ""
+        return shown is not None and (shown == value or str(shown) == str(value))
+
+    def _control_changed(self):
+        if self._updating or getattr(self.widget, "reloading", False):
+            return
+        self.mark_valid()
+        value = self._stored(self.widget.value)
+        if self.source.active and not self._same(value, self._value()):
+            self._edited(value)
 
     def _label_text(self, value):
         """A Label shows the field's display format; editable controls always show raw text."""
