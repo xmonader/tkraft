@@ -76,7 +76,8 @@ def fill_of(widget: tk.Misc) -> str:
         name = str(widget.cget("style")) or kind
         role = "surface" if name.endswith(look.PANEL_STYLES) else _FILLED.get(name.partition(".")[0])
         if role or name == "TButton":
-            return look.colours(widget)[role or "surface"]
+            palette = look.colours(widget)
+            return look.ground(widget, palette) if (role or "surface") == "surface" else palette[role]
         style = ttk.Style(widget)
         found = style.lookup(name, "fieldbackground") if kind in _FIELD_CLASSES else ""
         return str(found or style.lookup(name, "background") or look.colours(widget)["window"])
@@ -234,7 +235,7 @@ class Ground:
             kind, style = widget.winfo_class(), str(widget.cget("style"))
             if kind not in _PLAIN_TTK or style not in ("", kind, f"Surface.{kind}"):
                 return
-            widget.configure(style=f"Surface.{kind}" if colour == look.colours(widget)["surface"] else kind)
+            widget.configure(style=f"Surface.{kind}" if colour == look.ground(widget, look.colours(widget)) else kind)
         else:
             if widget.winfo_class() not in (*_PLAIN_CLASSES, "Canvas"):
                 return

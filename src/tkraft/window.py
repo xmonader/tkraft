@@ -343,6 +343,8 @@ class _Title(ctl.Control):
         text, letter = self.label
         opened = self.bar._current is self.menu or self.menu is self.bar._more and self.bar._current in self.bar._hidden
         ink = self.ink(palette)
+        if paint.shape_of(self).band:  # the part of the shaded bar that lies behind this title
+            _shade_bar(self, self.bar.winfo_height(), self.winfo_y())
         if self.classic and self.enabled:
             if opened and paint.shape_of(self).name == "beos":  # the title of the open menu has the colours of a chosen entry
                 fill, ink = overlay.chosen(self, palette, menu=True)
@@ -468,6 +470,7 @@ class MenuBar(tk.Frame):
         self.window = self.winfo_toplevel()
         self._system = _system(self)
         self._menus: list[BarMenu] = []
+        self._ground: tk.Canvas | None = None  # the shaded face, made when a style asks for one
         self._hidden: list[BarMenu] = []
         self._current: BarMenu | None = None  # the open menu
         self._before: tk.Misc | None = None  # who had the keyboard before the bar
@@ -480,6 +483,7 @@ class MenuBar(tk.Frame):
         super().configure(height=look.px(self, self.HEIGHT))
         self._hear_keys()
         self.bind("<Configure>", lambda _event: self._layout_later(), add="+")
+        self.bind("<Configure>", lambda _event: self._redraw_titles(), add="+")
         self.bind("<Destroy>", self._gone, add="+")
         look.follow(self, self.restyle)
         self.restyle()
@@ -778,7 +782,25 @@ class MenuBar(tk.Frame):
 
     def restyle(self) -> None:
         super().configure(background=_bar_colour(self))
+        self._draw_ground()
         self._redraw_titles()
+
+    def _draw_ground(self) -> None:
+        """The shaded face of the bar behind its titles, in a style that has one."""
+        shaded = bool(paint.shape_of(self).band)
+        if shaded and self._ground is None:
+            self._ground = tk.Canvas(self, highlightthickness=0, borderwidth=0, takefocus=0)
+            self._ground.bind("<Configure>", lambda _event: self._draw_ground())  # it has its new width later than the bar
+        if self._ground is None:
+            return
+        if not shaded:
+            self._ground.place_forget()
+            return
+        self._ground.place(x=0, y=0, relwidth=1, relheight=1)
+        tk.Misc.lower(self._ground)
+        self._ground.configure(background=_bar_colour(self))
+        self._ground.delete("all")
+        _shade_bar(self._ground, self.winfo_height(), 0)
 
     def _gone(self, event: tk.Event) -> None:
         if event.widget is not self:
@@ -788,6 +810,14 @@ class MenuBar(tk.Frame):
         for tag, sequence, _name in self._heard:
             self.unbind_class(tag, sequence)
         look.drop_commands(self, [name for _tag, _sequence, name in self._heard])  # they belong to the root and hold the bar
+
+
+def _shade_bar(canvas: tk.Canvas, height: int, top: int) -> None:
+    """Draw the face of a menu bar of this height on ``canvas``, which begins ``top`` pixels below the top of the bar."""
+    grey = look.colours(canvas)["window"]
+    picture = paint.box(canvas, canvas.winfo_width() + 8, max(2, height), fill=grey, relief="band")
+    canvas.create_image(-4, -top, image=picture, anchor="nw")
+    canvas.__dict__["_shade"] = picture  # Tk does not keep it
 
 
 def _bar_colour(bar: tk.Misc) -> str:

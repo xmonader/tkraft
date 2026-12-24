@@ -596,13 +596,19 @@ class Hint:
 PANEL_STYLES = ("Card.TFrame", "Panel.TFrame")  # drawn from a picture: the style's own background is what is around them
 
 
+def ground(widget: tk.Misc, palette: dict[str, str]) -> str:
+    """The colour of a panel that holds controls, such as a card: the surface colour, or the grey of the window in a style
+    where only fields, lists and pages are white."""
+    return palette["window" if paint.shape_of(widget).grey else "surface"]
+
+
 def behind(widget: tk.Misc, override: dict[str, str] | None = None) -> str:
     """The colour that shows behind ``widget``: the background of its parent, a classic or a ttk one."""
     parent = widget.master
     if isinstance(parent, ttk.Widget):
         style = str(parent.cget("style")) or parent.winfo_class()
         if style.endswith(PANEL_STYLES):
-            return colours(widget, override)["surface"]
+            return ground(widget, colours(widget, override))
         found = str(ttk.Style(widget).lookup(style, "background"))
         return found or colours(widget, override)["window"]
     try:

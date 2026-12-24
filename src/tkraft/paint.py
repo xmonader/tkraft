@@ -55,6 +55,10 @@ class Shape:
     raised: tuple[Ring, ...] = ()
     sunken: tuple[Ring, ...] = ()
     pressed: tuple[Ring, ...] = ()
+    group: tuple[Ring, ...] = ()  # around a card or another panel that holds controls
+    trough: tuple[Ring, ...] = ()  # around the way of a scroll bar
+    band: tuple[Ring, ...] = ()  # around a menu bar
+    grey: bool = False  # a panel that holds controls has the grey of the window; False: the surface colour
     shades: tuple[tuple[str, float, float], ...] = ()  # relief, tint at the top, tint at the bottom: the face runs from one to the other
     focus: RGB | None = None  # the line around what has the keyboard; None: the accent colour
     main: RGB | None = None  # the line around the main button; None: the text colour
@@ -73,7 +77,7 @@ class Shape:
 _WHITE, _BLACK, _LIGHT, _GREY = (255, 255, 255), (0, 0, 0), (223, 223, 223), (128, 128, 128)
 MODERN = Shape()
 WIN95 = Shape("win95", 0, False, raised=((_WHITE, _BLACK), (_LIGHT, _GREY)), sunken=((_GREY, _WHITE), (_BLACK, _LIGHT)),
-              pressed=((_BLACK, _BLACK), (_GREY, _GREY)))
+              group=((_GREY, _WHITE), (_BLACK, _LIGHT)), pressed=((_BLACK, _BLACK), (_GREY, _GREY)))
 
 
 def tint(colour: RGB, amount: float) -> RGB:
@@ -93,7 +97,10 @@ BEOS = Shape(
     raised=(_RECESS, _FRAME, (tint(_PANEL, 0.2), tint(_PANEL, 1.105))),
     sunken=(_RECESS, (tint(_PANEL, 1.40), tint(_PANEL, 1.38))),
     pressed=(_RECESS, _FRAME, (tint(_PANEL, 1.17), tint(_PANEL, 1.17))),
-    shades=(("raised", 0.6, 1.01), ("pressed", 1.2, 1.1)),
+    group=((tint(_PANEL, 1.03), tint(_PANEL, 0.8)), (tint(_PANEL, 1.3), tint(_PANEL, 1.3)), (tint(_PANEL, 0.8), tint(_PANEL, 1.03))),
+    trough=((tint(_PANEL, 1.295), tint(_PANEL, 1.295)),),
+    band=((tint(_PANEL, 0.5), tint(_PANEL, 1.295)),), grey=True,
+    shades=(("raised", 0.6, 1.01), ("pressed", 1.2, 1.1), ("trough", 1.10, 1.05), ("band", 0.69, 1.03)),
     focus=(0, 0, 229), main=(172, 172, 172), mark=(27, 82, 140), cross=True, bar=(50, 150, 255), chosen=(190, 190, 190), chosen_menu=(153, 153, 153))
 SHAPES = {shape.name: shape for shape in (MODERN, WIN95, BEOS)}
 
@@ -185,10 +192,12 @@ def _rounded(x: float, y: float, half_w: float, half_h: float, radius: float) ->
 
 @lru_cache(maxsize=512)
 def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RGB | None = None, border_width: float = 1,
-            shadow: int = 0, shade: float = 0.16, corners: str = "all", relief: str = "", shape: Shape = MODERN, unit: int = 1) -> bytes:
+            shadow: int = 0, shade: float = 0.16, corners: str = "all", relief: str = "", shape: Shape = MODERN, unit: int = 1,
+            across: bool = False) -> bytes:
     """The PNG of a rounded box. ``corners`` rounds ``all`` of them, or the ``left``, ``right``, ``top`` or
     ``bottom`` pair only. In a classic ``shape`` the corners are cut back, the shadow is left out (its room stays),
-    and ``relief`` gives the box an edge of two tones inside its border, each line ``unit`` pixels thick."""
+    and ``relief`` gives the box an edge of two tones inside its border, each line ``unit`` pixels thick. A shaded face
+    runs from the top to the bottom, or ``across`` from the left to the right, as on an upright scroll bar."""
     pad = shadow_pad(shadow)
     full_w, full_h = width + 2 * pad, height + 2 * pad
     radius = max(0.0, min(radius, width / 2, height / 2))
@@ -207,11 +216,12 @@ def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RG
         band = float(plain + len(rings) * unit)
     base = fill or border or (0, 0, 0)
 
-    def face(row: int) -> RGB | None:
-        """The fill in this row: a style may shade it from the top to the bottom."""
+    def face(column: int, row: int) -> RGB | None:
+        """The fill at this place: a style may shade it from one side to the other."""
         if shades is None or fill is None:
             return fill
-        share = min(1.0, max(0.0, (row - pad) / max(1, height - 1)))
+        share = (column - pad) / max(1, width - 1) if across else (row - pad) / max(1, height - 1)
+        share = min(1.0, max(0.0, share))
         return tint(fill, shades[0] + (shades[1] - shades[0]) * share)
 
     def at(column: int, row: int) -> bytes:
@@ -219,7 +229,7 @@ def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RG
         square = (corners == "left" and x > 0) or (corners == "right" and x < 0) or (corners == "top" and y > 0) or (corners == "bottom" and y < 0)
         edge = _rounded(x, y, half_w, half_h, 0 if square else radius)
         if edge < -band - 1:
-            return solid if shades is None else _pixel(face(row), 1.0)  # type: ignore[arg-type]
+            return solid if shades is None else _pixel(face(column, row), 1.0)  # type: ignore[arg-type]
         outer, inner = _clamp(0.5 - edge), _clamp(0.5 - edge - band)
         if rings:
             left, top = column - pad, row - pad
@@ -229,7 +239,7 @@ def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RG
                 depth = int(max(0.0, -edge))
             if circle:  # the lines follow the curve, lit on the upper left half
                 depth, lit, dim = int(max(0.0, -edge - 0.25)), 0, int(left + top < width)
-            tone = border if depth < plain else rings[(depth - plain) // unit][dim <= lit] if depth < band else face(row)
+            tone = border if depth < plain else rings[(depth - plain) // unit][dim <= lit] if depth < band else face(column, row)
             return _pixel(tone, outer) if tone is not None else CLEAR
         if border is None:
             colour, alpha = base, outer if fill is not None else 0.0
@@ -255,11 +265,13 @@ def box_png(width: int, height: int, radius: float, fill: RGB | None, border: RG
         left = [at(column, row) for column in range(side)]
         right = left[::-1] if mirrored else [at(column, row) for column in range(full_w - side, full_w)]
         middle = full_w - 2 * side
+        if shades and across:
+            return b"".join(at(column, row) for column in range(full_w))
         return b"".join(left) + (at(full_w // 2, row) * middle if middle else b"") + b"".join(right)
 
     rows = [line(row) for row in range(end)]
     if full_h > 2 * end:
-        rows += [line(row) for row in range(end, full_h - end)] if shades else [line(full_h // 2)] * (full_h - 2 * end)
+        rows += [line(row) for row in range(end, full_h - end)] if shades and not across else [line(full_h // 2)] * (full_h - 2 * end)
     if shadow or rings or corners in ("top", "bottom"):
         rows += [line(row) for row in range(full_h - end, full_h)]
     else:

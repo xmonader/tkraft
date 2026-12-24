@@ -71,6 +71,11 @@ class Skin:
         return "#{:02x}{:02x}{:02x}".format(*colour) if colour is not None else fallback
 
     @property
+    def ground(self) -> str:
+        """The colour of a panel that holds controls (see ``look.ground``)."""
+        return self.theme.palette()["window" if self.theme.shape.grey else "surface"]
+
+    @property
     def unit(self) -> int:
         """The thickness of one line of a classic edge."""
         return max(1, round(self.theme.scale))
@@ -251,10 +256,6 @@ class Skin:
             flat = way == "Horizontal"
 
             def thumb(key: str, colour: str, inset: float, flat: bool = flat, way: str = way) -> tk.PhotoImage:
-                if self.classic:  # a raised bar as wide as its track
-                    width, height = (px(28), wide) if flat else (wide, px(28))
-                    return self._put(f"thumb.{way}.{key}", paint.box_png(width, height, 0, paint.rgb(self.theme.root, p["window"]), None, 1, 0, 0.0, "all",
-                                                                        "raised", self.theme.shape, self.unit))
                 return self._put(f"thumb.{way}.{key}", paint.thumb_png(self.theme.root, wide, px(28), max(1, px(inset)), flat, colour))
 
             self._element(f"{way}.Round.thumb", thumb("normal", resting, 3), ("disabled", thumb("off", p["window"], 3)),
@@ -262,17 +263,54 @@ class Skin:
                           border=px(6), size=(px(28), wide) if flat else (wide, px(28)))
             style.layout(f"{way}.TScrollbar", [(f"{way}.Scrollbar.trough", {"sticky": "nsew", "children": [
                 (f"{way}.Round.thumb", {"expand": True, "sticky": "nsew"})]})])
+            if self.classic:
+                self._classic_bar(way, px(14))
             style.configure(f"{way}.TScrollbar", troughcolor=p["surface_alt"] if self.classic else p["window"], background=p["window"], bordercolor=p["window"], lightcolor=p["window"],
                             darkcolor=p["window"], borderwidth=0, relief="flat", troughrelief="flat")
             style.map(f"{way}.TScrollbar", background=[])
+
+    def _classic_bar(self, way: str, wide: int) -> None:
+        """A scroll bar with an arrow button at each end and a raised thumb as wide as the trough. The names of the parts end in
+        what the bindings of ttk look for: ``uparrow``, ``thumb`` and so on."""
+        p, root, shape, flat = self.theme.palette(), self.theme.root, self.theme.shape, way == "Horizontal"
+        grey, long = paint.rgb(root, p["window"]), max(28, wide * 2)
+
+        def block(key: str, width: int, height: int, relief: str, fill: Any = grey) -> tk.PhotoImage:
+            return self._put(f"classic.{way}.{key}", paint.box_png(width, height, 0, fill, None, 1, 0, 0.0, "all", relief, shape, self.unit, not flat))
+
+        def arrow(key: str, colour: str, forward: bool) -> tk.PhotoImage:
+            picture, deep = block(key, wide, wide, "raised"), max(3, round(wide / 4))
+            first = (wide - deep) // 2
+            for step in range(deep):  # a triangle, one line after the other: it is one pixel wide at its tip
+                at = first + (deep - 1 - step if forward else step)
+                low, high = (wide - 1) // 2 - step, (wide - 1) // 2 + step + 1
+                picture.put(colour, to=(at, low, at + 1, high) if flat else (low, at, high, at + 1))
+            return picture
+
+        size = (long, wide) if flat else (wide, long)
+        edge = 3 * self.unit + 1
+        self._element(f"{way}.Classic.thumb", block("thumb", *size, "raised"), border=edge, size=size)
+        ends = ("leftarrow", "rightarrow") if flat else ("uparrow", "downarrow")
+        for name in ends:
+            forward = name == ends[1]
+            self._element(f"{way}.Classic.{name}", arrow(name, p["text"], forward), ("disabled", arrow(f"{name}.off", p["text_disabled"], forward)),
+                          border=0, sticky="", size=(wide, wide))
+        way_of_it = f"{way}.Scrollbar.trough"
+        if shape.trough:
+            way_of_it = f"{way}.Classic.trough"
+            self._element(way_of_it, block("trough", *size, "trough"), border=edge, size=(wide, wide))
+        self.style.layout(f"{way}.TScrollbar", [(way_of_it, {"sticky": "nsew", "children": [
+            (f"{way}.Classic.{ends[0]}", {"side": "left" if flat else "top", "sticky": ""}),
+            (f"{way}.Classic.{ends[1]}", {"side": "right" if flat else "bottom", "sticky": ""}),
+            (f"{way}.Classic.thumb", {"expand": True, "sticky": "nsew"})]})])
 
     def _panels(self) -> None:
         p, px, style = self.theme.palette(), self.theme.px, self.style
         pad = paint.shadow_pad(px(CARD_SHADOW))
         edge = self.theme.blend(p["border"], p["surface"], 0.35)
-        self._element("Card.panel", self._box("card", CARD_RADIUS, p["surface"], edge, shadow=CARD_SHADOW, middle=96, relief="sunken"),
+        self._element("Card.panel", self._box("card", CARD_RADIUS, self.ground, edge, shadow=CARD_SHADOW, middle=96, relief="group"),
                       border=pad + px(CARD_RADIUS), padding=pad)
-        self._element("Panel.panel", self._box("panel", CARD_RADIUS, p["surface"], p["border"], middle=96, relief="sunken"), border=px(CARD_RADIUS), padding=1)
+        self._element("Panel.panel", self._box("panel", CARD_RADIUS, self.ground, p["border"], middle=96, relief="group"), border=px(CARD_RADIUS), padding=1)
         for name, inner in (("Card", pad + px(16)), ("Panel", px(16))):
             style.layout(f"{name}.TFrame", [(f"{name}.panel", {"sticky": "nsew"})])
             style.configure(f"{name}.TFrame", background=p["window"], padding=inner)
@@ -280,12 +318,12 @@ class Skin:
         style.layout("TLabelframe", [("Group.border", {"sticky": "nsew"})])
         style.configure("TLabelframe", background=p["window"], padding=px(8))
         style.configure("TLabelframe.Label", background=p["window"], foreground=p["text_muted"], font="TkHeadingFont")
-        style.configure("Surface.TFrame", background=p["surface"])
+        style.configure("Surface.TFrame", background=self.ground)
         fonts = {"Title": self.theme.font("heading"), "Caption": self.theme.font("caption"), "Muted": "TkDefaultFont", "Surface": "TkDefaultFont"}
         for name, font in fonts.items():
             colour = p["text_muted"] if name in ("Caption", "Muted") else p["text"]
-            style.configure(f"{name}.TLabel", background=p["surface"], foreground=colour, font=font)
-            style.map(f"{name}.TLabel", background=[("disabled", p["surface"])])
+            style.configure(f"{name}.TLabel", background=self.ground, foreground=colour, font=font)
+            style.map(f"{name}.TLabel", background=[("disabled", self.ground)])
         style.layout("TSeparator", [("Separator.line", {"sticky": "nsew"})])
         self._put("rule", paint.box_png(16, 16, 0, paint.rgb(self.theme.root, p["border"])))
         self._element("Separator.line", self.pictures["rule"], border=0, size=(max(1, px(1)), max(1, px(1))))
@@ -296,8 +334,11 @@ class Skin:
         root = self.theme.root
 
         def tab(key: str, line: str, thick: float) -> tk.PhotoImage:
-            if self.classic:  # a raised tab; the chosen one is told by the colour of its text
-                return self._put(f"tab.{key}", paint.box_png(48, px(24), px(4), paint.rgb(root, p["window"]), None, 1, 0, 0.0, "top", "raised",
+            if self.classic:  # a raised tab; the chosen one is told by the colour of its text, in BeOS by its lighter face
+                face = paint.rgb(root, p["window"])
+                if self.theme.shape.grey and key != "selected":
+                    face = paint.tint(face, 1.17)
+                return self._put(f"tab.{key}", paint.box_png(48, px(24), px(4), face, None, 1, 0, 0.0, "top", "raised",
                                                              self.theme.shape, self.unit))
             return self._put(f"tab.{key}", paint.underline_png(root, 48, px(24), max(1, px(thick)), line, p["window"]))
 
@@ -310,7 +351,7 @@ class Skin:
                         tabmargins=0)
         style.configure("TNotebook.Tab", background=p["window"], foreground=p["text_muted"], padding=(px(16), px(8)), borderwidth=0, font="TkDefaultFont")
         style.map("TNotebook.Tab", background=[], expand=[], padding=[], lightcolor=[], bordercolor=[],
-                  foreground=[("disabled", p["text_disabled"]), ("selected", p["accent"]), ("active", p["text"])])
+                  foreground=[("disabled", p["text_disabled"]), ("selected", p["text"] if self.theme.shape.grey else p["accent"]), ("active", p["text"])])
 
     def _trees(self) -> None:
         p, px, style = self.theme.palette(), self.theme.px, self.style

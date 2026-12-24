@@ -166,10 +166,10 @@ class Popover(look.Popup):
     def restyle(self) -> None:
         palette = look.colours(self.owner)
         for part in (self, self.body):
-            part.configure(background=palette["surface"])
+            part.configure(background=look.ground(self.owner, palette))
         self._ground.paint()
-        # It holds content of the program, so it stays a surface; a classic style draws it as a note with a dark line around it.
-        self.sheet.paint(palette["surface"], palette["text" if overlay.classic(self.owner) else "border"])
+        # It holds content of the program, so it is a panel as a card is; a classic style draws it as a note with a dark line around it.
+        self.sheet.paint(look.ground(self.owner, palette), palette["text" if overlay.classic(self.owner) else "border"])
         if self._open:
             look.later(self, self._cover)  # once the widgets behind it have their new colours
 
@@ -475,7 +475,7 @@ class _Step(Popover):
             self.text_label.configure(foreground=palette["text_muted"], font=look.font(self))
             self.counter.configure(foreground=palette["text_muted"], font=look.font(self, factor=0.9))
             for part in (self.title_label, self.text_label, self.ruler, self.row, self.counter):
-                part.configure(background=palette["surface"])
+                part.configure(background=look.ground(self.owner, palette))
 
     def number(self, place: int, count: int) -> None:
         self.counter.configure(text=f"{place} of {count}")

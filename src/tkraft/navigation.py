@@ -1596,7 +1596,7 @@ class Drawer:
 
     def restyle(self) -> None:
         palette = look.colours(self.panel)
-        classic, back = overlay.classic(self.panel), palette["surface"]  # the body holds content of the program: a surface in every style
+        classic, back = overlay.classic(self.panel), look.ground(self.panel, palette)
         for part in (self.panel, self.header, self.body, self.caption):
             part.configure(background=back)
         self.caption.configure(foreground=palette["text"], font=look.font(self.panel, factor=1.2, weight="bold"))

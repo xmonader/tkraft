@@ -527,7 +527,7 @@ def test_classic_revealer_takes_the_colour_of_what_it_stands_on_and_follows_the_
     screen.update()
     p = look.colours(screen)
     assert made.cget("background") == p["window"] == made.body.cget("background")
-    assert inner.cget("background") == p["surface"] == inner.body.cget("background") != p["window"]
+    assert inner.cget("background") == inner.body.cget("background") == p["surface" if style == "win95" else "window"], "a card of BeOS is grey"
 
 
 # -- Flyout -------------------------------------------------------------------------------------------
@@ -649,12 +649,13 @@ def test_flyout_refuses_bad_values(screen: tk.Tk) -> None:
 
 
 @pytest.mark.parametrize("style", CLASSIC)
-def test_classic_flyout_is_a_white_note_with_a_dark_line_and_no_arrow(screen: tk.Tk, style: str) -> None:
+def test_classic_flyout_is_a_note_with_a_dark_line_and_no_arrow(screen: tk.Tk, style: str) -> None:
     p = attach(screen, style)
     _owner, made, _entry = flyout(screen)
     made.open()
     made.update()
-    assert made.sheet._skin == (p["surface"], p["text"], "") and made.body.cget("background") == p["surface"]
+    back = p["surface" if style == "win95" else "window"]
+    assert made.sheet._skin == (back, p["text"], "") and made.body.cget("background") == back
     assert made.sheet.edge == ""
 
 

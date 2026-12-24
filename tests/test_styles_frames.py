@@ -189,8 +189,8 @@ def test_a_drawer_has_the_title_of_a_window(tk_root: tk.Tk, style: str, bar: str
     drawer.open()
     settle(tk_root)
     assert (str(drawer.caption.cget("background")), str(drawer.caption.cget("foreground"))) == (bar, ink)
-    assert str(drawer.header.cget("background")) == (bar if style == "win95" else WHITE), "a bar in Windows 95, a tab in BeOS"
-    assert drawer.close_button.kind == "soft" and str(drawer.body.cget("background")) == WHITE
+    assert str(drawer.header.cget("background")) == (bar if style == "win95" else "#d8d8d8"), "a bar in Windows 95, a tab in BeOS"
+    assert drawer.close_button.kind == "soft" and str(drawer.body.cget("background")) == (WHITE if style == "win95" else "#d8d8d8")
     theme.attach(tk_root).set_style("modern")
     settle(tk_root)
     assert drawer.close_button.kind == "ghost" and str(drawer.caption.cget("background")) == look.colours(tk_root)["surface"]
@@ -237,7 +237,7 @@ def test_the_title_of_a_panel_that_folds_stands_out_and_a_splitter_is_grey(tk_ro
 
 
 @pytest.mark.parametrize("style", ["win95", "beos"])
-def test_a_menu_bar_is_flat_grey_and_its_open_title_shows_it(tk_root: tk.Tk, style: str) -> None:
+def test_a_menu_bar_is_grey_and_its_open_title_shows_it(tk_root: tk.Tk, style: str) -> None:
     palette = attach(tk_root, style)
     holder = tk.Frame(tk_root, background=WHITE)
     holder.pack(fill="both", expand=True)
@@ -248,8 +248,9 @@ def test_a_menu_bar_is_flat_grey_and_its_open_title_shows_it(tk_root: tk.Tk, sty
     settle(tk_root)
     assert str(bar.cget("background")) == palette["window"], "grey also on a white panel"
     titles = [menu._title, other._title]
-    assert drawn(tk_root, titles[0].invalidate) == set()
-    made = drawn(tk_root, lambda: bar._open(menu))
+    face = set() if style == "win95" else {(palette["window"], "", "band")}  # flat, or shaded with the bar
+    assert drawn(tk_root, titles[0].invalidate) == face
+    made = drawn(tk_root, lambda: bar._open(menu)) - face
     if style == "win95":
         assert (GREY, "", "sunken") in made, "pressed in while its menu is open"
         titles[1]._over = True
@@ -453,3 +454,64 @@ def test_the_two_colours_of_the_colour_dialog_lie_in_a_box(tk_root: tk.Tk) -> No
     compare.pack()
     settle(tk_root)
     assert ("", "", "sunken") in drawn(tk_root, compare.invalidate)
+
+
+@pytest.mark.parametrize(("style", "ground"), [("modern", WHITE), ("win95", WHITE), ("beos", "#d8d8d8")])
+def test_a_card_is_grey_in_beos_and_what_stands_on_it_agrees(tk_root: tk.Tk, style: str, ground: str) -> None:
+    theme.attach(tk_root, {"style": style, "mode": "light"})
+    card = cards.Card(tk_root, title="Order", subtitle="1001")
+    card.pack()
+    label = ttk.Label(card.body, text="Total", style="Surface.TLabel")
+    tk_root.update()
+    lookup = ttk.Style(tk_root).lookup
+    assert {str(lookup(name, "background")) for name in ("Surface.TFrame", "Surface.TLabel", "Title.TLabel", "Muted.TLabel")} == {ground}
+    assert look.behind(label) == ground and overlay.fill_of(card) == ground
+
+
+@pytest.mark.parametrize("style", ["win95", "beos"])
+@pytest.mark.parametrize("orient", ["vertical", "horizontal"])
+def test_a_classic_scroll_bar_has_arrows_that_scroll_and_a_thumb_to_drag(tk_root: tk.Tk, style: str, orient: str) -> None:
+    kit = theme.attach(tk_root, {"mode": "light"})
+    tk_root.deiconify()
+    asked: list[tuple[str, ...]] = []
+    bar = ttk.Scrollbar(tk_root, orient=orient, command=lambda *how: asked.append(how))
+    upright = orient == "vertical"
+    bar.place(x=0, y=0, **({"height": 200} if upright else {"width": 200}))
+    bar.set(0.4, 0.6)
+    tk_root.update()
+
+    def part(along: int) -> str:
+        return str(bar.identify(*((5, along) if upright else (along, 5))))
+
+    assert part(100).endswith("thumb") and "arrow" not in part(3) + part(196), "no arrows in the modern style"
+    kit.set_style(style)
+    tk_root.update()
+    assert part(3).endswith("uparrow" if upright else "leftarrow") and part(196).endswith("downarrow" if upright else "rightarrow")
+    assert part(100).endswith("thumb") and part(30).endswith("trough")
+    for along in (3, 196):
+        bar.event_generate("<ButtonPress-1>", x=5 if upright else along, y=along if upright else 5)
+        bar.event_generate("<ButtonRelease-1>", x=5 if upright else along, y=along if upright else 5)
+    assert [how[:2] for how in asked] == [("scroll", "-1"), ("scroll", "1")]
+    kit.set_style("modern")
+    tk_root.update()
+    assert part(3) and "arrow" not in part(3)
+
+
+def test_the_menu_bar_of_beos_is_shaded_from_edge_to_edge_and_flat_in_the_other_styles(tk_root: tk.Tk) -> None:
+    kit = theme.attach(tk_root, {"style": "beos"})
+    tk_root.deiconify()
+    bar = window.MenuBar(tk_root)
+    bar.add_menu("&File")
+    bar.pack(fill="x")
+    settle(tk_root)
+    shade, title = bar._ground.__dict__["_shade"], bar._menus[0]._title
+    assert shade.height() == bar.winfo_height() and shade.width() >= bar.winfo_width()
+    column = [shade.get(20, row)[0] for row in range(2, shade.height() - 2)]
+    assert column == sorted(column, reverse=True) and column[0] - column[-1] > 10, "lighter at the top"
+    assert title.__dict__["_shade"].height() == bar.winfo_height(), "the title continues the face of the bar"
+    tk_root.geometry("900x200")
+    settle(tk_root)
+    assert bar.winfo_width() > 800 and bar._ground.__dict__["_shade"].width() >= bar.winfo_width(), "the face grows with the window"
+    kit.set_style("win95")
+    settle(tk_root)
+    assert not bar._ground.winfo_ismapped()

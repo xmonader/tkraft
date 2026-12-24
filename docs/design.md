@@ -59,7 +59,7 @@ In a classic style `paint.box` and `Control.round_rect` change what they draw, s
 - A shadow is left out. Its room stays, so nothing moves.
 - A box that says what it is gets an edge of two tones. Say it with `relief`:
   `raised` for what is pressed or dragged (a button, a handle, a tab), `sunken` for what is typed in or looked into
-  (a field, a list, the track of a bar, a card), `pressed` for a button while it is held down. The modern style ignores `relief`,
+  (a field, a list, the track of a bar), `group` for a card, `pressed` for a button while it is held down. The modern style ignores `relief`,
   so it is always safe to pass.
 - With a `relief`, an outline is a plain line around the two tones. Give one only when it says something (focus, the main
   button, a wrong value): a field at rest has none.
@@ -69,19 +69,25 @@ What a control decides itself, with `self.classic` (or `paint.shape_of(widget).c
 - Colours that mean "this stands out" in the modern style. A raised thing has the face `palette["window"]` whatever its kind;
   the kind shows in the text (`danger`, `accent`) or in a dark line around it. `press._Push.face` is the model.
 - A mark on white: a chosen check box is a white box with a dark tick, not a filled one.
-- `surface` stays the colour of what holds content (white in both classic styles), `window` the grey everything stands on.
+- `surface` is the colour of a field, a list or a page (white in both classic styles), `window` the grey everything stands on.
+  A panel that holds controls (a card, a popover, the body of a drawer or of a docked panel) takes `look.ground(widget, palette)`:
+  white in `win95`, grey in `beos`, as on Haiku.
 
 Shared decisions, so that every component makes the same one:
 
 - A button part of a drawn control: `press.classic_button`. A toggle that stays down, or a chosen segment, lies in on `surface_alt`.
-- A chosen row: `look.chosen(widget, palette, focused)`, the accent with its text while the view has the keyboard and grey while it has not.
+- A chosen row: `look.chosen(widget, palette, focused)`, the accent with its text while the view has the keyboard and grey
+  while it has not; in `beos` one grey with black text. Colours that a style sets by role (`focus`, `mark`, `bar`) come from `look.style_colour`.
   A row under the pointer: `look.lit`. The chosen entry of a menu: `overlay.chosen(widget, palette, menu=True)`.
 - A title: `overlay.title_colours` (a navy bar in `win95`, a yellow tab in `beos`). A dialog leaves its title to the desktop.
 - A panel the library fills itself (menu, toast, command palette) is `overlay.panel`, the grey of the window. A panel that holds
-  the program's content (a popover, the body of a drawer) stays `surface`.
+  the program's content (a popover, the body of a drawer) is `look.ground`.
 - A tool tip is `look.TIP` with a dark line.
 - The colours of a kind (`danger`, `success`, `warning`) are for marks and for text; they read on the grey of the window.
 - `look.Backing.relief` and `Sheet.paint(fill, border, relief)` say what a shared box is; `FieldIcon(raised=True)` is the button that opens a field's panel.
+
+`beos` follows the default look of Haiku: its colours, its tints (`paint.tint`) and faces that are shaded (`Shape.shades`).
+Both classic styles have scroll bars with arrow buttons (`skin._classic_bar`).
 
 Every component must read well in all three styles. `python3 examples/showcase.py win95` (or `beos`) shows them.
 

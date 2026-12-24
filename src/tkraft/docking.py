@@ -861,7 +861,7 @@ class _Guide(ctl.Control):
         ink, part = palette["accent" if self.lit else "text_muted"], self.px(9 if self.beside else 6)
         boxes = {"left": (0, 0, part, high), "right": (wide - part, 0, wide, high), "top": (0, 0, wide, part), "bottom": (0, high - part, wide, high),
                  "tabs": (0, self.px(5), wide, high)}
-        self.create_rectangle(left, top, left + wide, top + high, fill=palette["surface"], width=0)
+        self.create_rectangle(left, top, left + wide, top + high, fill=look.ground(self, palette), width=0)
         for x, y, right, bottom in ((0, 0, wide, line), (0, high - line, wide, high), (0, 0, line, high), (wide - line, 0, wide, high)):
             self.create_rectangle(left + x, top + y, left + right, top + bottom, fill=ink, width=0)
         x, y, right, bottom = boxes[self.side]
@@ -910,7 +910,7 @@ class _Card(tk.Frame):
     def restyle(self) -> None:
         palette = look.colours(self)
         self.configure(background=str(self.master.cget("background")))  # type: ignore[union-attr]
-        self.backing.paint(palette["surface"], palette["border"], look.px(self, 1))
+        self.backing.paint(look.ground(self, palette), palette["border"], look.px(self, 1))
 
 
 # -- panels -------------------------------------------------------------------------------------------------------------
@@ -951,7 +951,7 @@ class DockPanel(tk.Frame, tk.Wm):
 
     def restyle(self) -> None:
         palette = look.colours(self)
-        tk.Misc.configure(self, background=palette["surface"], highlightbackground=palette["border"], highlightcolor=palette["border"])
+        tk.Misc.configure(self, background=look.ground(self, palette), highlightbackground=palette["border"], highlightcolor=palette["border"])
         self._ground.paint()
 
     def show_header(self, shown: bool) -> None:
