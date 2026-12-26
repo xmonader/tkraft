@@ -6,7 +6,9 @@ Give the grid its `columns` and `rows`, or give it a `model` of rows. A column i
 
 A row is named by its position in `grid.view`, which counts the rows that the filters keep, in their current order. Read the choice with `value` (or `selection`), the list of positions. `selected_rows` gives the model's rows for those positions, and `cursor` gives the row with the focus. `on_select(rows)` is called when the selection changes. `on_activate(row)` is called on a double click on a cell that cannot be edited, or on Enter when the grid is not editable. `on_sort(key, descending)` is called when the sort changes.
 
-A click on a heading sorts the rows: ascending, then descending, then the order of the model. With `filter_row`, a box under each heading keeps only the rows whose column contains the typed text. With `editable`, a double click, F2 or Enter edits a cell. Tab goes to the next cell, and Escape cancels the edit. A check box column toggles with a click or with Space. `on_validate(row, key, value)` can refuse a value, and `on_edit(row, key, value)` is called after it is stored. Ctrl+C copies the rows. A right click on a heading opens a menu to sort, group, freeze, move, fit and hide columns.
+A click on a heading sorts the rows: ascending, then descending, then the order of the model. A click with Shift on another heading sorts the rows that are still equal by that column too. Again with Shift reverses it, and a third time takes it out. Numbers beside the arrows show the order of the columns. On the keyboard, Ctrl+Left and Ctrl+Right choose a column, then F3 is a click and Shift+F3 a click with Shift. A program reads and sets the whole list with `sort_columns`, such as `[("city", False), ("total", True)]`.
+
+With `filter_row`, a box under each heading keeps only the rows whose column contains the typed text. With `editable`, a double click, F2 or Enter edits a cell. Tab goes to the next cell, and Escape cancels the edit. A check box column toggles with a click or with Space. `on_validate(row, key, value)` can refuse a value, and `on_edit(row, key, value)` is called after it is stored. Ctrl+C copies the rows. A right click on a heading opens a menu to sort, group, freeze, move, fit and hide columns.
 
 A row position changes when the rows are sorted or filtered. If you need a row later, keep the model's row, not its position. A filter that hides a selected row takes it out of the selection. Setting `value` to a position that is not in the grid raises `ValueError`.
 """
@@ -75,6 +77,6 @@ value = "The positions of the selected rows. Setting it selects exactly these ro
 editor = "The cell editor that is open, or `None`. Read only."
 on_select = "Called with the list of selected row positions when the selection changes."
 on_activate = "Called with the row position when the user double-clicks a cell that cannot be edited, or presses Enter in a grid that is not editable."
-on_sort = "Called with the column key (or `None`) and whether it is descending, after the sort changes by a click or by `sort`."
+on_sort = "Called with the column key (or `None`) and whether it is descending, after the sort changes by a click, by `sort` or by `sort_columns`. When several columns sort it gets the first one, and `sort_columns` has them all."
 on_edit = "Called with the row position, the column key and the new value after a value is stored."
 on_validate = "Called with the row position, the column key and the new value before it is stored. Return a text to refuse it with that message, `False` to refuse it, or nothing to accept it."

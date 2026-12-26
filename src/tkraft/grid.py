@@ -6,8 +6,10 @@ from a model (``model``): a list of dicts, objects or tuples, or a model that re
 grid keeps its own ``ModelView``, so clicking a heading sorts without touching the model.
 
 * Click a heading to sort (again for descending, a third time for the original order). An arrow
-  shows in the heading. Numbers, dates and times sort by value, text without regard to case; equal rows
-  keep their order.
+  shows in the heading. A click with Shift sorts by a further column among the rows that are equal so far: again
+  reverses it, a third time takes it out, and numbers beside the arrows tell the order. ``sort_columns`` has the
+  whole list. Ctrl+Left and Ctrl+Right choose a column, then F3 is a click and Shift+F3 a click with Shift.
+  Numbers, dates and times sort by value, text without regard to case; equal rows keep their order.
 * ``filter_row`` puts a box under each heading: type to keep only the rows that show that text. A
   program can also set ``grid.view.set_filter(function)``.
 * With ``editable`` a cell is edited in place: double click, F2 or Enter; Tab moves to the next cell;
@@ -339,12 +341,15 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         self._source = None if source is None else models.TableModel.of(source)
         self.view = models.ModelView(self._source if self._source is not None else models.TableModel())
         self._unsubscribe = self.view.subscribe(self._view_changed)
+        had = bool(self._selected)
         self._selected.clear()
         self._cursor = self._anchor = -1
         self._first = 0
         self._outline = self._group_at = None
         self._set_columns()
         self._render(force=True)
+        if had:
+            self._selection_changed()  # last: the program may destroy the grid
 
     def _set_columns(self) -> None:
         columns = self.view.columns
@@ -448,11 +453,16 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         self._place_frozen()
 
     def _headings(self) -> None:
-        state = self.view.sort_state
+        sorts = self.view.sort_columns
+        marks = {key: (number, descending) for number, (key, descending) in enumerate(sorts, 1)}
         for column in self.view.columns:
             arrow: Any = ""
-            if state is not None and state[0] == column.key:
-                arrow = icons.image(self, "arrow_down" if state[1] else "arrow_up", look.px(self, 14), self._colours["accent"])
+            if column.key in marks:
+                number, descending = marks[column.key]
+                if len(sorts) > 1:
+                    arrow = grid_columns.sort_mark(self, number, descending, self._colours["accent"])
+                else:
+                    arrow = icons.image(self, "arrow_down" if descending else "arrow_up", look.px(self, 14), self._colours["accent"])
             click = (lambda key=column.key: self.sort_by(key)) if self.sortable and column.sortable else ""
             tree = self._tree_of(column.key)
             tree.heading(column.key, text=column.heading, image=arrow, anchor=self._anchor_of(column.key), command=click)
@@ -650,10 +660,26 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         return f"{value:,}" if item["function"] == "count" else self.view.column(item["key"]).display(value)
 
     # -- sorting
-    def sort_by(self, key: str) -> None:
-        """What a click on a heading does: ascending, then descending, then the model's order."""
+    def sort_by(self, key: str, add: bool = False) -> None:
+        """What a click on a heading does: ascending, then descending, then the model's order. ``add`` is a click with
+        Shift: the other columns go on sorting, and this one is added after them, then reversed, then removed."""
         self._close_editor(True)
-        self._preserving(lambda: self.view.cycle_sort(key), to_top=True)
+        self._sorted_by(lambda: self.view.cycle_sort(key, add=True) if add else self.view.cycle_sort(key))
+
+    @property
+    def sort_columns(self) -> list[tuple[str, bool]]:
+        """Every column that sorts as ``(key, descending)``, the first one first. Set a list to sort by it, an empty one
+        for the order of the model; this calls ``on_sort`` with the first column. ValueError for a column that is
+        unknown, cannot be sorted or is named twice."""
+        return self.view.sort_columns
+
+    @sort_columns.setter
+    def sort_columns(self, wanted: Iterable[tuple[str, bool]]) -> None:
+        self._sorted_by(lambda: setattr(self.view, "sort_columns", wanted))
+
+    def _sorted_by(self, change: Callable[[], Any]) -> None:
+        """Change what the view sorts by, show it, and tell the program."""
+        self._preserving(change, to_top=True)
         self._headings()
         if self.on_sort is not None:
             state = self.view.sort_state
@@ -1200,7 +1226,7 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
         if region == "separator" and self.enabled:
             self._fit_at(event, tree)
             return "break"
-        if region == "heading" and tree is not self.tree:
+        if region == "heading" and (tree is not self.tree or event.state & 0x1):  # Tk itself sorts at a click without Shift
             return self._press(event, tree)
         if region != "cell" or not self.enabled:
             return None if tree is self.tree else "break"
@@ -1245,6 +1271,9 @@ class DataGrid(look.Watchable, grid_columns.ColumnTools, grid_groups.GroupTools,
             return "break"
         if control and key in {"Left", "Right"}:
             self._step_column(-1 if key == "Left" else 1)
+            return "break"
+        if key == "F3" and self._column_mark is not None and self._column_mark.winfo_manager() and self._column_hint in self._shown:
+            self._click_heading(self._column_hint, shift)
             return "break"
         if control and key in {"c", "C"}:
             self.copy()

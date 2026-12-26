@@ -449,7 +449,8 @@ class Model:
 
     Required: ``columns``, ``count()``, ``value(index, key)``. ``subscribe`` and ``notify`` come with this
     class. ``order(sort, texts, predicate)`` returns the source indexes of the rows to show, in order;
-    the default reads every row, a database model overrides it to ask the database. ``values(key)`` may be
+    the default reads every row, a database model overrides it to ask the database. It is asked for one column at a
+    time; ``order_many`` is the same for several and works on top of any ``order``. ``values(key)`` may be
     overridden to read a whole column at once.
     """
 
@@ -511,27 +512,33 @@ class Model:
         """Source indexes of the rows that pass the filters, sorted by ``sort`` (key, descending).
 
         Ties keep their source order, also when descending. Blank values come last either way."""
-        count = self.count()
-        indexes: Iterable[int] = range(count)
-        if texts:
-            columns = [(self.column(key), needle.casefold(), self.values(key)) for key, needle in texts.items() if needle]
-            if columns:
-                indexes = [
-                    i for i in indexes
-                    if all(needle in column.display(values[i]).casefold() for column, needle, values in columns)
-                ]
-        if predicate is not None:
-            indexes = [i for i in indexes if predicate(Record(self, i))]
-        if sort is None:
-            return indexes if isinstance(indexes, range | list) else list(indexes)
-        key, descending = sort
-        column = self.column(key)
-        values = self.values(key)
-        present = [i for i in indexes if values[i] is not None]
-        blanks = [i for i in indexes if values[i] is None]
-        keys = {i: column.sort_key(values[i]) for i in present}
-        present.sort(key=keys.__getitem__, reverse=descending)  # reverse keeps ties in source order
-        return present + blanks
+        indexes = _kept(self, texts, predicate)
+        return indexes if sort is None else _sorted_by(self, indexes, *sort)
+
+    def order_many(
+        self,
+        sorts: Sequence[tuple[str, bool]],
+        texts: dict[str, str],
+        predicate: Callable[[Record], bool] | None,
+    ) -> list[int] | range:
+        """``order`` for several columns, the first one first. A view calls it only when more than one column sorts.
+
+        A model that has its own ``order`` is asked there for the first column, and rows with equal values in it are
+        then sorted by the others here. A database model can override this to ask for all columns at once."""
+        if len(sorts) < 2:
+            return self.order(sorts[0] if sorts else None, texts, predicate)
+        if getattr(self.order, "__func__", None) is Model.order:
+            indexes = _kept(self, texts, predicate)
+            for key, descending in reversed(sorts):  # each pass keeps the order of the one before it within equal values
+                indexes = _sorted_by(self, indexes, key, descending)
+            return indexes
+        first = list(self.order(sorts[0], texts, predicate))
+        runs = _runs_of_equals(self, first, sorts[0][0])
+        indexes = sorted(first)
+        for key, descending in reversed(sorts[1:]):
+            indexes = _sorted_by(self, indexes, key, descending)
+        indexes.sort(key=runs.__getitem__)
+        return indexes
 
     def subscribe(self, callback: Callback) -> Callable[[], None]:
         """Call ``callback(change)`` after every change; returns the function that stops it."""
@@ -554,6 +561,44 @@ class Model:
                 errors.append(error)
         for error in errors:
             report_error(error)
+
+
+def _kept(model: Model, texts: dict[str, str], predicate: Callable[[Record], bool] | None) -> list[int] | range:
+    """The rows of a model that pass the filters, in its own order."""
+    indexes: list[int] | range = range(model.count())
+    columns = [(model.column(key), needle.casefold(), model.values(key)) for key, needle in texts.items() if needle]
+    if columns:
+        indexes = [
+            i for i in indexes
+            if all(needle in column.display(values[i]).casefold() for column, needle, values in columns)
+        ]
+    if predicate is not None:
+        indexes = [i for i in indexes if predicate(Record(model, i))]
+    return indexes
+
+
+def _sorted_by(model: Model, indexes: Iterable[int], key: str, descending: bool) -> list[int]:
+    """These rows sorted by one column. Ties keep the order they have, blank values come last."""
+    column = model.column(key)
+    values = model.values(key)
+    present = [i for i in indexes if values[i] is not None]
+    blanks = [i for i in indexes if values[i] is None]
+    keys = {i: column.sort_key(values[i]) for i in present}
+    present.sort(key=keys.__getitem__, reverse=descending)  # reverse keeps ties in the order they had
+    return present + blanks
+
+
+def _runs_of_equals(model: Model, order: list[int], key: str) -> dict[int, int]:
+    """For each row of a sorted order the number of its run: neighbours whose values sort as equal share one."""
+    column, values = model.column(key), model.values(key)
+    runs: dict[int, int] = {}
+    number, last = 0, None
+    for i in order:
+        mine = None if values[i] is None else column.sort_key(values[i])
+        if mine != last:
+            number, last = number + 1, mine
+        runs[i] = number
+    return runs
 
 
 # -- the table model -----------------------------------------------------------------------------------------
@@ -845,15 +890,15 @@ class _Token:
         return self.index < other.index
 
 
-class _GroupToken:
-    """Orders source rows for ``bisect`` in a grouped view: by each group in turn, then by the sort."""
+class _Tokens:
+    """Orders source rows for ``bisect`` by several columns: by each group in turn, then by each sort."""
 
     __slots__ = ("parts",)
 
     def __init__(self, parts: list[_Token]) -> None:
         self.parts = parts  # the last one holds the source index, which settles a tie
 
-    def __lt__(self, other: _GroupToken) -> bool:
+    def __lt__(self, other: _Tokens) -> bool:
         for mine, its in zip(self.parts, other.parts):
             if mine < its:
                 return True
@@ -890,7 +935,7 @@ class ModelView(Model):
     def __init__(self, source: Model | Iterable[Any]) -> None:
         super().__init__()
         self.source = TableModel.of(source)
-        self.sort_state: tuple[str, bool] | None = None
+        self._sorts: tuple[tuple[str, bool], ...] = ()  # the columns that sort, the first one first
         self.group_keys: tuple[str, ...] = ()  # the columns whose equal values are kept together, before the sort
         self._texts: dict[str, str] = {}
         self._predicate: Callable[[Record], bool] | None = None
@@ -912,12 +957,12 @@ class ModelView(Model):
 
     @property
     def identity(self) -> bool:
-        return self.sort_state is None and not self.group_keys and not self._texts and self._predicate is None
+        return not self._sorts and not self.group_keys and not self._texts and self._predicate is None
 
     @property
     def _sorted(self) -> bool:
         """Whether the rows are in another order than in the source."""
-        return self.sort_state is not None or bool(self.group_keys)
+        return bool(self._sorts or self.group_keys)
 
     # -- the read interface
     def count(self) -> int:
@@ -971,6 +1016,41 @@ class ModelView(Model):
         return self.source.editable
 
     # -- sorting and filtering
+    @property
+    def sort_state(self) -> tuple[str, bool] | None:
+        """The first column that sorts and whether it is descending, or None. ``sort_columns`` has all of them."""
+        return self._sorts[0] if self._sorts else None
+
+    @sort_state.setter
+    def sort_state(self, state: tuple[str, bool] | None) -> None:
+        self._sorts = () if state is None else (state,)
+
+    @property
+    def sort_columns(self) -> list[tuple[str, bool]]:
+        """Every column that sorts as ``(key, descending)``, the first one first. Rows that are equal in one column are
+        ordered by the next, and rows equal in all keep their source order. Set a list to sort by it, an empty one for
+        the source order. ValueError for a column that is unknown, cannot be sorted or is named twice."""
+        return list(self._sorts)
+
+    @sort_columns.setter
+    def sort_columns(self, wanted: Iterable[tuple[str, bool]]) -> None:
+        if not isinstance(wanted, Iterable):
+            raise ValueError(f"sort_columns must be a list of (column, descending), not {wanted!r}")
+        found: list[tuple[str, bool]] = []
+        for item in wanted:
+            if not (isinstance(item, tuple | list) and len(item) == 2 and isinstance(item[0], str) and isinstance(item[1], bool)):
+                raise ValueError(f"sort_columns must hold pairs of a column and True (descending) or False, not {item!r}")
+            key, descending = item
+            if key not in self.source.keys:
+                raise ValueError(f"sort_columns names {key!r}, which is not a column ({', '.join(self.source.keys)})")
+            if not self.source.column(key).sortable:
+                raise ValueError(f"sort_columns names {key!r}, which cannot be sorted")
+            if any(key == other for other, _descending in found):
+                raise ValueError(f"sort_columns names {key!r} twice")
+            found.append((key, descending))
+        self._sorts = tuple(found)
+        self._rebuild()
+
     def sort(self, key: str | None, descending: bool = False) -> None:
         """Sort by a column (None: source order). Equal rows keep their source order."""
         if key is not None:
@@ -980,9 +1060,17 @@ class ModelView(Model):
         self.sort_state = None if key is None else (key, bool(descending))
         self._rebuild()
 
-    def cycle_sort(self, key: str) -> tuple[str, bool] | None:
-        """What a click on a heading does: ascending, then descending, then the source order."""
-        if self.sort_state is None or self.sort_state[0] != key:
+    def cycle_sort(self, key: str, add: bool = False) -> tuple[str, bool] | None:
+        """What a click on a heading does: ascending, then descending, then the source order. ``add`` is a click with
+        Shift: the other columns go on sorting, and this one is added after them, then reversed, then removed."""
+        if add:
+            sorts = dict(self._sorts)  # setting a key again keeps its place
+            if sorts.get(key) is True:
+                del sorts[key]
+            else:
+                sorts[key] = key in sorts
+            self.sort_columns = list(sorts.items())
+        elif self.sort_state is None or self.sort_state[0] != key:
             self.sort(key, False)
         elif not self.sort_state[1]:
             self.sort(key, True)
@@ -992,7 +1080,7 @@ class ModelView(Model):
 
     def group(self, keys: Iterable[str]) -> None:
         """Keep the rows with equal values in these columns together, the first column first. The groups are in
-        ascending order, or in the order of the sort when it is on that column; blank values come last. Inside a
+        ascending order, or in the order of a sort on that column; blank values come last. Inside a
         group the sort applies. No keys: no groups."""
         wanted = tuple(keys)
         for key in wanted:
@@ -1045,7 +1133,10 @@ class ModelView(Model):
         return dict(self._texts)
 
     def _compute(self) -> list[int] | range:
-        order = self.source.order(self.sort_state, dict(self._texts), self._predicate)
+        if len(self._sorts) > 1:
+            order = self.source.order_many(self._sorts, dict(self._texts), self._predicate)
+        else:
+            order = self.source.order(self.sort_state, dict(self._texts), self._predicate)
         if not self.group_keys:
             return order
         order = list(order)
@@ -1058,12 +1149,11 @@ class ModelView(Model):
         return order
 
     def _group_descends(self, key: str) -> bool:
-        return self.sort_state is not None and self.sort_state == (key, True)
+        return (key, True) in self._sorts
 
     def _rebuild(self) -> None:
-        known = set(self.source.keys)  # a reset may bring other columns: a sort or filter on one that went is over
-        if self.sort_state is not None and self.sort_state[0] not in known:
-            self.sort_state = None
+        known = set(self.source.keys)  # after a reset, a sort or filter on a column that went, or a sort it no longer allows, is over
+        self._sorts = tuple(each for each in self._sorts if each[0] in known and self.source.column(each[0]).sortable)
         self.group_keys = tuple(key for key in self.group_keys if key in known)
         self._texts = {key: text for key, text in self._texts.items() if key in known}
         try:
@@ -1092,18 +1182,19 @@ class ModelView(Model):
             report_error(error)
             return True
 
-    def _token(self, source_index: int) -> _Token | _GroupToken:
+    def _token(self, source_index: int) -> _Token | _Tokens:
         parts = []
         for name in self.group_keys:
             shared = group_key(self.source.column(name), self.source.value(source_index, name))
             parts.append(_Token(shared is None, shared, 0, self._group_descends(name)))
-        if self.sort_state is None:
-            last = _Token(True, None, source_index, False)
-        else:
-            key, descending = self.sort_state
+        for key, descending in self._sorts:
             value = self.source.value(source_index, key)
-            last = _Token(value is None, None if value is None else self.source.column(key).sort_key(value), source_index, descending)
-        return _GroupToken([*parts, last]) if parts else last
+            parts.append(_Token(value is None, None if value is None else self.source.column(key).sort_key(value), 0, descending))
+        if parts:
+            parts[-1].index = source_index  # the last one settles a tie
+        else:
+            parts.append(_Token(True, None, source_index, False))
+        return parts[0] if len(parts) == 1 else _Tokens(parts)
 
     def _source_changed(self, change: Change) -> None:
         if change.kind == "reset":
@@ -1149,7 +1240,7 @@ class ModelView(Model):
         shown = self.view_index(source_index)
         passes = self._passes(source_index)
         moves = False
-        ordering = {*self.group_keys, *([self.sort_state[0]] if self.sort_state is not None else [])}
+        ordering = {*self.group_keys, *(key for key, _descending in self._sorts)}
         if shown is not None and passes and ordering and (change.keys is None or not ordering.isdisjoint(change.keys)):
             rest = order[:shown] + order[shown + 1:]
             wanted = bisect.bisect_left(rest, self._token(source_index), key=self._token)

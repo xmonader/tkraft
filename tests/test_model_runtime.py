@@ -438,3 +438,14 @@ def test_a_combobox_takes_its_list_from_a_column(tk_root: tk.Tk) -> None:
     assert tuple(combo.cget("values")) == ("Cara", "adam", "Bob", "Dee")
     model.append({"name": "Eve"})
     assert tuple(combo.cget("values"))[-1] == "Eve" and combo.get() == "typed"
+
+
+def test_a_reset_that_makes_a_column_unsortable_takes_it_out_of_the_sort() -> None:
+    source = TableModel([{"key": "a"}, {"key": "b"}], [(1, 2), (0, 3)])
+    view = ModelView(source)
+    view.sort_columns = [("a", False)]
+    source.columns = [Column("a", sortable=False), Column("b")]
+    source.notify(Change("reset"))
+    assert view.sort_columns == []
+    view.cycle_sort("b", add=True)  # raised ValueError
+    assert view.sort_columns == [("b", False)]
