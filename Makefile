@@ -1,8 +1,9 @@
-.PHONY: build test lint clean verify site
+.PHONY: build test lint clean verify bench site
 
 PYTHON ?= python3
 RUFF ?= ruff
 TESTS ?=
+BENCH_ARGS ?=
 XVFB ?= $(shell command -v xvfb-run || true)
 
 build:
@@ -20,6 +21,9 @@ clean:
 
 verify: build
 	PYTHONPATH=src $(if $(XVFB),$(XVFB) -a,) $(PYTHON) scripts/verify.py
+
+bench: build
+	PYTHONPATH=src $(if $(XVFB),$(XVFB) -a,) $(PYTHON) scripts/bench.py $(BENCH_ARGS)
 
 site:
 	$(PYTHON) scripts/build_site.py build/site
