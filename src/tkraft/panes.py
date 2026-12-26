@@ -6,6 +6,9 @@ resize shares the change between the panes by weight (all of it to the last pane
 a weight). Dragging a splitter keeps every pane above its minimum. A splitter is a thin line with room around
 it to grab, and it takes the accent colour under the pointer.
 
+A pane added with ``collapsible=True`` folds away and comes back at its former size: by the small button on its
+splitter (a click, Space or Return), by a double click on the splitter, or by ``collapse``, ``expand`` and ``toggle``.
+
 ``Collapsible`` is a panel with a clickable header and a ``body`` frame for the children.
 Collapsing shrinks the panel to its header, so the siblings of a row, column or grid layout move
 up; in a ``place`` layout only the panel itself changes height. An ``Accordion`` holds
@@ -20,12 +23,15 @@ import tkinter as tk
 from collections.abc import Callable
 from typing import Any
 
+from . import ctl as ctl
 from . import look as look
 from . import overlay as overlay
 from . import paint as paint
 
 ORIENTS = ("horizontal", "vertical")
 TURN_STEPS, TURN_MS = 5, 16  # the chevron of a header turns in so many steps
+DOUBLE_MS = 400
+REOPEN = 24  # design pixels: a folded pane dragged this far (or to half its minimum) is open again
 
 
 def distribute(sizes: list[int], minimums: list[int], weights: list[float], available: int) -> list[int]:
@@ -72,6 +78,43 @@ def distribute(sizes: list[int], minimums: list[int], weights: list[float], avai
     return result
 
 
+class _Fold(ctl.Control):
+    """The small button on a splitter that folds the pane beside it away and brings it back."""
+
+    default_size = (9, 40)
+
+    def __init__(self, master: tk.Misc, command: Callable[[], Any]) -> None:
+        self.way = "left"  # where the arrow points: where the splitter goes when the button is used
+        self._command, self._over = command, False
+        super().__init__(master, cursor="hand2")
+        self.listen("<Enter>", lambda _event: self._point(True))
+        self.listen("<Leave>", lambda _event: self._point(False))
+        self.listen("<ButtonRelease-1>", self._clicked)
+        for key in ("<space>", "<Return>", "<KP_Enter>"):
+            self.listen(key, lambda _event: self._command())
+
+    def _point(self, over: bool) -> None:
+        self._over = over
+        self.invalidate()
+
+    def _clicked(self, event: tk.Event) -> None:
+        if 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
+            self._command()
+
+    def turn(self, way: str) -> None:
+        if way != self.way:
+            self.way = way
+            self.invalidate()
+
+    def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
+        strong = self._over or self._focused
+        edge = look.style_colour(self, "focus", palette["accent"]) if self._focused else "" if self.classic else palette["border"]
+        fill = palette["window"] if self.classic else palette["hover" if self._over else "surface"]
+        self.round_rect(0, 0, width, height, self.px(4), fill=fill, outline=edge, width=self.px(2 if self._focused else 1), relief="raised")
+        ink = palette["text"] if strong or self.classic else palette["text_muted"]
+        self.chevron(width / 2, height / 2, ink, self.way, size=max(2.0, min(width, height) / self.px(1) / 4))
+
+
 class Panes(tk.PanedWindow):
     """A split container: draggable splitters, minimum sizes, weights and initial sizes."""
 
@@ -95,6 +138,9 @@ class Panes(tk.PanedWindow):
         self._settled = False
         self._busy = False
         self._queued = False
+        self.on_toggle: Callable[[tk.Widget, bool], Any] | None = None
+        self._clicked: tuple[Any, int] = (None, 0)  # the last press on the line of a splitter
+        self.bind("<Double-Button-1>", lambda event: self._double(self._sash_at(event.x, event.y)), add="+")
         self.bind("<Configure>", self._resized, add="+")
         self.bind("<ButtonRelease-1>", self._released, add="+")
         self.bind("<Motion>", lambda event: self._light(self._sash_at(event.x, event.y)), add="+")
@@ -115,6 +161,10 @@ class Panes(tk.PanedWindow):
         for index, line in enumerate(self._lines):
             lit = "text_muted" if paint.shape_of(self).classic else "accent"  # a splitter of the old desktops is plain grey
             line.configure(background=palette[lit if index == self._lit else "border"])
+        if self._theme is not None and look.theme_of(self) is not self._theme:
+            for row in self._rows:
+                if row["button"] is not None:
+                    row["button"].apply_palette(palette)
 
     def _sash_at(self, x: int, y: int) -> int:
         found = self.identify(x, y)
@@ -150,32 +200,226 @@ class Panes(tk.PanedWindow):
             else:
                 line.place(x=0, y=position, height=thick, relwidth=1)
             line.lift()
+        self._place_folds()
 
     def _forward(self, event: tk.Event, sequence: str) -> None:
+        if sequence == "<ButtonPress-1>":
+            # Tk does not count clicks across the events made here, so a double click on a line is told by its time
+            clicked, self._clicked = self._clicked, (event.widget, event.time)
+            if clicked[0] is event.widget and 0 < event.time - clicked[1] <= DOUBLE_MS and self._double(self._lines.index(event.widget)):
+                self._clicked = (None, 0)
+                return
         self.event_generate(sequence, x=event.x_root - self.winfo_rootx(), y=event.y_root - self.winfo_rooty())
 
-    def add_pane(self, pane: tk.Widget, size: int = 0, minsize: int = 0, weight: float = 0) -> None:
+    def add_pane(self, pane: tk.Widget, size: int = 0, minsize: int = 0, weight: float = 0, collapsible: bool = False) -> None:
         if size < 0 or minsize < 0 or weight < 0:
             raise ValueError("a pane's size, minimum size and weight cannot be negative")
         if self._settled:  # already on show: the panes there keep their proportions and make room
             size = max(size or pane.winfo_reqwidth() if self.horizontal else size or pane.winfo_reqheight(), minsize)
             gap = int(self.cget("sashwidth")) + 2 * int(self.cget("sashpad"))
             room = max(0, self._extent() - self._gaps() - gap - size)
-            shared = distribute(
-                self.sizes(), [row["minsize"] for row in self._rows], [row["weight"] for row in self._rows], room,
-            ) if self._rows else []
-            for row, now in zip(self._rows, shared):
+            for row, now in zip(self._rows, self._share(self.sizes(), room)):
                 row["size"] = now
         self.add(pane, minsize=minsize, stretch="always")
-        self._rows.append({"pane": pane, "size": size, "minsize": minsize, "weight": float(weight)})
+        row = {"pane": pane, "size": size, "minsize": minsize, "weight": float(weight), "collapsed": False, "open": 0, "button": None}
+        self._rows.append(row)
+        if collapsible:
+            row["button"] = _Fold(self, lambda: self.toggle(pane))
+            look.later(self, self._paint_lines)
         pane.bind("<Destroy>", lambda event: self._forget(pane) if event.widget is pane else None, add="+")
         pane.bind("<Configure>", lambda event: self._place_lines() if event.widget is pane else None, add="+")
         self._settled = False
         self._arrange_later()
 
     def _forget(self, pane: tk.Widget) -> None:
+        for row in self._rows:
+            if row["pane"] is pane and row["button"] is not None:
+                look.later(self, row["button"].destroy)
         self._rows = [row for row in self._rows if row["pane"] is not pane]
+        look.later(self, self._reopen_one)
         look.later(self, self._place_lines)
+
+    def _reopen_one(self) -> None:
+        """The last open pane went away: a folded one takes its room."""
+        if self._rows and all(row["collapsed"] for row in self._rows):
+            self.expand(len(self._rows) - 1)
+
+    # -- folding ---------------------------------------------------------------------------
+
+    def _index(self, pane: tk.Widget | int) -> int:
+        if isinstance(pane, int) and not isinstance(pane, bool) and 0 <= pane < len(self._rows):
+            return pane
+        for index, row in enumerate(self._rows):
+            if row["pane"] is pane:
+                return index
+        raise ValueError(f"pane must be one of the {len(self._rows)} panes or its number, not {pane!r}")
+
+    def _foldable(self, pane: tk.Widget | int) -> int:
+        index = self._index(pane)
+        if self._rows[index]["button"] is None:
+            raise ValueError(f"pane {index} is not collapsible: add it with collapsible=True")
+        return index
+
+    def is_collapsed(self, pane: tk.Widget | int) -> bool:
+        """Whether the pane, given as the widget or its number, is folded away."""
+        return self._rows[self._index(pane)]["collapsed"]
+
+    def collapse(self, pane: tk.Widget | int) -> bool:
+        """Fold a collapsible pane away; the pane across its splitter takes the room. The last open pane stays:
+        the answer says whether the pane is folded now."""
+        index = self._foldable(pane)
+        row = self._rows[index]
+        if row["collapsed"]:
+            return True
+        if not any(not other["collapsed"] for other in self._rows if other is not row):
+            return False
+        self.update_idletasks()  # Tk has to lay out what was asked before, or the sizes are old
+        live = self._live()
+        now = self.sizes() if live else self._wanted()
+        inside = self._holds_focus(row["pane"])
+        row["open"] = now[index] or self._asked(row)
+        self._mark(row, True)
+        freed, now[index] = now[index], 0
+        now[self._lenders(index)[0]] += freed
+        self._settle(now, live)
+        if inside and row["button"].winfo_ismapped():
+            row["button"].focus_set()
+        self._toggled(row)
+        return True
+
+    def expand(self, pane: tk.Widget | int) -> None:
+        """Bring a folded pane back at the size it had, as far as the minimum sizes of the others allow."""
+        index = self._foldable(pane)
+        row = self._rows[index]
+        if not row["collapsed"]:
+            return
+        self.update_idletasks()
+        live = self._live()
+        now = self.sizes() if live else self._wanted()
+        wanted = max(row["open"] or self._asked(row), row["minsize"])
+        lenders = self._lenders(index)
+        self._mark(row, False)
+        if live:
+            short = wanted
+            for other in lenders:
+                given = min(short, max(0, now[other] - self._rows[other]["minsize"]))
+                now[other] -= given
+                short -= given
+            now[index] = wanted - short
+        else:
+            now[index] = wanted
+        self._settle(now, live)
+        self._toggled(row)
+
+    def toggle(self, pane: tk.Widget | int) -> None:
+        """Fold an open pane away, or bring a folded one back."""
+        self.expand(pane) if self.is_collapsed(self._foldable(pane)) else self.collapse(pane)
+
+    def _asked(self, row: dict[str, Any]) -> int:
+        """The size of a pane that has none yet."""
+        pane = row["pane"]
+        return row["size"] or (pane.winfo_reqwidth() if self.horizontal else pane.winfo_reqheight())
+
+    def _mark(self, row: dict[str, Any], collapsed: bool) -> None:
+        row["collapsed"] = collapsed
+        self.paneconfigure(row["pane"], minsize=0 if collapsed else row["minsize"], stretch="never" if collapsed else "always")
+
+    def _toggled(self, row: dict[str, Any]) -> None:
+        look.later(self, self._place_lines)
+        if self.on_toggle is not None:
+            self.on_toggle(row["pane"], not row["collapsed"])
+
+    def _sash_of(self, index: int) -> int:
+        """The splitter that carries the button of a pane: the one after it, and before it for the last pane."""
+        return index - 1 if index == len(self._rows) - 1 else index
+
+    def _lenders(self, index: int) -> list[int]:
+        """The open panes that take or give the room of a pane: first the one across its splitter, then outwards."""
+        after = self._sash_of(index) == index
+        ahead, behind = list(range(index + 1, len(self._rows))), list(range(index - 1, -1, -1))
+        return [other for other in (ahead + behind if after else behind + ahead) if not self._rows[other]["collapsed"]]
+
+    def _holds_focus(self, pane: tk.Widget) -> bool:
+        focus = str(self.tk.call("focus", "-lastfor", str(self.winfo_toplevel())))
+        return focus == str(pane) or focus.startswith(f"{pane}.")
+
+    def _double(self, sash: int) -> str | None:
+        """A double click on a splitter folds or unfolds its pane; a folded one comes first."""
+        found = [index for index, row in enumerate(self._rows) if row["button"] is not None and self._sash_of(index) == sash]
+        if sash < 0 or not found:
+            return None
+        self.toggle(next((index for index in found if self._rows[index]["collapsed"]), found[0]))
+        return "break"  # Tk would start to drag the splitter from where it was
+
+    def _place_folds(self) -> None:
+        if len(self._rows) < 2:
+            for row in self._rows:
+                if row["button"] is not None:
+                    row["button"].place_forget()
+            return
+        room, pad = int(self.cget("sashwidth")), int(self.cget("sashpad"))
+        thick, long = max(room, look.px(self, 9)), look.px(self, 40)
+        on_sash: dict[int, list[int]] = {}
+        for index, row in enumerate(self._rows):
+            if row["button"] is not None:
+                on_sash.setdefault(self._sash_of(index), []).append(index)
+        for sash, found in on_sash.items():
+            try:
+                middle = self.sash_coord(sash)[0 if self.horizontal else 1] + pad + room // 2
+            except tk.TclError:
+                continue
+            for number, index in enumerate(found):
+                row = self._rows[index]
+                along = round((number - len(found) / 2) * (long + look.px(self, 4))) + look.px(self, 2)
+                before = index == sash  # the pane lies before the splitter: folding moves the splitter towards the start
+                towards_start = before != row["collapsed"]
+                ways = ("left", "right") if self.horizontal else ("up", "down")
+                button = row["button"]
+                button.turn(ways[0 if towards_start else 1])
+                if self.horizontal:
+                    button.place(x=middle - thick // 2, rely=0.5, y=along, width=thick, height=long)
+                else:
+                    button.place(y=middle - thick // 2, relx=0.5, x=along, width=long, height=thick)
+                tk.Misc.lift(button)
+
+    # -- the saved layout ------------------------------------------------------------------
+
+    def save_state(self) -> dict[str, list[int]]:
+        """What to keep to lay the panes out again: ``sizes`` (the former size for a folded pane) and the numbers
+        of the folded panes in ``collapsed``."""
+        now = self.sizes() if self._live() else self._wanted()
+        return {"sizes": [row["open"] if row["collapsed"] else size for row, size in zip(self._rows, now)],
+                "collapsed": [index for index, row in enumerate(self._rows) if row["collapsed"]]}
+
+    def restore_state(self, state: dict[str, list[int]] | list[int]) -> None:
+        """Lay the panes out as ``save_state`` recorded them. A plain list, as ``sizes()`` returns it, loads too."""
+        recorded = isinstance(state, dict)  # a plain list says nothing about folding: a size of 0 does
+        sizes, folded = (state.get("sizes"), state.get("collapsed", [])) if recorded else (state, None)
+        if not isinstance(sizes, (list, tuple)) or len(sizes) != len(self._rows):
+            raise ValueError(f"a layout of {len(self._rows)} panes needs {len(self._rows)} sizes, not {state!r}")
+        sizes = [ctl.whole(size, "each of the sizes", 0) for size in sizes]
+        if not recorded:
+            folded = [index for index, size in enumerate(sizes) if size == 0 and self._rows[index]["button"] is not None]
+            folded = folded if len(folded) < len(sizes) else []
+        foldable = [index for index, row in enumerate(self._rows) if row["button"] is not None]
+        numbers = isinstance(folded, (list, tuple)) and all(isinstance(index, int) and not isinstance(index, bool) and index in foldable for index in folded)
+        if not numbers or (sizes and len(set(folded)) >= len(sizes)):
+            raise ValueError(f"collapsed must name collapsible panes and leave one open, not {folded!r}")
+        self.update_idletasks()
+        live = self._live()
+        changed = []
+        for index, (row, size) in enumerate(zip(self._rows, sizes)):
+            fold = index in folded
+            if fold and size:
+                row["open"] = size
+            elif fold and not row["collapsed"]:
+                row["open"] = (self.sizes()[index] if live else 0) or self._asked(row)
+            if fold != row["collapsed"]:
+                self._mark(row, fold)
+                changed.append(row)
+        self._settle([0 if index in folded else size for index, size in enumerate(sizes)], live)
+        for row in changed:
+            self._toggled(row)
 
     # -- sizes -----------------------------------------------------------------------------
 
@@ -186,37 +430,80 @@ class Panes(tk.PanedWindow):
         return (int(self.cget("sashwidth")) + 2 * int(self.cget("sashpad"))) * max(0, len(self._rows) - 1)
 
     def sizes(self) -> list[int]:
-        """The panes' sizes now, along the splitting direction."""
-        return [row["pane"].winfo_width() if self.horizontal else row["pane"].winfo_height() for row in self._rows]
+        """The panes' sizes now, along the splitting direction. A folded pane has 0."""
+        return [0 if row["collapsed"] and not row["pane"].winfo_ismapped()
+                else row["pane"].winfo_width() if self.horizontal else row["pane"].winfo_height() for row in self._rows]
 
     def set_sizes(self, sizes: list[int]) -> None:
-        """Place the splitters so the panes have these sizes."""
+        """Place the splitters so the panes have these sizes. 0 folds a collapsible pane, and more unfolds it."""
         if len(sizes) != len(self._rows):
             raise ValueError(f"{len(self._rows)} panes need {len(self._rows)} sizes, not {len(sizes)}")
+        changed = []
+        for index, (row, size) in enumerate(zip(self._rows, sizes)):
+            fold = size <= 0
+            if row["button"] is None or fold == row["collapsed"]:
+                continue
+            if fold:
+                if not any(not other["collapsed"] for other in self._rows if other is not row):
+                    continue
+                row["open"] = self.sizes()[index] or self._asked(row)
+            self._mark(row, fold)
+            row["size"] = max(0, size)
+            changed.append(row)
+        if changed:
+            self.update_idletasks()
+        self._place(sizes)
+        for row in changed:
+            self._toggled(row)
+
+    def _place(self, sizes: list[int]) -> None:
         position = 0
         step = int(self.cget("sashwidth")) + 2 * int(self.cget("sashpad"))
         for index, size in enumerate(sizes[:-1]):
             position += size
             self.sash_place(index, *((position, 0) if self.horizontal else (0, position)))
+            self.update_idletasks()  # Tk places the next splitter from the sizes on screen: they have to be the new ones
             position += step
 
     def _wanted(self) -> list[int]:
         return [row["size"] for row in self._rows]
 
+    def _share(self, current: list[int], available: int) -> list[int]:
+        """``distribute`` among the open panes; a folded one has 0."""
+        opened = [index for index, row in enumerate(self._rows) if not row["collapsed"]]
+        result = [0] * len(self._rows)
+        if opened:
+            shared = distribute([current[index] for index in opened], [self._rows[index]["minsize"] for index in opened],
+                                [self._rows[index]["weight"] for index in opened], available)
+            for index, size in zip(opened, shared):
+                result[index] = size
+        return result
+
+    def _live(self) -> bool:
+        """Whether the panes are laid out, so that their sizes mean something."""
+        return self._settled and self._extent() > 1
+
+    def _settle(self, sizes: list[int], live: bool) -> None:
+        """Take ``sizes`` as the panes' sizes, now or once the window is shown."""
+        for row, size in zip(self._rows, sizes):
+            row["size"] = size
+        if live:
+            self.update_idletasks()  # a pane that folded or unfolded makes Tk place the splitters anew: let it first
+            self._apply(sizes)
+            self.update_idletasks()
+        else:
+            self._settled = False
+            self._arrange_later()
+
     def _apply(self, current: list[int]) -> None:
         available = self._extent() - self._gaps()
         if available <= 0 or len(self._rows) < 2:
             return
-        sizes = distribute(
-            current,
-            [row["minsize"] for row in self._rows],
-            [row["weight"] for row in self._rows],
-            available,
-        )
+        sizes = self._share(current, available)
         if sizes != self.sizes():
             self._busy = True
             try:
-                self.set_sizes(sizes)
+                self._place(sizes)
             finally:
                 self._busy = False
 
@@ -244,7 +531,23 @@ class Panes(tk.PanedWindow):
         """Remember where the user left the splitters, so a resize shares from there."""
         if self._settled:
             for row, size in zip(self._rows, self.sizes()):
-                row["size"] = size
+                if not row["collapsed"]:
+                    row["size"] = size
+            if any(row["collapsed"] for row in self._rows):
+                look.later(self, self._dragged)  # Tk may move the splitter only after this handler
+
+    def _dragged(self) -> None:
+        """A folded pane that was dragged far enough is open again; one that was dragged a little folds back."""
+        self.update_idletasks()
+        opened = []
+        now = self.sizes()
+        for row, size in zip(self._rows, now):
+            if row["collapsed"] and size >= max(look.px(self, REOPEN), row["minsize"] // 2):
+                self._mark(row, False)
+                opened.append(row)
+        self._settle(now, True)
+        for row in opened:
+            self._toggled(row)
 
 
 class Accordion(tk.Frame):

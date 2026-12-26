@@ -5,6 +5,8 @@ Use `Panes` for a window split into areas that the user resizes by dragging the 
 Add each area with `add_pane(pane, size, minsize, weight)`. `size` is the first size and `minsize` is the smallest size that a drag may reach, both in screen pixels. `weight` decides who gets the room when the window changes size. Panes with a weight share the change by weight. When no pane has a weight, the last pane takes all of it. A pane added while the window is shown takes room from the others. The panes are placed by the split container, so pack the `Panes` itself and do not place the panes yourself.
 
 `sizes()` returns the current size of every pane, and `set_sizes(sizes)` moves the splitters to the given sizes, for example to restore a layout that was saved. A drag never takes a pane below its minimum.
+
+A pane added with `collapsible=True` can be folded away. A small button on its splitter does it, so does a double click on the splitter, and the button takes the keyboard, where Space or Return use it. The pane across the splitter takes the room and gives it back when the pane opens again. A folded pane stays folded when the window changes size, and dragging its splitter opens it. The last pane uses the splitter before it, every other pane the one after it. One pane always stays open. `save_state()` and `restore_state(state)` keep the folded panes and their former sizes from one run of a program to the next.
 """
 sample = """
 import tkinter as tk
@@ -18,7 +20,7 @@ for name in ("report.pdf", "invoice.csv", "notes.md"):
     files.insert("end", name)
 editor = tk.Text(split, width=40)
 
-split.add_pane(files, size=200, minsize=120, weight=0)
+split.add_pane(files, size=200, minsize=120, weight=0, collapsible=True)
 split.add_pane(editor, minsize=200, weight=1)
 split.set_sizes([160, 340])
 """
@@ -31,7 +33,8 @@ theme = "A theme that the splitter colours follow when it is not the one attache
 options = "Other options of a Tk paned window, such as `background`."
 
 [Panes.members]
-add_pane = "Adds a pane at the end. `size` is its first size and `minsize` the smallest it may be dragged to, both in screen pixels. `weight` is its share of a resize of the window, from 0 up. It is 0 when no share is wanted. A negative value raises `ValueError`."
+add_pane = "Adds a pane at the end. `size` is its first size and `minsize` the smallest it may be dragged to, both in screen pixels. `weight` is its share of a resize of the window, from 0 up. It is 0 when no share is wanted. A negative value raises `ValueError`. `collapsible=True` lets the pane fold away."
+on_toggle = "Called with the pane and `True` when it opens or `False` when it folds, for a click, a key, a drag or a call."
 
 [Accordion]
 guide = """

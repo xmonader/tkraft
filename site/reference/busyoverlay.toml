@@ -1,0 +1,42 @@
+[BusyOverlay]
+guide = """
+Use `BusyOverlay` when one part of a window has to wait, such as a grid that loads its rows, while the rest of the window stays usable. For work that stops the whole program, use `dialogs.ProgressDialog`, and for a wait of a few seconds where nothing needs to be blocked, `cursor.busy`.
+
+Make one overlay for the widget to be covered and keep it. `show()` blocks the widget at once: the mouse cannot reach it, Tab passes over it and focus that was inside it moves out. The cover itself appears after `delay` milliseconds, so quick work does not flash. It is a solid panel, because Tk has no transparency. `hide()` removes it and gives the focus back, unless the user has moved to another widget meanwhile. While another window has the keyboard, a dialog for example, showing and hiding leave it there, and the focus moves when this window gets it back. A program that raises the covered widget does not bring it over the cover. Each `show()` needs its own `hide()`, so two tasks can share one overlay and the cover stays until both have ended. `with overlay:` calls both, also when the work fails.
+
+The work has to leave the Tk event loop running, in a thread or a `tasks.BackgroundTask`. Work that blocks the loop keeps the cover from being drawn. When the covered widget is destroyed, the overlay goes with it, and later calls do nothing.
+
+Pass `on_cancel` to add a cancel button. The button only asks: it is called once, `cancelled` becomes `True`, and the program calls `hide()` when its work has stopped. Keyboard shortcuts that are bound on the whole window keep working, so a shortcut that changes the covered widget has to check `shown` itself.
+"""
+sample = """
+import tkinter as tk
+from tkraft import busyoverlay
+
+panel = tk.Frame(root, width=360, height=220)
+panel.pack(fill="both", expand=True, padx=16, pady=16)
+tk.Entry(panel).pack(padx=12, pady=12)
+
+overlay = busyoverlay.BusyOverlay(panel, message="Loading orders", on_cancel=lambda cover: cover.hide())
+overlay.show()
+overlay.progress = 40
+root.after(3000, overlay.cancel)
+print(overlay.shown)  # True
+"""
+parts = []
+
+[BusyOverlay.options]
+target = "The widget to cover. It may be the window itself."
+message = "A line of text under the spinner. An empty text shows none."
+on_cancel = "A function that is called with the overlay when the user presses the cancel button, or Escape while the cover has the keyboard. `None` shows no button."
+cancel_text = "The text of the cancel button."
+delay = "Milliseconds from `show()` until the cover appears. Blocking starts at once. `0` shows the cover at once, and so does macOS, where Tk has no way to block before the cover is there. A negative value raises `ValueError`."
+progress = "The progress from 0 to 100, shown as a bar. `None` shows the spinner alone."
+
+[BusyOverlay.members]
+shown = "`True` while the widget is blocked, also before the cover has appeared."
+show = "Blocks the widget and counts one more user of the cover. A `message` or `progress` given here replaces the present one. After the last `hide()` the message is the one of the constructor again."
+hide = "Takes one user away. The last one removes the cover. A call with no user left does nothing."
+cancel = "Does what the cancel button does. It does nothing when the overlay is not shown, has no `on_cancel` or was cancelled already."
+message = "The line of text under the spinner. Set it to report what the work is doing."
+progress = "The progress from 0 to 100, or `None` for no bar. A value outside that range is shown as the nearer end."
+on_cancel = "The function behind the cancel button. Setting it to `None` takes the button away."
