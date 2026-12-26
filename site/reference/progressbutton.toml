@@ -1,0 +1,38 @@
+[ProgressButton]
+guide = """
+Use a progress button for an action that takes a while and whose progress is known, such as an upload or an export, when the button that started it is a good place to show it. For work of unknown length set `loading` on a `press.Button` instead, and for several jobs at once use a task list.
+
+The button has four phases: `idle`, `working`, `done` and `failed`. Call `start()` in your command, set `progress` from 0 to 1 while the work runs, and end with `done()` or `fail()`. The face fills with the progress. `done` and `failed` go back to `idle` after `reset_after` milliseconds, on `reset()` or with the next press, which also runs the command. Progress that arrives while the button is not working is ignored, so a late report of cancelled work changes nothing.
+
+While working, a press does not run `command`. Give `cancel` to let a press stop the work: the button then shows a cross, calls `cancel()` and stays as it is until you call `reset()` or `fail()`. Set `progress` and the other methods on the Tk thread.
+"""
+sample = """
+from tkraft.progressbutton import ProgressButton
+
+
+def upload():
+    button.start()
+    button.progress = 0.4
+    print(button.phase, button.progress)
+
+
+button = ProgressButton(root, "Upload", command=upload, working_text="Uploading {percent}%", done_text="Uploaded")
+button.pack(padx=20, pady=20)
+button.cancel = button.reset
+
+button.invoke()
+button.done()
+print(button.phase)
+"""
+
+[ProgressButton.options]
+text = "The caption while idle."
+command = "A function with no arguments that a press runs, except while working."
+cancel = "A function with no arguments that a press runs while working. `None` (the default) makes such a press do nothing."
+working_text = "The caption while working. Text in which `{percent}` becomes the progress, or a function of the progress (0 to 1) that returns the caption. Empty keeps `text`. The button asks for the room of this caption at 0 and at 1."
+done_text = "The caption after `done()`."
+failed_text = "The caption after `fail()`."
+reset_after = "Milliseconds after which `done` and `failed` go back to `idle`, or 0 to stay until `reset()` or a press."
+options = "Options of `press.Button`, such as `kind`, `icon`, `size` and `state`."
+
+[ProgressButton.members]

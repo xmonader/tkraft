@@ -1,0 +1,41 @@
+[LinearGauge]
+guide = """
+Use a linear gauge for one reading against a range where a bar fits better than the half circle of `indicators.RadialGauge`: a list of readings one under another, a tank or a thermometer that stands upright, or a reading with a goal. It only shows the value. To let the user set one, use a slider.
+
+The bar fills from `minimum` to `maximum`. It turns amber at `warn_at` and red at `danger_at`, and `None` turns either off. `zones` draws coloured stretches beside the bar to show what parts of the scale mean, and `target` draws a mark across it. `ticks` divides the scale into that many steps with a label at each, leaving out labels that would run into each other. `format` turns a number into text, for the value and the labels.
+
+Set `value`, or call `set()`, and the gauge redraws. A value outside the range is shown at the end of the scale while the text still gives the real number. `level()` returns `ok`, `warn` or `danger`, and `on_change(value)` runs after every change. A value that is not a finite number raises `ValueError`.
+"""
+sample = """
+from tkraft.lineargauge import LinearGauge
+
+disk = LinearGauge(root, value=62, label="Disk", unit="%", target=80)
+disk.pack(fill="x", padx=20, pady=20)
+tank = LinearGauge(root, value=3.2, maximum=5, orientation="vertical", warn_at=None, danger_at=None,
+                   zones=[(0, 1, "danger"), (1, 2, "warning")], format=lambda v: f"{v:.1f}", unit=" m")
+tank.pack(padx=20, pady=20)
+
+disk.value = 130
+print(disk.value, disk.level())
+"""
+
+[LinearGauge.options]
+value = "The reading. Outside the range the bar stops at the end and the text shows the number. A value that is not a finite number raises `ValueError`."
+minimum = "The value at the start of the scale: the left end, or the foot of a vertical gauge."
+maximum = "The value at the end of the scale. It must be above `minimum`."
+label = "A caption. Empty (the default) for none."
+unit = "A text written after the value, such as `%`. The scale labels do not have it."
+warn_at = "The value from which the bar turns amber, or `None`. It must not be above `danger_at`."
+danger_at = "The value from which the bar turns red, or `None`."
+zones = "Stretches of the scale as `(start, end, colour)`. The colour is `success`, `warning`, `danger`, `accent` or one Tk knows. A wrong zone raises `ValueError`."
+target = "A value marked with a line across the bar, or `None`."
+ticks = "The number of steps of the scale, from 0 (no scale) to 100."
+format = "A function that turns a number into text. `None` writes up to ten significant digits."
+orientation = "`horizontal` or `vertical`."
+state = "`normal` or `disabled`. A disabled gauge is drawn grey."
+options = "Other options of a Tk canvas, such as `width`."
+
+[LinearGauge.members]
+value = "The reading as a `float`. Setting it redraws the gauge and calls `on_change` when the reading changes."
+get = "The current reading. The same as `value`."
+set = "Sets the reading, as the `value` setter does."

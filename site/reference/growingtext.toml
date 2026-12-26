@@ -1,0 +1,44 @@
+[GrowingText]
+guide = """
+Use a growing text field for text of unknown length that is usually short, such as a chat message, a comment or a note on a record. It takes little room while it is empty and shows more lines as the user writes. For a single line use `fields.LabeledEntry`, and for a document use a `tk.Text` or `richtext.RichTextEditor`.
+
+The field is `min_lines` high at first. It grows with line breaks and with lines that wrap, so a narrower window makes it higher. At `max_lines` it stops growing, shows a scroll bar and scrolls. Read and set the text with `value`. `on_change(text)` runs after every change, and Ctrl+Z takes back what was typed. Setting `value` from code clears the undo history.
+
+Set `submit_on_enter` for a chat box: Enter then calls `on_submit(text)` and Shift+Enter makes a new line. The field does not clear itself, so call `clear()` once the message is sent. Tab moves to the next control instead of inserting a tab. The field binds to a record with `records.FieldLink` and `runtime.bind_field`. The `tk.Text` inside is `text`, for tags, marks and anything else this class has no method for.
+"""
+sample = """
+from tkraft.growingtext import GrowingText
+
+message = GrowingText(root, placeholder="Write a message", max_lines=8, submit_on_enter=True)
+message.pack(fill="x", padx=20, pady=20)
+
+
+def send(text):
+    print("sent:", text)
+    message.clear()
+
+
+message.on_submit = send
+message.value = "Hello"
+message.submit()
+print(repr(message.value))
+"""
+
+[GrowingText.options]
+value = "The text at the start. `None` is an empty text."
+min_lines = "The height of the empty field in lines, at least 1. Another value raises `ValueError`."
+max_lines = "The height at which the field stops growing and scrolls. It must not be below `min_lines`."
+placeholder = "A grey hint shown while the field is empty."
+max_length = "The most characters that can be typed or pasted, or 0 (the default) for no limit. A longer paste is cut. A value set from code is kept whole."
+submit_on_enter = "`True` makes Enter call `on_submit` and leaves Shift+Enter to make a new line."
+state = "`normal`, `readonly` (the text can be selected and copied but not changed) or `disabled`."
+width = "The width in characters that the field asks for. A layout that stretches it wins."
+options = "Other options of a Tk frame."
+
+[GrowingText.members]
+value = "The text. Setting it replaces the whole text in any state, clears the undo history and calls `on_change` when the text changes."
+get = "The text, or the part between two indexes of a `tk.Text`."
+delete = "Deletes text as typing does: nothing happens unless the field is `normal`."
+focus_set = "Gives the keyboard to the text."
+focus_force = "Gives the keyboard to the text even when another application has it."
+on_submit = "Called with the text by `submit()`, which Enter runs when `submit_on_enter` is set."
