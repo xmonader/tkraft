@@ -155,7 +155,7 @@ class Settings:
         self.autosave = bool(autosave)
         self.remember_window = bool(remember_window)
         title = app_name or str(self.window.title()) or "app"
-        self.path = settings_path(title, folder)
+        self.path = os.path.abspath(settings_path(title, folder))  # the program may change directory
         self.problems: list[str] = []
         self.last_error: str = ""
         self._values: dict[str, Any] = {}

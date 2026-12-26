@@ -44,6 +44,18 @@ def test_the_file_is_in_the_config_folder_under_the_app_name(config: Path) -> No
     assert s.settings_path("Notes") == str(config / "Notes" / "settings.json")
 
 
+def test_a_relative_folder_stays_the_same_when_the_program_changes_directory(tk_root: tk.Tk, tmp_path: Path, monkeypatch) -> None:
+    start, later = tmp_path / "start", tmp_path / "later"
+    start.mkdir()
+    later.mkdir()
+    monkeypatch.chdir(start)
+    store = make(tk_root, folder=".")
+    store["font_size"] = 14
+    monkeypatch.chdir(later)
+    store.save()
+    assert (start / "settings.json").is_file() and list(later.iterdir()) == []
+
+
 @pytest.mark.parametrize("hostile", ["../../etc", "a/b", "..", "C:\\x\\y", "", "  ", "/abs/path", "name\x00evil"])
 def test_an_app_name_can_never_leave_the_config_folder(config: Path, hostile: str) -> None:
     path = Path(s.settings_path(hostile)).resolve()
