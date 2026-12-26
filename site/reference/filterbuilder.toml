@@ -1,0 +1,79 @@
+[FilterBuilder]
+guide = """
+Use a filter builder when a user has to say which records to show in more ways than a search box or the filter row of a grid allows, such as "price between 10 and 20, or out of stock". For one text per column, the filter row of a `grid.DataGrid` takes less room.
+
+Declare the fields with `filterbuilder.Field`, or with tuples of key, title and kind. The kind (`text`, `number`, `date`, `boolean` or `choice`) decides which operators a row offers and which field takes its value. The user adds rows, removes them, chooses whether all or any of them must hold, and adds nested groups. A filter holds at most `filterbuilder.MAX_RULES` (50) rows and groups together, because every row is made of its own fields. More in the data raises `ValueError`, also in `make_predicate`, and the add buttons are disabled at the limit. A row that lacks a value is marked "Incomplete" and is left out, and so is a group without a complete row.
+
+`value` is the filter as plain data that `json.dumps` can write. A group is `{"match": "all", "rules": [...]}`, a row is `{"field": ..., "op": ..., "value": ...}`, a range has a list of two values and a date is written as `"2026-03-01"`. Setting `value` replaces the rows. Data that does not fit the fields raises `ValueError` and changes nothing. Rows that stay the same are not built again. A range given the wrong way round is read from the smaller end to the larger.
+
+`predicate()` gives a function of a record for `DataGrid.set_filter`. It is a copy of the filter as it is at that moment, so ask for it again in `on_change`. A record without a value, or with a value of another type than the field (a number held as text, for example), matches no comparison, the negated ones included. Only "is empty" matches a missing value. Text is compared without regard to case unless `case_sensitive` is set.
+"""
+sample = """
+from tkraft.filterbuilder import Field, FilterBuilder
+from tkraft.grid import DataGrid
+
+fruit = DataGrid(root, columns=["name", {"key": "price", "type": "float"}],
+                 rows=[("Apple", 1.2), ("Banana", 0.5), ("Cherry", 3.0)])
+fields = [Field("name", "Name"), Field("price", "Price", "number")]
+builder = FilterBuilder(root, fields)
+builder.on_change = lambda _value: fruit.set_filter(builder.predicate())
+builder.pack(padx=20, pady=20, fill="x")
+fruit.pack(padx=20, pady=(0, 20), fill="both", expand=True)
+
+builder.value = {"match": "all", "rules": [{"field": "price", "op": "between", "value": [1, 5]}]}
+print([fruit.view.value(row, "name") for row in range(fruit.view.count())])  # ['Apple', 'Cherry']
+"""
+
+[FilterBuilder.options]
+fields = "The fields a row can be about: `Field` objects, or tuples of key, title and kind. Keys and titles must differ. No field at all raises `ValueError`."
+value = "The filter the builder starts with, in the form of `value`, or `None` for no rows."
+max_depth = "How deep groups can be nested, from 1 (no nested group) to 16. A value given with deeper groups raises `ValueError`."
+case_sensitive = "`True` makes `predicate()` treat capital and small letters as different."
+state = "`normal` or `disabled`. Any other value raises `ValueError`."
+options = "Other options of a Tk frame, such as `width`."
+
+[FilterBuilder.members]
+value = "The complete rows as plain data, a new copy at every read. Setting it replaces all rows, and `None` removes them. `on_change` is called when this data changes, not when an incomplete row comes or goes."
+predicate = "A function of a record that says whether the filter keeps it. With no complete row it keeps every record."
+incomplete = "The number of rows that lack a value. Read only."
+clear = "Removes every row and group."
+
+[Field]
+guide = """
+Describe each field that a filter can be about with a `filterbuilder.Field`. The key is the name of the value in a record, such as a column of a grid. The title is what the user sees.
+"""
+sample = """
+from tkraft.filterbuilder import Field, FilterBuilder
+
+fields = [Field("colour", "Colour", "choice", choices=("Red", "Green")),
+          Field("count", "Count", "number", decimals=0),
+          Field("sent", "Sent", "boolean"),
+          Field("due", "Due date", "date")]
+FilterBuilder(root, fields).pack(padx=20, pady=20, fill="x")
+"""
+
+[Field.options]
+key = "The name of the value in a record. An empty text raises `ValueError`."
+title = "What the user sees. An empty title shows the key."
+kind = "`text`, `number`, `date`, `boolean` or `choice`."
+choices = "The texts or numbers a `choice` field can hold. A `choice` field needs at least one, and they must read differently. The data and the records hold them as given: with `choices=(1, 2)` a record holds the number 1, and the text \"1\" matches nothing."
+decimals = "For a `number` field, how many decimal places its values have, from 0 to 12. A value with more places raises `ValueError`, because rounding it would change which records match."
+
+[make_predicate]
+guide = """
+Use `filterbuilder.make_predicate` to apply a saved filter when no builder is on screen, such as at the start of a program or in a script. It takes the data of `FilterBuilder.value` and the same fields. The data is read in full first, so a broken file raises `ValueError` before any record is tested.
+"""
+sample = """
+import json
+
+from tkraft.filterbuilder import Field, make_predicate
+
+saved = '{"match": "any", "rules": [{"field": "city", "op": "starts_with", "value": "o"}]}'
+keep = make_predicate(json.loads(saved), [Field("city")])
+print([city for city in ("Oslo", "Cairo") if keep({"city": city})])  # ['Oslo']
+"""
+
+[make_predicate.options]
+data = "A group as `FilterBuilder.value` gives it."
+fields = "The same fields the filter was built with."
+case_sensitive = "`True` treats capital and small letters as different."

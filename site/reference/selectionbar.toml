@@ -1,0 +1,51 @@
+[SelectionBar]
+guide = """
+Use a selection bar over or under a list in which the user selects several rows and then does one thing with all of them, such as export or delete. It shows how many rows are selected, the actions, and a button that clears the selection. While nothing is selected it is one pixel high. For commands that do not need a selection, use a toolbar.
+
+Give the actions as tuples of text and function, or add them with `add_action`, which also takes an icon, `danger` for an action that destroys something, and `enabled`. The function of an action gets no arguments, so it reads the selection from the view.
+
+`attach(grid)` makes the bar follow the selection of a `DataGrid`, and the clear button and Escape then clear the grid. The grid's `on_select` stays free for the program. Without a view, set `count` yourself and clear your selection in `on_clear`.
+"""
+sample = """
+from tkraft.grid import DataGrid
+from tkraft.selectionbar import SelectionBar
+
+files = DataGrid(root, columns=["name"], rows=[("a.txt",), ("b.txt",), ("c.txt",)], selectmode="extended")
+
+
+def remove() -> None:
+    for row in reversed(files.selection):
+        files.model.remove(files.view.source_index(row))
+
+
+bar = SelectionBar(root)
+bar.add_action("Delete", remove, icon="trash", danger=True)
+bar.pack(padx=20, pady=(20, 0), fill="x")
+files.pack(padx=20, pady=(0, 20), fill="both", expand=True)
+bar.attach(files)
+files.select(0)
+files.select(1, extend=True)
+print(bar.text)  # 2 selected
+"""
+
+[SelectionBar.options]
+actions = "The actions at the start: tuples of text, function and the other arguments of `add_action`, or dicts of them."
+count = "The number of selected rows at the start. A negative or fractional number raises `ValueError`."
+text = "What the bar says. `{count}` stands for the number."
+clear_text = "The text of the clear button."
+state = "`normal` or `disabled`. A disabled bar keeps its count, and none of its buttons can be pressed."
+options = "Other options of a Tk frame, such as `width`."
+
+[SelectionBar.members]
+add_action = "Adds a button and returns it. Texts must differ. `danger` draws it in the danger colour, and `enabled=False` makes it wait for `set_action_enabled`."
+actions = "The texts of the actions, in order. Read only."
+button = "The button of an action. An unknown text raises `ValueError`."
+set_action_enabled = "Lets an action be pressed, or not. A disabled bar stays disabled."
+remove_action = "Takes an action off the bar."
+count = "The number shown. Setting it shows or hides the bar."
+value = "The same number as `count`."
+text = "What the bar says now. Read only."
+clear = "Does what the clear button does: clears the attached view (or sets `count` to 0) and calls `on_clear`."
+on_clear = "Called after the user clears the selection with the button or Escape."
+attach = "Follows the selection of a `DataGrid`, or of another view with `selection`, `clear_selection()`, `watch` and `unwatch`."
+detach = "Stops following and sets the count to 0."
