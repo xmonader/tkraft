@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- New components: FilterBuilder, SelectionBar, BusyOverlay, DurationField, GrowingText, ProgressButton, LinearGauge and YearHeatmap.
+- DataGrid sorts by several columns: Shift+click a further heading, or set `sort_columns`.
+- DataTree, TreeTable and ListView find text, highlight it, step through the matches and can show the matches only.
+- High contrast on a light and a dark ground: `theme.attach(root, {"contrast": "high"})` or `set_contrast("high")`.
+- Panes fold away from their splitter with `add_pane(..., collapsible=True)`, and `save_state` keeps the layout.
+- NumberEntry can work out arithmetic, show whole numbers in base 16 or 2, and convert units. SearchBox can offer recent searches.
+- MonthCalendar marks days with dots. Gantt fits its time axis to all tasks and moves by days.
+- `make bench` times the grid, the chart and the code editor.
+- Fixed: a node held at the edge of a NodeEditor could stop the program on a slow display.
+- Fixed: Settings with a relative folder saved to another place once the program changed its directory.
+
 ## 0.1.0
 
 First packaged release of the Tkinter component library.

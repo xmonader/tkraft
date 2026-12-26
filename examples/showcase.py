@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from tkraft import (  # noqa: E402
     agenda,
+    busyoverlay,
     buttons,
     cards,
     carousel,
@@ -31,12 +32,16 @@ from tkraft import (  # noqa: E402
     dialogs,
     docking,
     duallist,
+    duration,
     feedback,
     fields,
     filedrop,
+    filterbuilder,
     grid,
+    growingtext,
     imageview,
     indicators,
+    lineargauge,
     look,
     markdown,
     navigation,
@@ -46,11 +51,13 @@ from tkraft import (  # noqa: E402
     popover,
     press,
     printing,
+    progressbutton,
     propgrid,
     rich_format,
     richtext,
     scroll,
     search,
+    selectionbar,
     slider,
     sliders,
     theme,
@@ -59,6 +66,7 @@ from tkraft import (  # noqa: E402
     toggles,
     tree,
     window,
+    yearheatmap,
 )
 from tkraft.model import TableModel  # noqa: E402
 from tkraft.print_layout import Document  # noqa: E402
@@ -183,7 +191,8 @@ class Gallery:
 
     def _commands(self) -> list[navigation.Command]:
         go = [navigation.Command(title, lambda k=key: self.show(k), icon=icon, group="Go to") for key, (title, icon, _s, _t, _b) in self.pages.items()]
-        return [*go, navigation.Command("Switch between light and dark", self.toggle_theme, icon="eye", shortcut="Ctrl+T", group="Appearance")]
+        return [*go, navigation.Command("Switch between light and dark", self.toggle_theme, icon="eye", shortcut="Ctrl+T", group="Appearance"),
+                navigation.Command("Switch high contrast on or off", self.toggle_contrast, icon="eye", group="Appearance")]
 
     def _bar(self, main: ttk.Frame) -> None:
         bar = ttk.Frame(main, padding=(self.px(28), self.px(20), self.px(28), self.px(12)))
@@ -210,6 +219,9 @@ class Gallery:
 
     def toggle_theme(self) -> None:
         self.dark.value = not self.dark.value
+
+    def toggle_contrast(self) -> None:
+        self.theme.set_contrast("normal" if self.theme.contrast == "high" else "high")
 
     def choose_style(self, name: str) -> None:
         """Windows 95 and BeOS have one appearance, so the switch for dark rests while one of them is shown."""
@@ -257,6 +269,31 @@ class Gallery:
     def notify(self, text: str, kind: str = "success") -> None:
         self.toast.show(text, kind=kind)
 
+    def upload_button(self, parent: tk.Misc) -> tk.Misc:
+        """A button that fills in about three seconds."""
+        button = progressbutton.ProgressButton(parent, "Upload", kind="accent", icon="upload", working_text="Uploading {percent}%", done_text="Uploaded")
+
+        def step() -> None:
+            if button.phase == "working":
+                button.progress = min(1.0, button.progress + 0.04)
+                if button.progress >= 1.0:
+                    button.done()
+                else:
+                    look.later(button, step, 120)
+
+        def start() -> None:
+            button.start()
+            look.later(button, step, 120)
+
+        button.command = start
+        button.cancel = button.reset
+        return button
+
+    def load(self, area: tk.Widget) -> None:
+        cover = busyoverlay.BusyOverlay(area, message="Loading people")
+        cover.show()
+        look.later(cover, cover.destroy, 3000)
+
     # -- pages -------------------------------------------------------------------------------------------
 
     def overview(self, page: ttk.Frame) -> None:
@@ -295,6 +332,8 @@ class Gallery:
                  lambda p: press.IconButton(p, "star", tooltip="Favourite", kind="soft", toggle=True), lambda p: press.IconButton(p, "plus", tooltip="New", kind="accent", round=True), label="Icons")
         self.row(body, lambda p: buttons.ButtonGroup(p, ["Day", "Week", "Month"], value="Week"), lambda p: buttons.ButtonGroup(p, ["Bold", "Italic", "Underline"], mode="multi", value=["Bold"]), label="Groups")
         self.row(body, lambda p: buttons.SplitButton(p, "Save", ["Save as...", "Save a copy", "-", "Export"]), lambda p: buttons.LinkLabel(p, "Read the documentation"), label="More")
+        body = self.card(page, "A button that shows its progress", "Click to start it, click again to stop it")
+        self.row(body, self.upload_button)
 
     def fields(self, page: ttk.Frame) -> None:
         body = self.card(page, "Fields", "", 0, 0)
@@ -314,6 +353,18 @@ class Gallery:
         for widget in (entry, box, number, off):
             widget.pack(fill="x", pady=self.px(6))
         filedrop.FileDrop(self.card(page, "Files", "", 1, 0, 2), text="Click to choose files, or paste copied paths", multiple=True).pack(fill="x")
+        body = self.card(page, "Numbers that work things out", "Type 12*3 or 2 cm and press Enter", 2, 0)
+        for text, make in (("Arithmetic", lambda p: fields.NumberEntry(p, value=40, arithmetic=True, justify="left")),
+                           ("Hexadecimal", lambda p: fields.NumberEntry(p, "integer", 255, base=16, justify="left")),
+                           ("Millimetres", lambda p: fields.NumberEntry(p, value=20, units={"mm": 1, "cm": 10, "m": 1000}, unit="mm", justify="left")),
+                           ("Length of time", lambda p: duration.DurationField(p, value=datetime.timedelta(minutes=90)))):
+            ttk.Label(body, text=text, style="Muted.TLabel").pack(anchor="w", pady=(self.px(8), self.px(4)))
+            make(body).pack(fill="x")
+        body = self.card(page, "Messages and searches", "Enter sends, Shift+Enter starts a new line", 2, 1)
+        message = growingtext.GrowingText(body, placeholder="Write a message", submit_on_enter=True)
+        message.pack(fill="x", pady=self.px(6))
+        message.on_submit = lambda text: (self.notify(f"Sent: {text}"), message.clear())
+        search.SearchBox(body, placeholder="Press Down for recent searches", max_recent=5, recent=["Lisbon", "Late orders"]).pack(fill="x", pady=self.px(6))
 
     def selection(self, page: ttk.Frame) -> None:
         body = self.card(page, "Switches and check boxes", "", 0, 0)
@@ -333,7 +384,11 @@ class Gallery:
         self.row(body, lambda p: sliders.Dial(p, value=42, width=self.px(110), height=self.px(110)), lambda p: sliders.Dial(p, value=70, state="disabled", width=self.px(110), height=self.px(110)))
 
     def pickers(self, page: ttk.Frame) -> None:
-        pickers.MonthCalendar(self.card(page, "Calendar", "", 0, 0)).pack(anchor="w")
+        month = pickers.MonthCalendar(self.card(page, "Calendar", "Dots mark days that have something on", 0, 0))
+        month.pack(anchor="w")
+        first = datetime.date.today().replace(day=1)
+        for day, colour, text in ((4, "accent", "Team meeting"), (11, "danger", "Invoices are due"), (11, "success", "Release"), (19, "warning", "Holiday")):
+            month.add_marker(first + datetime.timedelta(days=day), colour, text)
         body = self.card(page, "Fields that open a panel", "", 0, 1)
         for text, make in (("Date", lambda p: pickers.DateField(p)), ("Time", lambda p: pickers.TimeField(p)), ("Colour", lambda p: pickers.ColorField(p, value="#2563eb")),
                            ("City", lambda p: pickers.AutoCombobox(p, items=list(CITIES)))):
@@ -353,12 +408,32 @@ class Gallery:
         groups.configure(height=self.px(420))
         groups.pack(fill="both", expand=True)
         groups.group_by(["status"])
+        body = self.card(page, "Conditions and selected rows", "Shift+click a second heading to sort by it too. Select rows to see what can be done with them")
+        builder = filterbuilder.FilterBuilder(body, [filterbuilder.Field("city", "City", "choice", choices=CITIES), filterbuilder.Field("orders", "Orders", "number", decimals=0),
+                                                     filterbuilder.Field("status", "Status", "choice", choices=STATES), filterbuilder.Field("name", "Name")])
+        builder.pack(fill="x", pady=(0, self.px(8)))
+        bar = selectionbar.SelectionBar(body)
+        bar.pack(fill="x")
+        found = grid.DataGrid(body, columns=CUSTOMER_COLUMNS, rows=people(120), sortable=True, selectmode="extended")
+        found.pack_propagate(False)
+        found.configure(height=self.px(340))
+        found.pack(fill="both", expand=True)
+        found.sort_columns = [("city", False), ("revenue", True)]
+        builder.on_change = lambda _value: found.set_filter(builder.predicate())
+        builder.value = {"match": "all", "rules": [{"field": "orders", "op": "greater", "value": 20}]}
+        found.set_filter(builder.predicate())
+        bar.add_action("Copy", lambda: self.notify(f"{found.copy()} rows copied"), icon="copy")
+        bar.attach(found)
 
     def lists(self, page: ttk.Frame) -> None:
         entries = (("src", "", "src", "Folder", ""), ("a", "src", "paint.py", "Python", "18 kB"), ("b", "src", "skin.py", "Python", "17 kB"),
                    ("docs", "", "docs", "Folder", ""), ("c", "docs", "design.md", "Markdown", "4 kB"), ("d", "", "README.md", "Markdown", "6 kB"))
         nodes = [{"id": key, "parent": parent, "text": name, "values": {"kind": kind, "size": size}} for key, parent, name, kind, size in entries]
-        files = tree.DataTree(self.card(page, "Tree", "", 0, 0), columns=["kind", "size"], nodes=nodes, heading="Name")
+        body = self.card(page, "Tree", "", 0, 0)
+        box = search.SearchBox(body, placeholder="Find in the tree", search_on="change")
+        box.pack(fill="x", pady=(0, self.px(8)))
+        files = tree.DataTree(body, columns=["kind", "size"], nodes=nodes, heading="Name")
+        box.on_search = files.set_search
         files.pack(fill="both", expand=True)
         for folder in ("src", "docs"):
             files.expand(folder)
@@ -397,6 +472,9 @@ class Gallery:
         more("Candlesticks", 4, 1, "candlestick").set_data(days[:28], {"Price": prices})
         more("Radar", 5, 0, "radar").set_data(("Speed", "Range", "Comfort", "Price", "Safety"), {"Model A": [8, 6, 7, 5, 9], "Model B": [6, 9, 5, 8, 7]})
         more("Heat map", 5, 1, "heatmap").set_data([f"{hour}:00" for hour in range(8, 20)], {day: [round(50 + 40 * math.sin(hour / 2 + index)) for hour in range(12)] for index, day in enumerate(("Mon", "Tue", "Wed", "Thu", "Fri"))})
+        year, dice = datetime.date(2026, 1, 1), random.Random(7)
+        runs = {year + datetime.timedelta(days=n): max(0, round(dice.gauss(5 if n % 7 < 5 else 9, 4))) for n in range(290)}
+        yearheatmap.YearHeatmap(self.card(page, "A year of days", "", 6, 0, 2), runs, year=2026, colour="success").pack(anchor="w")
 
     def feedback(self, page: ttk.Frame) -> None:
         body = self.card(page, "Alerts")
@@ -411,6 +489,12 @@ class Gallery:
         feedback.ProgressBar(body, 64, show_text=True).pack(fill="x", pady=self.px(6))
         feedback.ProgressBar(body, indeterminate=True).pack(fill="x", pady=self.px(6))
         self.row(body, lambda p: feedback.ProgressRing(p, 72), lambda p: feedback.ProgressRing(p, 35, kind="warning"), lambda p: indicators.BusySpinner(p))
+        body = self.card(page, "Covered while it loads", "The rest of the window keeps working")
+        area = ttk.Frame(body, style="Surface.TFrame", padding=self.px(16))
+        for name in NAMES[:3]:
+            toggles.Checkbox(area, name, True).pack(anchor="w", pady=self.px(4))
+        press.Button(body, "Load for three seconds", lambda: self.load(area)).pack(anchor="w", pady=(0, self.px(8)))
+        area.pack(fill="x")
         body = self.card(page, "Chips and placeholders")
         self.row(body, lambda p: feedback.Chip(p, "Draft"), lambda p: feedback.Chip(p, "Paid", "check", "success"), lambda p: feedback.Chip(p, "Late", kind="danger"), lambda p: feedback.Chip(p, "Filter", closable=True), lambda p: feedback.Chip(p, "Choose me", selectable=True))
         feedback.Skeleton(body, lines=3).pack(fill="x", pady=self.px(8))
@@ -420,6 +504,7 @@ class Gallery:
         body = self.card(page, "Gauges")
         self.row(body, lambda p: indicators.RadialGauge(p, 42, label="Processor", unit="%"), lambda p: indicators.RadialGauge(p, 76, label="Memory", unit="%"), lambda p: indicators.RadialGauge(p, 94, label="Disk", unit="%"),
                  lambda p: indicators.SevenSegment(p, "12.34", 5, width=self.px(180), height=self.px(60)), gap=20)
+        lineargauge.LinearGauge(body, value=62, label="Disk", unit="%", target=80).pack(fill="x", pady=self.px(8))
         body = self.card(page, "Lights and people")
         self.row(body, lambda p: indicators.Led(p, True, text="Online"), lambda p: indicators.Led(p, True, "warning", "Slow"), lambda p: indicators.Led(p, True, "danger", "Failed"), lambda p: indicators.Led(p, False, text="Off"))
         self.row(body, *[lambda p, n=n: indicators.Avatar(p, n) for n in NAMES[:6]], lambda p: indicators.Badge(p, 7), lambda p: indicators.Badge(p, 128, width=self.px(40)), lambda p: indicators.Badge(p, 3, colour="accent"))

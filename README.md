@@ -35,16 +35,16 @@ There are three styles: the modern one above, and `win95` and `beos` for program
 ## Modules
 
 - Foundation: `theme`, `skin` (ttk styles), `paint` (smooth shapes), `look`, `ctl`, `tooltip`, `icons`, `imaging`
-- Actions: `press` (Button, IconButton), `buttons` (Switch, SplitButton, ButtonGroup, LinkLabel)
-- Input: `toggles` (Checkbox, Radio), `slider` (Slider, NumberStepper), `sliders` (RangeSlider, Dial, Rating), `fields`, `search`, `filedrop`, `input`, `entries` (PasswordEntry, IpEntry), `spin` (DomainSpinner, ScrollBar)
+- Actions: `press` (Button, IconButton), `buttons` (Switch, SplitButton, ButtonGroup, LinkLabel), `progressbutton` (ProgressButton)
+- Input: `toggles` (Checkbox, Radio), `slider` (Slider, NumberStepper), `sliders` (RangeSlider, Dial, Rating), `fields`, `search`, `filedrop`, `input`, `entries` (PasswordEntry, IpEntry), `spin` (DomainSpinner, ScrollBar), `duration` (DurationField), `growingtext` (GrowingText)
 - Pickers: `pickers` (dates, times, colours, long lists), `lookup`, `daterange` (DateRangeField, DateTimeField)
 - Cards: `cards` (Card, StatCard, EmptyState, Timeline)
-- Status: `feedback` (ProgressBar, ProgressRing, Alert, Chip, Skeleton, Sparkline), `indicators`, `toast`
+- Status: `feedback` (ProgressBar, ProgressRing, Alert, Chip, Skeleton, Sparkline), `indicators`, `lineargauge` (LinearGauge), `busyoverlay` (BusyOverlay), `toast`
 - Navigation: `navigation` (Sidebar, Toolbar, Stepper, Pagination, Drawer, CommandPalette, PopupMenu)
 - Windows: `window` (AppWindow, MenuBar, StatusBar, SplashScreen), `docking` (DockArea), `mdi` (MdiArea), `rebar` (CoolBar), `ribbon` (Ribbon), `popover` (Popover, Tour), `choosers` (ColorDialog, FontDialog)
-- Data views: `grid` (with frozen columns, groups, totals and CSV), `agenda` (a calendar of events), `tree`, `treetable` (TreeTable), `sheet` (Sheet, a spreadsheet with formulas), `listview` (ListView), `tiles`, `duallist`, `propgrid`, `table`, `records`, `model`, `bind`, `value`, `validate`, `cells`
+- Data views: `grid` (with frozen columns, sorting by several columns, groups, totals and CSV), `filterbuilder` (FilterBuilder), `selectionbar` (SelectionBar), `agenda` (a calendar of events), `tree`, `treetable` (TreeTable), `sheet` (Sheet, a spreadsheet with formulas), `listview` (ListView), `tiles`, `duallist`, `propgrid`, `table`, `records`, `model`, `bind`, `value`, `validate`, `cells`
 - Containers: `pages` (Wizard, DocumentTabs with tabs that tear off), `panes`, `scroll`, `layouts` (FlowPanel, UniformGrid, FormLayout, anchor), `bars` (InfoBar, HeaderBar, Revealer, Flyout)
-- Display: `shapes`, `chart` (14 kinds, zoom, SVG), `markdown`, `imageview`, `carousel`, `treemap` (TreeMap), `gantt` (Gantt), `scene` (SceneView, movable shapes)
+- Display: `shapes`, `chart` (14 kinds, zoom, SVG), `markdown`, `imageview`, `carousel`, `treemap` (TreeMap), `gantt` (Gantt), `yearheatmap` (YearHeatmap), `scene` (SceneView, movable shapes)
 - Editors: `codeview` (CodeEditor), `richtext` (RichTextEditor), `rich_format` (Markdown and HTML), `hexview` (HexEditor), `diffview` (DiffViewer), `nodes` (NodeEditor)
 - Paper: `print_layout` (Document), `printing` (PrintPreview, PrintDialog), `pdf`
 - Dialogs and runtime: `dialogs`, `sysdialogs` (SaveDialog, AboutDialog, PageSetupDialog), `runtime`, `thread`, `tasks`, `asyncs`, `cursor`
@@ -87,7 +87,7 @@ The programs that keep data write it under your configuration folder (`~/.config
 
 ## Website
 
-The website has a guide and a reference page for each of the 184 components. The pages are in `site/pages`, one file each. Names, types and defaults in the reference are read from the source, and the descriptions are in `site/reference/<module>.toml`; `python3 scripts/api.py <module>` lists what is not described yet or no longer exists. `make site` puts them together with the shared header, menu and search in `build/site`, where `index.html` opens in a browser. `python3 scripts/site_shots.py` takes the pictures again. `.github/workflows/pages.yml` builds and publishes the website when `main` or `master` changes, once GitHub Pages is set to "GitHub Actions" in the settings of the repository.
+The website has a guide and a reference page for each of the 196 components. The pages are in `site/pages`, one file each. Names, types and defaults in the reference are read from the source, and the descriptions are in `site/reference/<module>.toml`; `python3 scripts/api.py <module>` lists what is not described yet or no longer exists. `make site` puts them together with the shared header, menu and search in `build/site`, where `index.html` opens in a browser. `python3 scripts/site_shots.py` takes the pictures again. `.github/workflows/pages.yml` builds and publishes the website when `main` or `master` changes, once GitHub Pages is set to "GitHub Actions" in the settings of the repository.
 
 ## Test
 
@@ -95,6 +95,9 @@ The website has a guide and a reference page for each of the 184 components. The
 make test
 make lint
 make verify
+make bench
 ```
 
 `make test` runs the test files in parallel; `make test TESTS=tests/test_grid_runtime.py` runs one. `make test` and `make verify` run on a virtual display when `xvfb-run` is installed, and on yours otherwise.
+
+`make bench` times the grid, the chart and the code editor with large data and prints a table. `make bench BENCH_ARGS="--only grid --json times.json"` runs one of them and saves the numbers.
