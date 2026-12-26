@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHOTS = ROOT / "site" / "shots"
 PAGES = ("overview", "buttons", "fields", "selection", "pickers", "grid", "lists", "charts", "calendar", "pictures", "feedback", "indicators", "navigation", "docking", "windows", "editors", "writing")
 OTHERS = ("workbench", "orders", "preview")
-SCENES = ("launcher", "gantt", "treemap", "hexview", "diffview", "listview", "treetable", "daterange", "mdi", "coolbar", "sheet", "ribbon", "scene", "nodes", "propgrid", "database", "markdown", "accordion")
+SCENES = ("launcher", "gantt", "treemap", "hexview", "diffview", "listview", "treetable", "daterange", "mdi", "coolbar", "sheet", "ribbon", "scene", "nodes", "propgrid", "database", "markdown", "accordion", "filterbuilder", "yearheatmap", "contrast")
 DIALOGS = ("savedialog", "aboutdialog", "pagesetup")
 STYLES = ("style-modern", "style-win95", "style-beos")  # the same gallery page in each style
 STYLE_PAGE = "selection"
@@ -562,6 +562,74 @@ def accordion(root: tk.Tk, mode: str, _folder: Path) -> None:
     for caption, section in made.items():
         if caption != "Delivery address":
             section.collapse()
+
+
+def filterbuilder(root: tk.Tk, mode: str, _folder: Path) -> None:
+    """The stock of a builders' merchant, filtered, sorted by two columns and partly selected."""
+    from tkraft.filterbuilder import Field, FilterBuilder
+    from tkraft.grid import DataGrid
+    from tkraft.selectionbar import SelectionBar
+
+    body = window(root, mode, "Stock", 820, 790)
+    kinds = ("Roofing", "Timber", "Paint", "Plumbing")
+    fields = [Field("item", "Item"), Field("kind", "Kind", "choice", choices=kinds), Field("price", "Price", "number"), Field("count", "In stock", "number", decimals=0)]
+    builder = FilterBuilder(body, fields)
+    builder.pack(fill="x")
+    builder.value = {"match": "all", "rules": [
+        {"field": "price", "op": "between", "value": [2, 60]},
+        {"match": "any", "rules": [{"field": "kind", "op": "equals", "value": "Roofing"}, {"field": "kind", "op": "equals", "value": "Timber"},
+                                   {"field": "count", "op": "less", "value": 20}]}]}
+    columns = [{"key": "item", "heading": "Item", "width": 220}, {"key": "kind", "heading": "Kind", "width": 130},
+               {"key": "price", "heading": "Price", "type": "float", "width": 100}, {"key": "count", "heading": "In stock", "type": "int", "width": 100}]
+    rows = [("Ridge tile", "Roofing", 4.8, 240), ("Lead flashing, 3 m", "Roofing", 38.5, 14), ("Gutter, 2 m", "Roofing", 12.4, 62),
+            ("Downpipe, 2 m", "Roofing", 9.9, 45), ("Roof batten", "Timber", 3.2, 800), ("Oak board", "Timber", 48.0, 12),
+            ("Pine plank", "Timber", 7.6, 310), ("Plywood sheet", "Timber", 29.0, 75), ("White paint, 10 l", "Paint", 54.0, 8),
+            ("Primer, 5 l", "Paint", 31.0, 40), ("Copper pipe, 3 m", "Plumbing", 22.5, 16), ("Ball valve", "Plumbing", 8.3, 120)]
+    stock = DataGrid(body, columns=columns, rows=rows, selectmode="extended")
+    bar = SelectionBar(body)
+    bar.add_action("Export", lambda: None, icon="save")
+    bar.add_action("Delete", lambda: None, icon="trash", danger=True)
+    bar.pack(fill="x", pady=(12 * SCALE, 0))
+    stock.pack(fill="both", expand=True)
+    stock.set_filter(builder.predicate())
+    stock.sort_columns = [("kind", False), ("price", True)]
+    bar.attach(stock)
+    settle(root, 0.5)
+    for number, row in enumerate((1, 2, 4)):
+        stock.select(row, toggle=number > 0)
+
+
+def yearheatmap(root: tk.Tk, mode: str, _folder: Path) -> None:
+    """A year of running: three or four runs a week, longer in summer and before a race in October."""
+    from tkinter import ttk
+
+    from tkraft.yearheatmap import YearHeatmap
+
+    body = window(root, mode, "Running log", 880, 212)
+    first = datetime.date(2026, 1, 1)
+    runs = {}
+    for number in range(359):
+        day = first + datetime.timedelta(days=number)
+        noise = (number * 7919) % 101
+        if day.weekday() == 6:
+            runs[day] = 8 + number % 60 // 6 + (6 if 250 < number < 285 else 0)
+        elif day.weekday() in (1, 3) or (day.weekday() == 5 and noise > 45):
+            runs[day] = 3 + noise % 6 + (2 if 120 < number < 285 else 0)
+        else:
+            runs[day] = 0
+        if 201 <= number < 212:
+            del runs[day]  # a holiday without the watch
+    ttk.Label(body, text=f"2026: {sum(runs.values()):,} km in {sum(1 for v in runs.values() if v)} runs").pack(anchor="w", pady=(0, 12 * SCALE))
+    heat = YearHeatmap(body, runs, year=2026, levels=[1, 6, 9, 13], colour="success")
+    heat.pack(fill="x")
+    heat.value = datetime.date(2026, 10, 11)
+
+
+def contrast(root: tk.Tk, mode: str, _folder: Path) -> None:
+    """The page of the style pictures in high contrast."""
+    shown = example("showcase")["Gallery"](root, mode, STYLE_PAGE)
+    shown.theme.set_contrast("high")
+    root.geometry(f"{1100 * SCALE}x{700 * SCALE}+0+0")
 
 
 def dialog(root: tk.Tk, name: str, mode: str, folder: Path) -> None:

@@ -6,6 +6,33 @@ press.Button(
     root, <s>"Save"</s>, <b>lambda</b>: print(<s>"Saved"</s>), kind=<s>"accent"</s>, icon=<s>"check"</s>
 ).pack(pady=6)
 press.Button(root, <s>"Cancel"</s>).pack(pady=6)</code></pre>
+<section id="progress-button">
+<h2>Progress button</h2>
+<p>Use a <code>ProgressButton</code> when an action takes a while, you know how far it is, and the button that started it is a good place to show it, such as an upload. Call <code>start()</code> in your command, set <code>progress</code> from 0 to 1, and end with <code>done()</code> or <code>fail()</code>. A press does not run the command again while it works. For work of unknown length, set <code>loading</code> on a <code>press.Button</code>.</p>
+{{code}}
+from tkraft.progressbutton import ProgressButton
+
+
+def upload() -> None:
+    button.start()
+    step(0)
+
+
+def step(part: int) -> None:  # stands in for the reports of real work
+    button.progress = part / 5
+    if part < 5:
+        root.after(300, step, part + 1)
+    else:
+        button.done()
+
+
+button = ProgressButton(root, "Upload", command=upload,
+                        working_text="Uploading {percent}%", done_text="Uploaded")
+button.pack(padx=20, pady=20)
+button.invoke()
+print(button.phase)  # working
+{{/code}}
+</section>
 <section id="reference">
 <h2>Reference</h2>
 <ul class="names">

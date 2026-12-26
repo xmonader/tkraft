@@ -18,6 +18,58 @@ table = grid.DataGrid(
 table.pack(fill=<s>"both"</s>, expand=<b>True</b>)
 table.group_by([<s>"city"</s>])
 table.to_csv(<s>"customers.csv"</s>)</code></pre>
+<section id="several-columns">
+<h2>Sorting by several columns</h2>
+<p>Use a second sort column when one column has many equal values, such as customers of one city that should also be in order of their orders. A click with Shift on another heading adds it, again reverses it, and a third time takes it out. The menu of a heading has <em>Sort ascending too</em>, <em>Sort descending too</em> and <em>Stop sorting by this column</em>. On the keyboard, Ctrl+Left and Ctrl+Right choose a column, F3 is a click and Shift+F3 a click with Shift. A program reads and sets the whole list with <code>sort_columns</code>, the first column first.</p>
+{{code}}
+from tkraft.grid import DataGrid
+
+table = DataGrid(root, columns=["city", {"key": "orders", "type": "int"}],
+                 rows=[("Paris", 3), ("Cairo", 40), ("Paris", 52), ("Cairo", 89)])
+table.pack(fill="both", expand=True, padx=20, pady=20)
+table.sort_columns = [("city", False), ("orders", True)]
+print([table.view.value(row, "orders") for row in range(table.view.count())])  # [89, 40, 52, 3]
+{{/code}}
+</section>
+<section id="filter-builder">
+<h2>Filter builder</h2>
+<p>The filter row keeps the rows that contain a text in each column. Use a <code>FilterBuilder</code> when the user has to say more than that, such as a price between two values or a stock of zero. Each row is a field, an operator and a value, rows are joined by all or any, and groups can be nested. Give <code>predicate()</code> to <code>set_filter</code>, and ask for it again in <code>on_change</code> because it is a copy of the filter as it is at that moment. <code>value</code> is the filter as plain data that you can save as JSON.</p>
+{{shot filterbuilder | A filter builder with four conditions, three of them in a group, above a data grid sorted by two columns, with three rows selected and a bar that offers to export or delete them}}
+{{code}}
+from tkraft.filterbuilder import Field, FilterBuilder
+from tkraft.grid import DataGrid
+
+stock = DataGrid(root, columns=["item", {"key": "price", "type": "float"}, {"key": "count", "type": "int"}],
+                 rows=[("Gutter", 21.5, 0), ("Oak board", 48.0, 12), ("Roof tile", 1.9, 600)])
+builder = FilterBuilder(root, [Field("price", "Price", "number"), Field("count", "In stock", "number")])
+builder.on_change = lambda _value: stock.set_filter(builder.predicate())
+builder.pack(fill="x", padx=20, pady=20)
+stock.pack(fill="both", expand=True, padx=20, pady=(0, 20))
+
+builder.value = {"match": "any", "rules": [{"field": "price", "op": "between", "value": [10, 30]},
+                                           {"field": "count", "op": "greater", "value": 100}]}
+print([stock.view.value(row, "item") for row in range(stock.view.count())])  # ['Gutter', 'Roof tile']
+{{/code}}
+</section>
+<section id="selection-bar">
+<h2>Selection bar</h2>
+<p>Use a <code>SelectionBar</code> when people select several rows and then do one thing with all of them, such as export or delete. It shows the count, your actions and a button that clears the selection, and it takes one pixel while nothing is selected. <code>attach</code> makes it follow a grid and leaves the grid's <code>on_select</code> free for you. The grid needs <code>selectmode="extended"</code> to select more than one row.</p>
+{{code}}
+from tkraft.grid import DataGrid
+from tkraft.selectionbar import SelectionBar
+
+files = DataGrid(root, columns=["name"], selectmode="extended",
+                 rows=[("plan.pdf",), ("roof.png",), ("budget.csv",)])
+bar = SelectionBar(root)
+bar.add_action("Export", lambda: print(files.selection), icon="save")
+bar.pack(fill="x", padx=20, pady=(20, 0))
+files.pack(fill="both", expand=True, padx=20, pady=(0, 20))
+bar.attach(files)
+files.select(0)
+files.select(2, extend=False, toggle=True)
+print(bar.text)  # 2 selected
+{{/code}}
+</section>
 <section id="reference">
 <h2>Reference</h2>
 <ul class="names">

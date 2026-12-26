@@ -35,6 +35,38 @@ kitchen = tree.add(values={<s>"item"</s>: <s>"Kitchen"</s>}, open=<b>True</b>)
 tree.add(kitchen, {<s>"item"</s>: <s>"Oven"</s>, <s>"cost"</s>: 890})
 tree.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
 </section>
+<section id="find">
+<h2>Finding text</h2>
+<p>When a tree or a list is too long to look through, connect a <code>SearchBox</code>. <code>DataTree</code>, <code>TreeTable</code> and <code>ListView</code> share the same calls. <code>set_search(text)</code> highlights the text without regard to case and returns the number of matches. <code>find_next</code> and <code>find_previous</code> go from match to match, open the nodes above and scroll to it. Set <code>matches_only</code> to hide everything else, which in a tree keeps the nodes above each match.</p>
+{{code}}
+from tkraft.search import SearchBox
+from tkraft.tree import DataTree
+
+box = SearchBox(root, placeholder="Find a file", search_on="change")
+box.pack(fill="x", padx=20, pady=(20, 0))
+files = DataTree(root)
+house = files.add("", "House")
+files.add(house, "roof quote.pdf")
+files.add(house, "floor plan.png")
+files.add(files.add("", "Garden"), "fence quote.pdf")
+files.pack(fill="both", expand=True, padx=20, pady=20)
+
+
+def search(text: str) -> None:
+    if text == files.search_text:
+        files.find_next()  # Enter again goes on
+    else:
+        files.set_search(text)
+        files.find_next()
+
+
+box.on_search = search
+files.matches_only = True
+box.value = "quote"
+box.search()
+print(files.match_count, files.current_match)  # 2 1
+{{/code}}
+</section>
 <section id="reference">
 <h2>Reference</h2>
 <ul class="names">

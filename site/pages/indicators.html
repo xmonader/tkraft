@@ -3,6 +3,18 @@
 <pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> indicators
 
 indicators.RadialGauge(root, 76, label=<s>"Memory"</s>, unit=<s>"%"</s>).pack()</code></pre>
+<section id="linear-gauge">
+<h2>Linear gauge</h2>
+<p>Use a <code>LinearGauge</code> when a bar reads better than a half circle: several readings under each other, an upright tank, or a reading with a goal. It turns amber at <code>warn_at</code> and red at <code>danger_at</code>, <code>target</code> draws a mark, and <code>zones</code> colours stretches of the scale. It only shows a value; to let the user set one, use a slider.</p>
+{{code}}
+from tkraft.lineargauge import LinearGauge
+
+disk = LinearGauge(root, value=62, label="Disk", unit="%", target=80)
+disk.pack(fill="x", padx=20, pady=20)
+disk.value = 95
+print(disk.level())  # danger
+{{/code}}
+</section>
 <section id="reference">
 <h2>Reference</h2>
 <ul class="names">

@@ -1,4 +1,4 @@
-<p>Day, week, month and list views. Drag to make an event, move it or stretch it.</p>
+<p>Day, week, month and list views of events, a Gantt chart for plans, and a whole year of days at a glance. Drag to make an event, move it or stretch it.</p>
 {{shot calendar | The calendar page of the gallery}}
 <pre tabindex="0"><code data-run><b>from</b> datetime <b>import</b> datetime
 <b>from</b> tkraft <b>import</b> agenda
@@ -25,6 +25,34 @@ chart.set_tasks([
     Task(<s>"roof"</s>, <s>"Roof on"</s>, date(2026, 12, 17), milestone=<b>True</b>, depends=(<s>"found"</s>,)),
 ])
 chart.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+<p>A long plan does not fit at once. <code>zoom_to_fit()</code>, or the F key, chooses the most detailed step of day, week or month at which all tasks show, and <code>pan(days)</code> moves along the time axis, later for a positive number.</p>
+{{code}}
+from datetime import date
+from tkraft.gantt import Gantt, Task
+
+plan = Gantt(root, date=date(2027, 1, 4))
+plan.set_tasks([Task("roof", "Roof", date(2027, 1, 4), date(2027, 2, 19)),
+                Task("paint", "Painting", date(2027, 3, 1), date(2027, 3, 26))])
+plan.pack(fill="both", expand=True)
+root.update()
+plan.zoom_to_fit()
+plan.pan(7)  # a week later, if the axis goes that far
+{{/code}}
+</section>
+<section id="year-heatmap">
+<h2>Year heatmap</h2>
+<p>Use a <code>YearHeatmap</code> to show one number for each day, such as commits, sales or minutes of practice, when the pattern over the year matters more than a single figure. A day without data is an empty outline and a day worth zero is grey. Give <code>levels</code> as rising limits to keep the shades the same when the data changes. The tip of a day gives its date and value, and the arrow keys move between days.</p>
+{{shot yearheatmap | A heatmap of the distance run on each day of 2026: a square per day in columns of weeks, darker green for longer runs, with a legend}}
+{{code}}
+import datetime
+from tkraft.yearheatmap import YearHeatmap
+
+first = datetime.date(2026, 1, 1)
+runs = {first + datetime.timedelta(days=n): (n * 7) % 13 for n in range(0, 365, 2)}
+heat = YearHeatmap(root, runs, year=2026, levels=[1, 4, 7, 10], colour="success")
+heat.pack(padx=20, pady=20)
+heat.on_activate = lambda day: print(day, heat.get(day))
+{{/code}}
 </section>
 <section id="reference">
 <h2>Reference</h2>

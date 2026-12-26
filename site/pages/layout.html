@@ -20,6 +20,28 @@ sections.pack(fill=<s>"x"</s>)
     panel.pack(fill=<s>"x"</s>)
     ttk.Label(panel.body, text=caption).pack(padx=12, pady=8)</code></pre>
 </section>
+<section id="panes">
+<h2>Panes that fold</h2>
+<p><code>Panes</code> splits a window into areas that the user resizes by dragging. Add a pane with <code>collapsible=True</code> when people want to put it away, such as a file list beside an editor: a button on the splitter, or a double click on it, folds it and opens it again. Keep what <code>save_state()</code> returns when the program closes and give it to <code>restore_state</code> at the next start, so that the layout comes back.</p>
+{{code}}
+import tkinter as tk
+from tkraft.panes import Panes
+
+split = Panes(root, sashwidth=9)
+split.pack(fill="both", expand=True, padx=16, pady=16)
+files, editor = tk.Listbox(split), tk.Text(split, width=40)
+split.add_pane(files, size=180, minsize=120, collapsible=True)
+split.add_pane(editor, minsize=200, weight=1)
+root.update()
+
+split.collapse(files)
+saved = split.save_state()
+print(saved["collapsed"])  # [0]
+split.expand(files)
+split.restore_state(saved)
+print(split.is_collapsed(files))  # True
+{{/code}}
+</section>
 <section id="reference">
 <h2>Reference</h2>
 <ul class="names">

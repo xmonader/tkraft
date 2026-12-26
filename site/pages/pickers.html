@@ -13,6 +13,31 @@ pickers.AutoCombobox(root, items=[<s>"Paris"</s>, <s>"Berlin"</s>, <s>"Cairo"</s
 daterange.DateRangeField(root, quick=(<s>"today"</s>, <s>"this_month"</s>)).pack(anchor=<s>"w"</s>, pady=6)
 daterange.DateTimeField(root).pack(anchor=<s>"w"</s>, pady=6)</code></pre>
 </section>
+<section id="duration">
+<h2>Lengths of time</h2>
+<p>Use a <code>DurationField</code> for how long something takes, such as time spent on a task; for a time of day use <code>TimeField</code>. People type <code>90m</code>, <code>1h 30m</code> or <code>1:30</code>, and Up and Down change the part under the cursor. <code>value</code> is a <code>datetime.timedelta</code>, or <code>None</code> while the field is empty.</p>
+{{code}}
+from tkraft.duration import DurationField
+
+spent = DurationField(root, value="90m", seconds=False, step=15)
+spent.pack(padx=20, pady=20)
+print(spent.value)  # 1:30:00
+{{/code}}
+</section>
+<section id="day-markers">
+<h2>Marked days</h2>
+<p>Put dots on a <code>MonthCalendar</code> to show that something happens on a day, such as deliveries or holidays. Up to three dots show under a day and a plus sign says that there are more. A colour alone does not say what it means, so give each marker a <code>tip</code>, which shows when the pointer or the keys rest on the day.</p>
+{{code}}
+import datetime
+from tkraft.pickers import MonthCalendar
+
+month = MonthCalendar(root, value=datetime.date(2027, 1, 11))
+month.add_marker(datetime.date(2027, 1, 14), "warning", "Scaffolding arrives")
+month.add_marker(datetime.date(2027, 1, 14), "success", "Roof tiles delivered")
+month.pack(padx=20, pady=20)
+print(len(month.markers(datetime.date(2027, 1, 14))))  # 2
+{{/code}}
+</section>
 <section id="reference">
 <h2>Reference</h2>
 <ul class="names">

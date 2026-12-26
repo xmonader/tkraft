@@ -6,6 +6,23 @@ feedback.Alert(root, <s>"Update ready"</s>, <s>"Restart to install it."</s>).pac
 messages = toast.Toast(root)
 messages.show(<s>"Saved"</s>, <s>"success"</s>)
 bars.InfoBar(root, <s>"No connection"</s>, kind=<s>"danger"</s>, actions=[<s>"Retry"</s>]).show()</code></pre>
+<section id="busy-overlay">
+<h2>Busy overlay</h2>
+<p>Use a <code>BusyOverlay</code> when one part of a window has to wait, such as a table that loads, and the rest should stay usable. It blocks that widget at once and shows a spinner after a short delay, with a progress bar and a cancel button if you ask for them. The work must run in a thread or a <code>tasks.BackgroundTask</code>, because work that blocks Tk keeps the cover from being drawn. Each <code>show()</code> needs its own <code>hide()</code>. Use <code>with overlay:</code> around code that runs the event loop while it waits, and the cover goes also when that code fails.</p>
+{{code}}
+from tkinter import ttk
+from tkraft.busyoverlay import BusyOverlay
+
+panel = ttk.Frame(root, width=360, height=200)
+panel.pack(fill="both", expand=True, padx=20, pady=20)
+overlay = BusyOverlay(panel, message="Loading orders")
+
+with overlay:
+    print(overlay.shown)  # True
+    root.update()  # your loop that waits for the work goes here
+print(overlay.shown)  # False
+{{/code}}
+</section>
 <section id="reference">
 <h2>Reference</h2>
 <ul class="names">

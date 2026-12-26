@@ -12,8 +12,21 @@ press.Button(
 root.mainloop()</code></pre>
 <section id="modern">
 <h2>Modern</h2>
-<p>The default. Rounded shapes and soft shadows, in light and dark.</p>
+<p>The default. Rounded shapes and soft shadows, in light and dark, with a high contrast setting.</p>
 {{shot style-modern | The selection page in the modern style: rounded cards, round switches and thin slider tracks}}
+</section>
+<section id="high-contrast">
+<h2>High contrast</h2>
+<p>Turn it on for people who find the normal colours too faint, for example as a setting next to light and dark. It belongs to the modern style and works on either ground: text reads at 7 to 1 against its background, lines and marks at 3 to 1 or better. The classic styles keep their one look and the choice counts again when you return to modern. This picture follows the light or dark appearance of the page you are reading.</p>
+{{shot contrast | The selection page in high contrast: strong black or white lines and text, filled switches and boxes}}
+{{code}}
+from tkraft import buttons, theme
+
+look = theme.attach(root)
+contrast = buttons.Switch(root, text="High contrast")
+contrast.on_change = lambda on: look.set_contrast("high" if on else "normal")
+contrast.pack(padx=20, pady=20)
+{{/code}}
 </section>
 <section id="win95">
 <h2>Windows 95</h2>

@@ -1,4 +1,4 @@
-<p>Search boxes, numbers, shortcuts, file choosing and groups of fields with labels and messages. A password field has a button that shows the text and an optional strength meter, and an address field takes an IPv4 address in four parts.</p>
+<p>Search boxes that remember, numbers that calculate, text that grows, shortcuts, file choosing and groups of fields with labels and messages. A password field has a button that shows the text and an optional strength meter, and an address field takes an IPv4 address in four parts.</p>
 {{shot fields | The text fields page of the gallery}}
 <pre tabindex="0"><code data-run><b>from</b> tkraft <b>import</b> entries, search
 
@@ -16,6 +16,48 @@ room = {<s>"name"</s>: <s>"Kitchen"</s>, <s>"windows"</s>: 2, <s>"heated"</s>: <
 grid = PropertyGrid(root, target=room)
 grid.on_change = <b>lambda</b> name, value: print(name, value)
 grid.pack(fill=<s>"both"</s>, expand=<b>True</b>)</code></pre>
+</section>
+<section id="numbers">
+<h2>Numbers</h2>
+<p>A <code>NumberEntry</code> holds an int or a Decimal. Turn on <code>arithmetic</code> when people would otherwise reach for a calculator: <code>12*3+4</code> becomes 40 on Enter or when the field is left. Give <code>units</code> with their factors so that <code>2 cm</code> can be typed into a field of millimetres; <code>value</code> stays in the unit with factor 1. For whole numbers, <code>base=16</code> or <code>base=2</code> shows and reads hexadecimal or binary.</p>
+{{code}}
+from tkraft.fields import NumberEntry
+
+width = NumberEntry(root, mode="decimal", units={"mm": 1, "cm": 10, "m": 1000}, arithmetic=True)
+width.pack(padx=20, pady=(20, 8))
+address = NumberEntry(root, mode="integer", base=16, value=255)
+address.pack(padx=20, pady=(0, 20))
+
+width.entry.insert(0, "2 cm")
+print(width.value)  # 20.00
+print(address.entry.get())  # 0xFF
+{{/code}}
+</section>
+<section id="growing-text">
+<h2>Text that grows</h2>
+<p>Use <code>GrowingText</code> for text of unknown length that is usually short, such as a comment or a chat message. It starts small, grows with each new or wrapped line and scrolls after <code>max_lines</code>. With <code>submit_on_enter</code>, Enter calls <code>on_submit</code> and Shift+Enter makes a new line.</p>
+{{code}}
+from tkraft.growingtext import GrowingText
+
+message = GrowingText(root, placeholder="Write a message", max_lines=8, submit_on_enter=True)
+message.pack(fill="x", padx=20, pady=20)
+message.on_submit = lambda text: print("sent:", text)
+message.value = "The tiles arrive on Monday."
+message.submit()  # what Enter does
+{{/code}}
+</section>
+<section id="recent-searches">
+<h2>Recent searches</h2>
+<p>When people search for the same things again and again, give a <code>SearchBox</code> a <code>max_recent</code> above 0. Down or a click on the magnifier lists what was searched for with Enter or <code>search()</code>, the newest first. Save <code>recent</code> when the program closes and pass it back to keep the list.</p>
+{{code}}
+from tkraft.search import SearchBox
+
+box = SearchBox(root, placeholder="Search customers", max_recent=5, recent=["Keller"])
+box.pack(fill="x", padx=20, pady=20)
+box.value = "Moreau"
+box.search()
+print(box.recent)  # ['Moreau', 'Keller']
+{{/code}}
 </section>
 <section id="reference">
 <h2>Reference</h2>
