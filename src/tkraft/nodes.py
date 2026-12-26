@@ -46,6 +46,7 @@ import heapq
 import json
 import math
 import sys
+import time
 import tkinter as tk
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -73,6 +74,7 @@ PORTS_FROM, TITLE_FROM, TEXT_FROM = 0.25, 0.3, 0.45  # the zoom from which each 
 MAP = (160, 110)  # the size of the overview, in design pixels
 TILE = 128  # pixels: a smooth link is a row of square pictures
 SMOOTH_MS, EDGE_MS, NOTICE_MS = 100, 30, 4000
+SLOWEST_EDGE_MS = 1000  # between two steps at the edge on a display that takes long to draw
 CLIP, MAX_CLIP = "tkraft-nodes", 50_000_000  # the mark of nodes on the clipboard, and the most characters that are read
 ARROWS = {"Left": (-1, 0), "Right": (1, 0), "Up": (0, -1), "Down": (0, 1)}
 Place = tuple[float, float]
@@ -903,6 +905,7 @@ class _Board(ctl.Control):
         self._map: tuple[Any, tk.PhotoImage] | None = None
         self._job_smooth: str | None = None
         self._job_edge: str | None = None
+        self._edge_due = 0.0  # when it should run
         super().__init__(editor, state=state, **size)
         self.measure()
         aqua = self.tk.call("tk", "windowingsystem") == "aqua"
@@ -1223,13 +1226,17 @@ class _Board(ctl.Control):
                 return
             self._follow(grab)
             if self._job_edge is None and self._over_edge(grab) != (0, 0):
-                self._job_edge = look.later(self, self._edge, EDGE_MS)
+                self._edge_soon(EDGE_MS)
         self.invalidate()
 
     def _over_edge(self, grab: _Grab) -> tuple[int, int]:
         """The way the view goes on while the pointer is at its edge."""
         near = self.px(16)
         return tuple(-1 if value < near else 1 if value > size - near else 0 for value, size in zip(grab.at, self.view_size()))  # type: ignore[return-value]
+
+    def _edge_soon(self, delay: int) -> None:
+        self._edge_due = time.monotonic() + delay / 1000
+        self._job_edge = look.later(self, self._edge, delay)
 
     def _edge(self) -> None:
         self._job_edge = None
@@ -1243,7 +1250,8 @@ class _Board(ctl.Control):
             self.origin = left + across * step, top + down * step  # a node may go where no other one is
             self._follow(grab)
             self.invalidate()
-            self._job_edge = look.later(self, self._edge, EDGE_MS)
+            late = max(0.0, time.monotonic() - self._edge_due)  # drawing takes longer than a step: leave time for everything else
+            self._edge_soon(min(SLOWEST_EDGE_MS, EDGE_MS + round(2000 * late)))
 
     def _follow(self, grab: _Grab) -> None:
         """The loose end of a link looks for a port: near the pointer, or in the node under it."""

@@ -33,6 +33,7 @@ import dataclasses
 import datetime
 import heapq
 import math
+import time
 import tkinter as tk
 import zoneinfo
 from bisect import bisect_left, bisect_right
@@ -64,6 +65,7 @@ ONE_DAY = datetime.timedelta(days=1)
 DAY_MINUTES = 1440
 UTC = datetime.UTC
 CREEP_MS = 40  # between two steps of scrolling while a drag is at the edge
+SLOWEST_CREEP_MS = 1000  # the same on a display that takes long to draw
 LONGEST = 300  # letters of a title that are looked at: measuring more is slow and no line holds them
 FAR = 1 << 30
 
@@ -982,6 +984,7 @@ class _Board(ctl.Control):
         self._held: Stop | None = None
         self._pointer = (0, 0)
         self._creeping = False
+        self._creep_due = 0.0  # when the next step should run
         self._just_dragged = False
         self._key: Any = None
         self._fits: dict[tuple[Any, ...], str] = {}
@@ -1512,7 +1515,7 @@ class _Board(ctl.Control):
             else:
                 self._draw_ghost()
 
-    def _creep(self) -> None:
+    def _creep(self, delay: int = CREEP_MS) -> None:
         """Scroll while a drag of times is held at the upper or the lower edge."""
         if self._creeping or self.drag is None or self.drag.origin.whole:
             return
@@ -1522,11 +1525,13 @@ class _Board(ctl.Control):
         if step and self.scroll_by(step * self.px(12)):
             self._follow_pointer()
             self._creeping = True
-            look.later(self, self._creep_on, CREEP_MS)
+            self._creep_due = time.monotonic() + delay / 1000
+            look.later(self, self._creep_on, delay)
 
     def _creep_on(self) -> None:
         self._creeping = False
-        self._creep()
+        late = max(0.0, time.monotonic() - self._creep_due)  # drawing takes longer than a step: leave time for everything else
+        self._creep(min(SLOWEST_CREEP_MS, CREEP_MS + round(2000 * late)))
 
     def _release(self, event: tk.Event) -> None:
         held, self._held, self._pressed = self._held, None, None

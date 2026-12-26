@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import calendar
 import datetime
+import time
 import tkinter as tk
 from collections.abc import Callable
 from typing import Any
@@ -695,3 +696,23 @@ def test_closing_during_a_drag_leaves_nothing_behind(tk_root: tk.Tk) -> None:
     close: Callable[[], None] = tk_root.destroy
     close()
     assert errors == []
+
+
+def test_a_drag_at_the_edge_of_a_slow_display_leaves_time_for_other_work(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    agenda = show(tk_root, height=500)
+    board, draw, drawn = agenda.board, agenda.board.draw, []
+
+    def slow(*arguments: Any) -> None:
+        time.sleep(0.06)  # longer than the time between two steps
+        drawn.append(1)
+        if len(drawn) >= 25:
+            board.drag = None  # ends an update that would never return
+        draw(*arguments)
+
+    board.scroll_command("moveto", "0.0")
+    tk_root.update()
+    start = spot(agenda, 0, 1)
+    monkeypatch.setattr(board, "draw", slow)
+    drag(agenda, start, (start[0], board.winfo_height() - 3), drop=False)
+    assert board.drag is not None and len(drawn) < 25
+    send(agenda, "<ButtonRelease-1>", start[0], board.winfo_height() - 3)

@@ -7,6 +7,7 @@ import dataclasses
 import gc
 import itertools
 import json
+import time
 import tkinter as tk
 import weakref
 from typing import Any
@@ -610,6 +611,23 @@ def test_giving_up_a_drag_beyond_the_edge_brings_the_nodes_back(tk_root: tk.Tk) 
     assert editor.origin[0] > 1000
     key(editor, "Escape")
     assert texts(editor, "title") == ["a"]
+
+
+def test_a_drag_at_the_edge_of_a_slow_display_leaves_time_for_other_work(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    editor = show(tk_root, overview=False)
+    board, draw, drawn = editor.board, editor.board.draw, []
+
+    def slow(*arguments: Any) -> None:
+        time.sleep(0.05)  # longer than the time between two steps
+        drawn.append(1)
+        if len(drawn) >= 60:
+            board.grab = None  # ends an update that would never return
+        draw(*arguments)
+
+    monkeypatch.setattr(board, "draw", slow)
+    drag(editor, title(editor, "save"), (board.winfo_width() - 3, 300), drop=False)
+    assert board.grab is not None and len(drawn) < 60
+    send(editor, "<ButtonRelease-1>", (board.winfo_width() - 3, 300))
 
 
 def test_a_drag_at_the_edge_moves_the_view_on(tk_root: tk.Tk) -> None:
