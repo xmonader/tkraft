@@ -205,7 +205,7 @@ class Ground:
         found = {str(tk.Misc.configure(self.widget, "background")[3])}
         attached = look.theme_of(self.widget)
         if attached is not None:
-            found |= {attached.palette(appearance)["window"] for appearance in ("light", "dark")}
+            found |= attached.window_colours()
         return found
 
     def paint(self) -> None:

@@ -67,6 +67,7 @@ class Shape:
     bar: RGB | None = None  # the filled part of a progress bar; None: the accent colour
     chosen: RGB | None = None  # a chosen row, with the text colour on it; None: the accent colour with its text
     chosen_menu: RGB | None = None  # the same for the entry of a menu
+    contrast: bool = False  # high contrast: the modern shapes with thicker focus lines and filled chosen rows
 
     @property
     def classic(self) -> bool:
@@ -76,6 +77,7 @@ class Shape:
 
 _WHITE, _BLACK, _LIGHT, _GREY = (255, 255, 255), (0, 0, 0), (223, 223, 223), (128, 128, 128)
 MODERN = Shape()
+HIGH_CONTRAST = Shape(contrast=True)  # not a style of its own: the modern one while the contrast is high
 WIN95 = Shape("win95", 0, False, raised=((_WHITE, _BLACK), (_LIGHT, _GREY)), sunken=((_GREY, _WHITE), (_BLACK, _LIGHT)),
               group=((_GREY, _WHITE), (_BLACK, _LIGHT)), pressed=((_BLACK, _BLACK), (_GREY, _GREY)))
 

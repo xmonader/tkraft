@@ -10,6 +10,7 @@ A form attaches the theme once::
 and user code switches it at run time::
 
     self.theme.set_mode("dark")      # "light", "dark" or "system"
+    self.theme.set_contrast("high")  # "normal" or "high", on either ground
 
 Windows DPI awareness has to be set before the first Tk root exists, so generated form
 modules call :func:`enable_dpi_awareness` when they are imported.
@@ -36,6 +37,7 @@ from . import paint, skin
 
 MODES = ("light", "dark", "system")
 APPEARANCES = ("light", "dark")
+CONTRASTS = ("normal", "high")
 REFERENCE_PREFIX = "@"
 HEX_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 POLL_MS = 3000
@@ -112,6 +114,44 @@ BEOS = {
     "success": "#125c22",
     "warning": "#7a5200",
 }
+# High contrast in the modern style: black or white grounds, lines and text, and colours that read on them at 7 to 1.
+HIGH_LIGHT = {
+    "window": "#f5f5f5",
+    "surface": "#ffffff",
+    "surface_alt": "#e4e4e4",
+    "hover": "#d6d6d6",
+    "text": "#000000",
+    "text_muted": "#262626",
+    "text_disabled": "#555555",
+    "border": "#000000",
+    "accent": "#002d9c",
+    "accent_hover": "#001d66",
+    "accent_soft": "#cddcff",
+    "accent_text": "#ffffff",
+    "danger": "#800000",
+    "success": "#004716",
+    "warning": "#5c3700",
+}
+HIGH_DARK = {
+    "window": "#000000",
+    "surface": "#0d0d0d",
+    "surface_alt": "#1f1f1f",
+    "hover": "#333333",
+    "text": "#ffffff",
+    "text_muted": "#e6e6e6",
+    "text_disabled": "#9e9e9e",
+    "border": "#ffffff",
+    "accent": "#9cc9ff",
+    "accent_hover": "#cfe4ff",
+    "accent_soft": "#0f2f5c",
+    "accent_text": "#000000",
+    "danger": "#ffb3b3",
+    "success": "#6ee79a",
+    "warning": "#ffc53d",
+}
+HIGH_COLORS = {"light": HIGH_LIGHT, "dark": HIGH_DARK}
+ROLE_COLOURS = ("accent", "danger", "success", "warning")  # what a program may still choose in high contrast
+TEXT_RATIO = 7.0
 STYLES = ("modern", "win95", "beos")
 STYLE_COLORS = {"win95": WIN95, "beos": BEOS}
 BUILTIN_COLORS = {name: {"light": LIGHT[name], "dark": DARK[name]} for name in LIGHT}
@@ -267,11 +307,62 @@ def reference_name(value: str) -> str:
     return value[len(REFERENCE_PREFIX):]
 
 
-def merged_tokens(config: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+def _mix(first: str, second: str, amount: float) -> str:
+    """``#rrggbb`` colours mixed: 0 is all first, 1 is all second."""
+    pairs = ((int(first[i:i + 2], 16), int(second[i:i + 2], 16)) for i in (1, 3, 5))
+    return "#{:02x}{:02x}{:02x}".format(*(round(a + (b - a) * amount) for a, b in pairs))
+
+
+def readable(colour: str, grounds: list[str], ratio: float = TEXT_RATIO) -> str:
+    """``colour`` (``#rrggbb``), darkened or lightened just enough to reach ``ratio`` to 1 on every one of ``grounds``.
+    Where not even black or white reaches it, the one of the two that comes nearest."""
+    def worst(ink: str) -> float:
+        return min(contrast_ratio(ink, ground) for ground in grounds)
+
+    towards = max(("#000000", "#ffffff"), key=worst)
+    for step in range(20):
+        shifted = _mix(colour, towards, step / 20) if step else colour
+        if worst(shifted) >= ratio:
+            return shifted
+    return towards
+
+
+def _high_tokens(colors: dict[str, dict[str, str]], given: dict[str, Any], resolve: Callable[[str], str]) -> dict[str, dict[str, str]]:
+    """The high-contrast colours of a program that configured ``colors``. Grounds, text and lines are the built-in ones.
+    Its accent, danger, success and warning are kept, shifted until they read. Tokens of its own stay as they are."""
+    made = {name: {way: HIGH_COLORS[way][name] for way in APPEARANCES} for name in HIGH_LIGHT}
+    for name, pair in colors.items():
+        if name not in made:
+            made[name] = pair
+    for way in APPEARANCES:
+        base = HIGH_COLORS[way]
+        grounds = [base[name] for name in ("window", "surface", "surface_alt", "hover")]
+        chosen = {name: resolve(colors[name][way]) for name in ROLE_COLOURS if name in given and way in colors[name]}
+        if "accent" in chosen:
+            soft = _mix(base["surface"], chosen["accent"], 0.2)
+            accent = readable(chosen["accent"], [*grounds, soft])
+            ink = max(("#000000", "#ffffff"), key=lambda colour: contrast_ratio(colour, accent))
+            made["accent_soft"][way] = soft
+            made["accent"][way] = accent
+            made["accent_text"][way] = ink
+            made["accent_hover"][way] = readable(_mix(accent, base["text"], 0.3), [ink])
+        for name in ROLE_COLOURS[1:]:
+            made[name][way] = readable(chosen.get(name, base[name]), [*grounds, made["accent_soft"][way]])
+    return made
+
+
+def _hex_only(colour: str) -> str:
+    if not HEX_COLOR.match(colour):
+        raise ThemeError(f"High contrast needs a colour like #2563eb here, not {colour!r}")
+    return colour if len(colour) == 7 else "#" + "".join(character * 2 for character in colour[1:])
+
+
+def merged_tokens(config: dict[str, Any] | None, resolve: Callable[[str], str] = _hex_only) -> dict[str, dict[str, Any]]:
     """Built-in tokens with the project's overrides and additions applied.
 
     Returns ``{"colors": ..., "fonts": ..., "spacing": ...}``; colours map to
-    ``{"light": ..., "dark": ...}``.
+    ``{"light": ..., "dark": ...}``. With ``contrast`` set to ``high`` (modern style only) they are the high-contrast ones;
+    ``resolve`` then turns a configured colour into ``#rrggbb``, which it must be when none is given.
     """
     config = config or {}
     classic = STYLE_COLORS.get(config.get("style", "modern"))
@@ -282,6 +373,8 @@ def merged_tokens(config: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
             if given in merged:
                 merged.setdefault(other, merged[given])  # a token with one colour has it in both appearances
         colors[name] = merged
+    if classic is None and config.get("contrast") == "high":
+        colors = _high_tokens(colors, config.get("colors", {}), resolve)
     fonts = {name: dict(spec) for name, spec in BUILTIN_FONTS.items()}
     for name, spec in config.get("fonts", {}).items():
         fonts[name] = {**fonts.get(name, BUILTIN_FONTS["body"]), **spec}
@@ -534,10 +627,11 @@ class Theme:
         if mode not in MODES:
             raise ThemeError(f"Theme mode must be one of {', '.join(MODES)}, not {mode!r}")
         self._config = dict(config)
-        self.shape = paint.SHAPES[self._check_style(config.get("style", "modern"))]
-        root.__dict__["_tkrad_shape"] = self.shape  # paint reads it for every box
-        tokens = merged_tokens(config)
         self.root = root
+        self._contrast = self._check_contrast(config.get("contrast", "normal"))
+        self.shape = self._shape_for(self._check_style(config.get("style", "modern")))
+        root.__dict__["_tkrad_shape"] = self.shape  # paint reads it for every box
+        tokens = merged_tokens(config, self._resolve_colour)
         self.colors: dict[str, dict[str, str]] = tokens["colors"]
         self.font_specs: dict[str, dict[str, Any]] = tokens["fonts"]
         self.spacing: dict[str, int] = tokens["spacing"]
@@ -585,18 +679,58 @@ class Theme:
         """The look of the shapes and the colours that go with it: ``modern``, ``win95`` or ``beos``."""
         return self.shape.name
 
+    @staticmethod
+    def _check_contrast(contrast: Any) -> str:
+        if contrast not in CONTRASTS:
+            raise ThemeError(f"Theme contrast must be one of {', '.join(CONTRASTS)}, not {contrast!r}")
+        return str(contrast)
+
+    @property
+    def contrast(self) -> str:
+        """The chosen contrast: ``normal`` or ``high``. Like the mode it rests while a classic style is shown."""
+        return self._contrast
+
+    def set_contrast(self, contrast: str) -> None:
+        """Switch to ``normal`` or ``high`` contrast and repaint every open window. The mode says on which ground,
+        light or dark. In ``win95`` and ``beos`` the choice is kept and counts again in the modern style."""
+        if self._check_contrast(contrast) == self._contrast:
+            return
+        previous, lines = self.palette(), self._focus_line()
+        config = {**self._config, "contrast": contrast}
+        classic = self.shape.classic
+        colors = self.colors if classic else merged_tokens(config, self._resolve_colour)["colors"]  # a bad colour raises here
+        self._config, self._contrast = config, contrast
+        if not classic:
+            self.shape = self.root.__dict__["_tkrad_shape"] = self._shape_for(self.style)
+            self.colors = colors
+            self._repaint(previous, lines)
+
+    def _shape_for(self, style: str) -> paint.Shape:
+        return paint.HIGH_CONTRAST if style == "modern" and self._contrast == "high" else paint.SHAPES[style]
+
+    def _resolve_colour(self, colour: str) -> str:
+        try:
+            return "#{:02x}{:02x}{:02x}".format(*(part >> 8 for part in self.root.winfo_rgb(colour)))
+        except tk.TclError as error:
+            raise ThemeError(f"Theme colour {colour!r} is not a colour") from error
+
+    def _focus_line(self) -> int:
+        """The thickness of the focus line of a classic Tk widget."""
+        return self.px(3 if self.shape.contrast else 1)
+
     def set_style(self, style: str) -> None:
         """Switch to another style and repaint every open window. ``win95`` and ``beos`` have one appearance:
         the mode is kept and counts again in the modern style."""
         if self._check_style(style) == self.style:
             return
-        previous = self.palette()
-        self._config["style"] = style
-        self.shape = self.root.__dict__["_tkrad_shape"] = paint.SHAPES[style]
-        self.colors = merged_tokens(self._config)["colors"]
+        previous, lines = self.palette(), self._focus_line()
+        config = {**self._config, "style": style}
+        colors = merged_tokens(config, self._resolve_colour)["colors"]  # a bad colour raises here, with nothing changed
+        self._config, self.colors = config, colors
+        self.shape = self.root.__dict__["_tkrad_shape"] = self._shape_for(style)
         self._cancel_poll()
         self.appearance = self._resolve(self._mode)
-        self._repaint(previous)
+        self._repaint(previous, lines)
         self._schedule_poll()
 
     def _resolve(self, mode: str) -> str:
@@ -611,9 +745,10 @@ class Theme:
         """Switch to ``light``, ``dark`` or ``system`` and repaint every open window."""
         if mode not in MODES:
             raise ThemeError(f"Theme mode must be one of {', '.join(MODES)}, not {mode!r}")
+        appearance = self._resolve(mode)  # asks the system: a detector that fails leaves the mode as it was
         self._mode = mode
         self._cancel_poll()
-        self._change_appearance(self._resolve(mode))
+        self._change_appearance(appearance)
         self._schedule_poll()
 
     def toggle(self) -> str:
@@ -690,12 +825,12 @@ class Theme:
         self.appearance = appearance
         self._repaint(previous)
 
-    def _repaint(self, previous: dict[str, str]) -> None:
+    def _repaint(self, previous: dict[str, str], lines: int = 0) -> None:
         """Give every window the present colours and shapes; ``previous`` is the palette they have now."""
         appearance = self.appearance
         self._setup_ttk()
         self._setup_options()
-        self._style_tree(previous)
+        self._style_tree(previous, lines)
         for listener in list(self._listeners):
             try:
                 listener(appearance)
@@ -707,6 +842,11 @@ class Theme:
     def palette(self, appearance: str | None = None) -> dict[str, str]:
         chosen = appearance or self.appearance
         return {name: pair[chosen] for name, pair in self.colors.items() if chosen in pair}
+
+    def window_colours(self) -> set[str]:
+        """The window colour on either ground and in either contrast: a widget may still show one that was just left."""
+        return {colour for contrast in CONTRASTS
+                for colour in merged_tokens({**self._config, "contrast": contrast}, self._resolve_colour)["colors"]["window"].values()}
 
     def colour(self, name: str) -> str:
         """The current colour of a token. ``ground`` is the colour of a panel that holds controls (see ``look.ground``)."""
@@ -870,6 +1010,8 @@ class Theme:
             for option, value in rules:
                 if option in SCALED_STATIC:
                     value = self.px(int(value))
+                if option == "highlightthickness" and value:
+                    value = self._focus_line()
                 self.root.option_add(f"*{widget_class}.{_database_name(option)}", value, 60)
         # The drop-down list of a Combobox is a classic Listbox inside a popup window.
         self.root.option_add("*TCombobox*Listbox.background", palette["surface"], 60)
@@ -883,7 +1025,7 @@ class Theme:
             found.extend(self._walk(child))
         return found
 
-    def _style_tree(self, previous: dict[str, str] | None) -> None:
+    def _style_tree(self, previous: dict[str, str] | None, lines: int = 0) -> None:
         """Repaint existing widgets; only options still holding the previous theme value change. When the
         theme is attached there is no previous one: widgets whose colours are all Tk's own defaults change.
 
@@ -914,6 +1056,9 @@ class Theme:
                 # chosen colour was chosen too.
                 if unchanged and not (previous is None and styled):
                     widget.configure(**unchanged)
+                if lines and lines != self._focus_line() and ("highlightthickness", 1) in STATIC_RULES.get(widget_class, ()):
+                    if int(str(widget.cget("highlightthickness"))) == lines:
+                        widget.configure(highlightthickness=self._focus_line())
                 if isinstance(widget, ttk.Combobox):
                     self._style_drop_down(widget, previous)
                 if widget.winfo_toplevel() is widget:
@@ -934,7 +1079,7 @@ class Theme:
         self._indicator_images = {
             key: image
             for key, image in self._indicator_images.items()
-            if key.startswith(f"{self.style}-{self.appearance}-")
+            if key.startswith(f"{self.style}-{self.appearance}-{self.shape.contrast}-")
         }
 
     def _style_drop_down(self, box: ttk.Combobox, previous: dict[str, str] | None) -> None:
@@ -967,7 +1112,7 @@ class Theme:
         self._paint_indicator(widget, kind)
 
     def _indicator_image(self, shape: str, checked: bool) -> tk.PhotoImage:
-        key = f"{self.style}-{self.appearance}-{shape}-{checked}"
+        key = f"{self.style}-{self.appearance}-{self.shape.contrast}-{shape}-{checked}"
         if key not in self._indicator_images:
             size, gap = max(12, self.px(16)), self.px(6)
             image = tk.PhotoImage(master=self.root, width=size + gap, height=size)
@@ -1023,6 +1168,6 @@ def get(window: tk.Misc) -> Theme | None:
 
 
 __all__ = [
-    "STYLES", "Theme", "ThemeError", "attach", "get", "enable_dpi_awareness", "detect_scale",
-    "detect_system_mode", "scale_image", "merged_tokens", "is_reference", "contrast_ratio"
+    "CONTRASTS", "STYLES", "Theme", "ThemeError", "attach", "get", "enable_dpi_awareness", "detect_scale",
+    "detect_system_mode", "scale_image", "merged_tokens", "is_reference", "contrast_ratio", "readable"
 ]

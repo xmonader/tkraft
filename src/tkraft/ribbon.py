@@ -226,7 +226,7 @@ class _Part(press.Pressable):
 
     def focus_line(self, box: Box, radius: float, palette: dict[str, str]) -> None:
         if self.ringed:
-            self.round_rect(*box, radius, outline=look.style_colour(self, "focus", palette["accent"]), width=self.px(2), tags="ring")
+            self.round_rect(*box, radius, outline=look.style_colour(self, "focus", palette["accent"]), width=look.focus_width(self), tags="ring")
 
 
 class _Still(ctl.Control):
@@ -484,13 +484,21 @@ class RibbonButton(_Part):
     def opened(self) -> bool:
         return self.menu is not None and self.menu.is_open
 
+    def focus_line(self, box: Box, radius: float, palette: dict[str, str]) -> None:
+        super().focus_line(box, radius, palette)
+        if self.ringed and self._down and look.solid(self) and not self.classic:  # the ring does not show on the accent colour
+            left, top, right, bottom = box
+            inset = look.focus_width(self)
+            self.round_rect(left + inset, top + inset, right - inset, bottom - inset, max(1, radius - inset),
+                            outline=look.chosen(self, palette)[1], width=self.px(1), tags="ring")
+
     def _draw_face(self, part: str, box: Box, corners: str, palette: dict[str, str]) -> None:
         held = self.held == part == self.hot or self.opened and part == ("menu" if self.kind == "split" else "main")
         latched = self._down and part == "main"
         if self.classic:
             press.classic_button(self, *box, palette, held=held, latched=latched, corners=corners)
             return
-        fill = palette["accent_soft"] if latched else ""
+        fill = look.chosen(self, palette)[0] if latched and self.enabled else palette["accent_soft"] if latched else ""
         if self.enabled and (held or self.hot == part):
             fill = look.blend(self, fill or self.backdrop(), palette["text"], 0.14 if held else 0.07)
         if fill:
@@ -505,6 +513,8 @@ class RibbonButton(_Part):
         if len(areas) == 2 and not self.classic and self.enabled and (self.hot or self.opened):  # the two belong together
             self.round_rect(*whole, self.px(6), outline=palette["border"], width=self.px(1))
         ink = self.ink(palette)
+        if self._down and self.enabled and look.solid(self) and not self.classic:  # a toggle has one part: all of it is filled
+            ink = look.chosen(self, palette)[1]
         self._draw_large(width, height, ink) if self.mode == "large" else self._draw_small(width, height, ink)
         self.focus_line(whole, self.px(6), palette)
 

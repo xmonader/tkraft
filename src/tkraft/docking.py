@@ -772,6 +772,8 @@ class _Strip(ctl.Control):
             box = (1, at, deep - 1, at + size) if self.upright else (at, 1, at + size, deep - 1)
             if self.classic:  # a raised tab; the one whose panel is out lies in
                 fill, ink = palette["surface_alt" if out else "window"], palette["text"]
+            elif out and look.solid(self):
+                fill, ink = look.chosen(self, palette)
             self.round_rect(*box, self.px(6), fill=fill, relief="sunken" if out else "raised")
             along, across = at + pad, deep / 2
             if panels[name].icon:

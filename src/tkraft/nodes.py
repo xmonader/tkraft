@@ -1700,6 +1700,9 @@ class _Board(ctl.Control):
             thick = self.px(2) if chosen and enabled else 1
             fill = palette["surface"] if enabled else palette["window"]
             strip = palette["accent_soft"] if chosen and enabled else look.blend(self, fill, palette["text"], 0.06)
+            if chosen and enabled and look.solid(self):  # high contrast: the title is filled and the outline is thick
+                strip, ink = look.chosen(self, palette, focused)
+                thick = look.focus_width(self)
             self._cut_box(left, top, right, bottom, radius, fill=fill, tags="node")
             self._cut_box(left, top, right, head, radius, fill=strip, tags="head", corners="top")
             self._cut_box(left, top, right, bottom, radius, outline=line, width=thick, tags="edge")

@@ -23,6 +23,7 @@ from typing import Any
 
 from . import ctl as ctl
 from . import look as look
+from . import paint as paint
 from . import press as press
 
 ANIMATION_STEPS = 6
@@ -196,7 +197,8 @@ class Switch(ctl.Control):
         pad = max(2, self.px(2))
         radius = track_h / 2 - pad
         x = left + pad + radius + (track_w - 2 * pad - 2 * radius) * t
-        knob = "#ffffff" if self.enabled else look.blend(self, "#ffffff", palette["window"], 0.35)
+        knob = palette["accent_text"] if paint.shape_of(self).contrast else "#ffffff"
+        knob = knob if self.enabled else look.blend(self, knob, palette["window"], 0.35)
         self.disc(x, top + track_h / 2, radius, fill=knob, shadow=self.px(2) if self.enabled else 0)
         self._caption(left + track_w, margin, width, height, palette)
         grow = self.px(3)
@@ -484,7 +486,7 @@ class ButtonGroup(ctl.Control):
             x0, x1 = gap + span * index, gap + span * (index + 1)
             on = item in self._chosen
             colour = self.ink(palette, "text" if on or self._hover == index else "text_muted")
-            if on and self.mode == "multi":
+            if on and (self.mode == "multi" or look.solid(self)):
                 self.round_rect(x0 + 1, gap, x1 - 1, height - gap, inner, fill=self.faded(palette["accent"], palette))
                 colour = palette["accent_text"]
             elif on:

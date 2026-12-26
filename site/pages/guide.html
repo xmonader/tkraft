@@ -45,6 +45,7 @@ dark.pack(padx=20, pady=20)
 
 look.on_change(lambda appearance: print("Now", appearance))
 {{/code}}
+<p>For people who need more contrast, attach the theme with <code>{"contrast": "high"}</code> or call <code>look.set_contrast("high")</code>. The mode still chooses between a light and a dark ground. Text reads at 7 to 1, lines and marks at 3 to 1 or better, the focus line is thicker and a chosen row is filled. Your own <code>accent</code>, <code>danger</code>, <code>success</code> and <code>warning</code> colours keep their hue and are darkened or lightened as far as they need. The classic styles have one look, so the setting waits until the modern style is shown again.</p>
 <p>Colours have names, such as <code>surface</code>, <code>text</code>, <code>border</code> and <code>accent</code>. Give your own when you attach the theme, and use the names for your own widgets, so that they change with the mode:</p>
 {{code}}
 import tkinter as tk

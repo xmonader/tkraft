@@ -51,7 +51,7 @@ def _click_style(theme: Any, name: str) -> str:
     def paint_it() -> None:
         p = theme.palette()
         rest = theme.blend(p["border"], p["surface"], 0.35) if shadow else p["border"]
-        edges = {"normal": (rest, 1), "hover": (theme.blend(p["border"], p["accent"], 0.6), 1), "pressed": (p["accent"], 1), "focus": (p["accent"], 2)}
+        edges = {"normal": (rest, 1), "hover": (theme.blend(p["border"], p["accent"], 0.6), 1), "pressed": (p["accent"], 1), "focus": (p["accent"], 3 if theme.shape.contrast else 2)}
         made = {key: painter._box(f"click.{name}.{key}", skin.CARD_RADIUS, painter.ground, edge, width, shadow, middle=96, relief="group")
                 for key, (edge, width) in edges.items()}
         painter._element(element, made["normal"], ("disabled", made["normal"]), ("pressed", made["pressed"]), ("focus", made["focus"]),

@@ -651,7 +651,7 @@ class RowList(ctl.Control):
             y = (row - self._top) * high
             fill = palette["accent_soft"] if row in self._chosen_rows and self.enabled else palette["surface_alt"] if row in self._chosen_rows \
                 else palette["hover"] if row == self._hot else ""
-            lit = self.classic and row in self._chosen_rows and self.enabled  # the chosen row in the selection colour, its text light
+            lit = look.solid(self) and row in self._chosen_rows and self.enabled  # the chosen row in the selection colour, its text light
             if lit:
                 fill = palette["accent"]
             if fill:

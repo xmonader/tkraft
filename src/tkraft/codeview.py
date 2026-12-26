@@ -401,15 +401,17 @@ class CodeEditor(tk.Frame):
         font = look.font(self, "TkFixedFont")
         self.text.configure(background=colours["surface"], foreground=colours["text"], insertbackground=colours["text"], font=font,
                             selectbackground=colours["accent"], inactiveselectbackground=colours["accent"], selectforeground=colours["accent_text"])
-        self.gutter.configure(background=colours["surface"], foreground=colours["text_disabled"], font=font)
+        quiet = "text_muted" if paint.shape_of(self).contrast else "text_disabled"  # line numbers are text to read
+        self.gutter.configure(background=colours["surface"], foreground=colours[quiet], font=font)
         self.gutter.tag_configure("right", justify="right")
         self.gutter.tag_configure("current", foreground=colours["text"])
         for part in (self, self.marks, self.arrows):
             part.configure(background=colours["surface"])
         fieldbox.paint_bar(self.scroll, colours["surface"])
         self._edge()
+        marked = look.blend(self, colours["surface"], colours["accent"], 0.08)
         for tag, colour in syntax.items():
-            self.text.tag_configure(tag, foreground=colour)
+            self.text.tag_configure(tag, foreground=look.legible(self, colour, [colours["surface"], marked]))
         classic = paint.shape_of(self).classic  # no tints there: the line of the caret is not marked, a bracket is on plain grey
         self._line_colour = colours["surface"] if classic else look.blend(self, colours["surface"], colours["accent"], 0.08)
         self.text.tag_configure("currentline", background=self._line_colour)

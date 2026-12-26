@@ -1835,13 +1835,15 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
             held = self._drag is not None and (self._drag.kind, self._drag.index) == (axis, index)
             press.classic_button(view, left, top, right, bottom, palette, held=held, latched=chosen, corners="none", tags="heading")
         else:
-            fill = palette["accent_soft"] if chosen else palette["hover"] if self._hot == (axis, index) else palette["surface_alt"]
+            fill = look.chosen(view, palette)[0] if chosen else palette["hover"] if self._hot == (axis, index) else palette["surface_alt"]
             view.create_rectangle(left, top, right, bottom, fill=fill, width=0, tags="heading")
             view.create_line(left, bottom - 1, right, bottom - 1, fill=palette["border"], tags="rule")
             view.create_line(right - 1, top, right - 1, bottom, fill=palette["border"], tags="rule")
         if axis != "corner":
             text = formulas.column_name(index) if axis == "column" else str(index + 1)
             ink = view.ink(palette, "text" if chosen or view.classic else "text_muted")
+            if chosen and look.solid(view) and not view.classic:
+                ink = look.chosen(view, palette)[1]
             view.create_text((left + right) // 2, (top + bottom) // 2, text=text, font=self._font, fill=ink, tags=f"{axis}-heading")
 
 

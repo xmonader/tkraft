@@ -1096,16 +1096,19 @@ class _Board(ctl.Control):
         """For an event's colour: the soft fill, the same under the pointer, the strip and the quiet text on it."""
         p = self.palette
         base = p[colour or "accent"] if colour in ("", *ROLES) else self.agenda.plain_colour(colour)
-        key = (base, p["surface"] + p["text"])
+        needed = 7.0 if paint.shape_of(self).contrast else 4.5  # what the text on the fill has to reach
+        key = (base, p["surface"] + p["text"], needed)
         if key not in self._tones:
             if len(self._tones) > 500:
                 self._tones.clear()
             if theme_api.contrast_ratio(base, p["surface"]) < 1.6:  # white on white, or black on a dark surface
                 base = look.blend(self, base, p["text"], 0.35)
             strength = 0.28 if self.dark else 0.15
+            while needed > 4.5 and theme_api.contrast_ratio(p["text"], look.blend(self, p["surface"], base, strength + 0.09)) < needed:
+                strength -= 0.02  # high contrast: a paler fill, until the text reads on it under the pointer too
             fill = look.blend(self, p["surface"], base, strength)
             quiet = next(shade for shade in (look.blend(self, p["text"], fill, amount) for amount in (0.3, 0.2, 0.1, 0.0))
-                         if theme_api.contrast_ratio(shade, fill) >= 4.5 or shade == p["text"])
+                         if theme_api.contrast_ratio(shade, fill) >= needed or shade == p["text"])
             self._tones[key] = fill, look.blend(self, p["surface"], base, strength + 0.09), base, quiet
         return self._tones[key]
 
@@ -1222,7 +1225,7 @@ class _Board(ctl.Control):
         self.view.draw_range(start, end, whole, self.palette["accent_soft"], self.palette["accent"] if self._focused else "")
 
     def chosen_look(self) -> tuple[str, str]:
-        """The fill and the text colour of what is chosen in a classic style; see ``look.chosen``."""
+        """The fill and the text colour of what is chosen where it is filled: a classic style and high contrast."""
         return look.chosen(self, self.palette, self._focused)
 
     def on_chosen_day(self, day: datetime.date | None) -> bool:
@@ -1247,14 +1250,19 @@ class _Board(ctl.Control):
         text = f"+{block.count}" if narrow else self.agenda.texts["more"].replace("{count}", str(block.count))
         in_grid = isinstance(self.view, _Times) and block in self.moving.near(block.top, block.bottom)
         fill = p["accent_soft"] if chosen else p["surface_alt"] if hot or in_grid else ""
-        if self.classic and chosen:
+        solid = chosen and look.solid(self)
+        if solid:
             fill = self.chosen_look()[0]
         if self.enabled and fill:
             self.panel(block.left, block.top + down, block.right, block.bottom + down, self.px(5), fill,
-                       p["accent"] if chosen and self._focused and not self.classic else "")
+                       p["accent"] if chosen and self._focused and not solid else "")
+            if solid and self._focused and not self.classic:  # an accent line would not show: one inside, in the ink
+                inset = self.px(2)
+                self.panel(block.left + inset, block.top + down + inset, block.right - inset, block.bottom + down - inset,
+                           self.px(3), fill, self.chosen_look()[1], thick=1)
         middle = (block.top + block.bottom) / 2 + down
         ink = self.ink(p, "text" if hot or chosen else "text_muted")
-        if self.enabled and self.classic and (chosen or not fill and self.on_chosen_day(block.day)):
+        if self.enabled and (solid or self.classic and not fill and self.on_chosen_day(block.day)):
             ink = self.chosen_look()[1]
         if narrow:
             self.text((block.left + block.right) / 2, middle, text, self.small, ink, "center", block.right - block.left)

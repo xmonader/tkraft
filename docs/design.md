@@ -43,6 +43,19 @@ Rules for every widget in `src/tkraft`. The reference implementations are `butto
 - Never write a colour into a widget except white on an avatar colour. Text on `accent` and `danger` is `accent_text`, which is
   white in light mode and dark in dark mode.
 
+## High contrast
+
+`theme.attach(root, {"contrast": "high"})` or `set_contrast("high")`. It is separate from `mode`, which still says light or
+dark, and like the mode it rests in the classic styles. The shape is `paint.HIGH_CONTRAST`: the modern one with
+`contrast` set.
+
+- Text reads at 7 to 1 on every ground, disabled text, lines and marks at 3 to 1.
+- A program's `accent`, `danger`, `success` and `warning` are darkened or lightened until they reach 7 to 1. Its other
+  overrides of built-in tokens are not used; tokens of its own are kept as given.
+- The focus line is three pixels (`look.focus_width`). A chosen row is filled with the accent and takes `accent_text`
+  (`look.solid`, `look.chosen`), so a control asks `look.solid(self)`, not `self.classic`, before it picks the ink.
+- A fixed colour goes through `look.legible`, the empty part of a track or rating through `look.faint`.
+
 ## States
 
 Every interactive component shows normal, hover, pressed, focused and disabled, in light and dark. It changes

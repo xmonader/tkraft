@@ -204,7 +204,7 @@ class RangeSlider(ctl.Control):
         start, end, cross = self._extent()
         accent = self.faded(palette["accent"], palette)
         a, b = self._coordinate(self._low), self._coordinate(self._high)
-        for first, last, colour in ((start, end, palette["border"]), (a, b, accent)):
+        for first, last, colour in ((start, end, look.faint(self, palette, palette["border"])), (a, b, accent)):
             draw_track(self, first, last, cross, self.orient, colour, part=colour is accent)
         for which, along in (("low", a), ("high", b)):
             x, y = (along, cross) if self.orient == "horizontal" else (cross, along)
@@ -244,7 +244,8 @@ def draw_handle(control: ctl.Control, x: float, y: float, accent: str, palette: 
         return
     if control.enabled and (focused or held):
         control.disc(x, y, radius + control.px(3), fill=look.blend(control, control.backdrop(), palette["accent"], 0.28), tags="ring" if focused else "")
-    knob = "#ffffff" if control.enabled else look.blend(control, "#ffffff", palette["window"], 0.3)
+    knob = palette["accent"] if paint.shape_of(control).contrast else "#ffffff"  # white would vanish into a white page
+    knob = knob if control.enabled else look.blend(control, "#ffffff", palette["window"], 0.3)
     control.disc(x, y, radius, fill=knob, outline=accent, width=control.px(2), shadow=control.px(2) if control.enabled else 0)
 
 
@@ -331,7 +332,10 @@ class Dial(ctl.Control):
         fraction = self.scale.fraction(self._value)
         accent = self.faded(palette["accent"], palette)
         begin = 90 - self.START  # paint counts clockwise from twelve o'clock
-        self.stamp(paint.ring(self, size, thick, begin, self.SWEEP * fraction, accent if fraction else "", palette["border"], begin, self.SWEEP), cx, cy, "center")
+        track = palette["border"]
+        if paint.shape_of(self).contrast:  # the lines of high contrast are as strong as its accent: a grey between them
+            track = look.legible(self, look.faint(self, palette, track), [accent], 3.0)
+        self.stamp(paint.ring(self, size, thick, begin, self.SWEEP * fraction, accent if fraction else "", track, begin, self.SWEEP), cx, cy, "center")
         knob = size / 2 - thick - self.px(6)
         if knob > 4:
             if self.classic:  # a raised grey knob with a dark mark
@@ -479,6 +483,7 @@ class Rating(ctl.Control):
         gold = GOLD if palette["warning"] in theme_api.BUILTIN_COLORS["warning"].values() else palette["warning"]
         fill = gold if self.enabled else look.blend(self, gold, palette["window"], 0.6)
         empty = palette["border"] if self.classic else look.blend(self, palette["border"], palette["surface_alt"], 0.25)  # on grey the pale one is lost
+        empty = look.faint(self, palette, empty)
         for index in range(self.maximum):
             left, side = round(cell * index), math.ceil(cell)
             points = tuple(_star(cell / 2, height / 2, outer))

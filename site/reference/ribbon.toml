@@ -97,6 +97,7 @@ state = "`normal` or `disabled`. A disabled command does not run, and its menu d
 home = "The group, or the quick access, that holds the command. It is told when the command changes its size."
 
 [RibbonButton.members]
+focus_line = "Draws the focus ring around `box`, given as `(left, top, right, bottom)`, when the part has the keyboard. The drawing of a part calls it."
 value = "For a toggle, `True` while it is down. Setting it on another kind raises `ValueError`. Setting it calls `on_change` when the state changes, but not `command`."
 open_down = "Opens the menu with its first entry lit, for the keyboard."
 put_away = "Closes the menu of the command, when it is open. The ribbon calls it when the command is hidden."

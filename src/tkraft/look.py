@@ -341,6 +341,8 @@ def chosen(widget: tk.Misc, palette: dict[str, str], focused: bool = True) -> tu
     """The background and the text colour of a chosen row or cell. The modern style tints the row and keeps the text.
     A classic style fills it with the accent colour while the view has the keyboard, and with grey while it has not."""
     shape = paint.shape_of(widget)
+    if shape.contrast:
+        return palette["accent"], palette["accent_text"]
     if not shape.classic:
         return palette["accent_soft"], palette["text"]
     if shape.chosen is not None:  # one grey whether the view has the keyboard or not
@@ -349,6 +351,33 @@ def chosen(widget: tk.Misc, palette: dict[str, str], focused: bool = True) -> tu
         return palette["accent"], palette["accent_text"]
     grey = min(palette["window"], palette["surface_alt"], key=lambda colour: sum(paint.rgb(widget, colour)))
     return grey, palette["text"]
+
+
+def solid(widget: tk.Misc) -> bool:
+    """Whether a chosen row is filled with a strong colour and takes the text colour that goes with it (``chosen``):
+    in the classic styles and in high contrast."""
+    shape = paint.shape_of(widget)
+    return shape.classic or shape.contrast
+
+
+def focus_width(widget: tk.Misc) -> int:
+    """The thickness of the line around what has the keyboard: two design pixels, three in high contrast."""
+    return px(widget, 3 if paint.shape_of(widget).contrast else 2)
+
+
+def faint(widget: tk.Misc, palette: dict[str, str], normal: str) -> str:
+    """The colour of the part of a track or a rating that is not filled: ``normal``, or in high contrast a grey that
+    stands apart from both the page and the filled part."""
+    if not paint.shape_of(widget).contrast:
+        return normal
+    return blend(widget, palette["border"], palette["surface"], 0.55)
+
+
+def legible(widget: tk.Misc, colour: str, grounds: list[str], ratio: float = 7.0) -> str:
+    """A fixed colour as it is, or in high contrast shifted until it reads at ``ratio`` to 1 on every one of ``grounds``."""
+    if not paint.shape_of(widget).contrast:
+        return colour
+    return theme_api.readable(_hex(widget, colour, colour), [_hex(widget, ground, ground) for ground in grounds], ratio)
 
 
 def lit(widget: tk.Misc, palette: dict[str, str]) -> str:
@@ -433,7 +462,7 @@ def tree_style(widget: tk.Misc, palette: dict[str, str] | None = None, height: i
     if shape.name == "win95":  # a box with a plus or a minus
         unit, tones = paint.unit_of(widget), (paint.rgb(root, palette["border"]), paint.rgb(root, palette["text"]), paint.rgb(root, surface))
         shut, wide = _latch_png(box, unit, False, *tones), _latch_png(box, unit, True, *tones)
-    elif classic:  # on a chosen row the arrow has the colour of its text
+    elif solid(widget):  # on a chosen row the arrow has the colour of its text
         ink = chosen(widget, palette, focused)[1]
         more = [("user1", "selected", picture(chevron(True, ink))), ("selected", picture(chevron(False, ink)))]
     opened = picture(wide)
@@ -483,7 +512,7 @@ def tree_style(widget: tk.Misc, palette: dict[str, str] | None = None, height: i
     # Tk marks the row with the keyboard focus as focus: it shows where the keys are when that row is not selected.
     style.map(base, background=[("selected", palette["accent_soft"]), ("focus", palette["hover"])],
               foreground=[("disabled", palette["text_disabled"]), ("selected", palette["text"])], fieldbackground=[])
-    if classic:
+    if solid(widget):
         (fill, ink), grey = chosen(widget, palette, focused), chosen(widget, palette, False)[0]
         style.map(base, background=[("disabled", "selected", grey), ("selected", fill)],
                   foreground=[("disabled", palette["text_disabled"]), ("selected", ink)], fieldbackground=[])
@@ -590,6 +619,8 @@ class Hint:
             self.label.place(x=0, y=0, relheight=1.0)
 
     def restyle(self, background: str, foreground: str, font: Any) -> None:
+        if paint.shape_of(self.entry).contrast and str(self.entry.cget("state")) != "disabled":
+            foreground = colours(self.entry)["text_muted"]  # the placeholder of a live field is text to read
         self.label.configure(background=background, foreground=foreground, font=font)
 
 
@@ -684,7 +715,7 @@ def field_edge(widget: tk.Misc, palette: dict[str, str], focused: bool = False, 
     """The colour and thickness of a field's outline, the same for every entry-like control."""
     if invalid:
         return palette["danger"], max(1.5, px(widget, 3) / 2)
-    return (style_colour(widget, "focus", palette["accent"]), px(widget, 2)) if focused else (palette["border"], px(widget, 1))
+    return (style_colour(widget, "focus", palette["accent"]), focus_width(widget)) if focused else (palette["border"], px(widget, 1))
 
 
 def hex_of(colour: tuple[int, int, int]) -> str:

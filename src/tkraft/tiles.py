@@ -397,6 +397,8 @@ class TileView(look.Watchable, models.ModelClient, cells.Panel):
             fill = palette["window"] if self.shadow else lit if over and lit != palette["surface"] else ""
             return fill, palette["text_muted"] if index == self._cursor and focused else "", look.px(self, 1)
         if index in self._selected:
+            if paint.shape_of(self).contrast:  # filled, with the ring of the cursor in the colour that reads on it
+                return palette["accent"], palette["accent_text" if index == self._cursor and focused else "accent"], ring
             return palette["accent_soft"], palette["accent"], ring if index == self._cursor and focused else look.px(self, 3) / 2
         fill = palette["hover"] if over else palette["tile"] if self.shadow else ""
         if index == self._cursor and focused:
@@ -437,7 +439,7 @@ class TileView(look.Watchable, models.ModelClient, cells.Panel):
             if len(self._captions) > 5000:
                 self._captions.clear()
             caption = self._captions[text, room] = wrap_caption(self._font, text, room)
-        ink = look.chosen(self, palette, focused)[1] if self._classic and index in self._selected else palette["text"]
+        ink = look.chosen(self, palette, focused)[1] if look.solid(self) and index in self._selected else palette["text"]
         canvas.create_text(middle, y + gap + pad + icon + look.px(self, 8), text=caption, anchor="n", justify="center", font=self._font,
                            fill=ink if self.enabled else palette["text_disabled"], tags=tag)
 

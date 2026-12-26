@@ -227,7 +227,7 @@ class SuggestionList(fieldbox.RowList):
             middle = y + high / 2
             fill = palette["accent_soft"] if row == self.current else palette["hover"] if row == self._hot else ""
             ink, quiet, match = palette["text"], palette["text_muted"], palette["accent"]
-            if self.classic:  # the chosen row is filled from side to side, and its text takes the colour that reads on it
+            if look.solid(self):  # the chosen row is filled from side to side, and its text takes the colour that reads on it
                 lit = look.lit(self, palette)
                 fill = "" if row != self.current and lit == palette["surface"] else fill
                 if row == self.current:

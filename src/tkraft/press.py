@@ -383,7 +383,10 @@ class _Push(Pressable):
         if kind == "soft":
             return look.blend(self, p["accent_soft"], p["accent"], shade), "", p["accent"]
         if kind == "ghost":
-            return look.blend(self, self.backdrop(), p["text"], shade / 2) if self.hot else "", "", p["text"]
+            amount = shade / 2
+            if paint.shape_of(self).contrast:  # as clear as the hover of a normal button
+                amount = 0.28 if down else 0.16
+            return look.blend(self, self.backdrop(), p["text"], amount) if self.hot else "", "", p["text"]
         return p["surface_alt"] if down else p["hover"] if self.hot else p["surface"], p["border"], p["text"]
 
     def draw_face(self, width: int, height: int, palette: dict[str, str], kind: str, radius: float, latched: bool = False) -> str:
@@ -399,11 +402,11 @@ class _Push(Pressable):
             outline = look.style_colour(self, "focus", palette["text"]) if self.classic else palette["accent"]
         if fill or outline:
             relief = "pressed" if self.held != "" and self.held == self.hot else "raised"
-            self.round_rect(0, 0, width, height, radius, fill=fill, outline=outline, width=self.px(2 if self.ringed else 1),
+            self.round_rect(0, 0, width, height, radius, fill=fill, outline=outline, width=look.focus_width(self) if self.ringed else self.px(1),
                             tags="ring" if self.ringed and not solid else "", relief=relief if fill else "")
         if self.ringed and solid:  # an accent ring would not show on the accent colour: a line inside the edge
             inset = self.px(2)
-            self.round_rect(inset, inset, width - inset, height - inset, max(1, radius - inset), outline=ink, width=max(1.5, self.px(3) / 2), tags="ring")
+            self.round_rect(inset, inset, width - inset, height - inset, max(1, radius - inset), outline=ink, width=max(1.5, look.focus_width(self) * 0.75), tags="ring")
         return ink
 
 

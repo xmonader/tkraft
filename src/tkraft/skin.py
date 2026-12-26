@@ -126,8 +126,11 @@ class Skin:
             down = self._box(f"{key}.pressed", RADIUS, pressed, border, line, relief="pressed")
             off = self._box(f"{key}.disabled", RADIUS, disabled if kind != "Ghost" else "", relief=up)
             ring = p["accent"] if kind != "Accent" and not self.classic else self.role("focus", p["text"])
-            focus = self._box(f"{key}.focus", RADIUS, fill, ring, 2, relief="raised")
-            focus_over = self._box(f"{key}.focushover", RADIUS, hover, ring, 2, relief="raised")
+            thick = 3 if self.theme.shape.contrast else 2
+            if self.theme.shape.contrast and kind == "Accent":
+                ring = p["text"]  # the button is filled with the accent: a ring of it would not show
+            focus = self._box(f"{key}.focus", RADIUS, fill, ring, thick, relief="raised")
+            focus_over = self._box(f"{key}.focushover", RADIUS, hover, ring, thick, relief="raised")
             self._element(
                 f"{key}.button", normal, ("disabled", off), ("pressed", "!disabled", down), ("active", "focus", focus_over), ("active", over),
                 ("focus", focus), border=px(RADIUS))
@@ -150,7 +153,7 @@ class Skin:
         p, px, style = self.theme.palette(), self.theme.px, self.style
         normal = self._box("field.normal", RADIUS, p["surface"], p["border"], relief="sunken")
         over = self._box("field.hover", RADIUS, p["surface"], self.theme.blend(p["border"], p["text_muted"], 0.45), relief="sunken")
-        focus = self._box("field.focus", RADIUS, p["surface"], self.role("focus", p["accent"]), 2, relief="sunken")
+        focus = self._box("field.focus", RADIUS, p["surface"], self.role("focus", p["accent"]), 3 if self.theme.shape.contrast else 2, relief="sunken")
         wrong = self._box("field.invalid", RADIUS, p["surface"], p["danger"], 1.5, relief="sunken")
         off = self._box("field.disabled", RADIUS, p["surface_alt"], p["border"], relief="sunken")
         states = (("disabled", off), ("invalid", wrong), ("focus", focus), ("readonly", off), ("active", over))
@@ -204,9 +207,9 @@ class Skin:
                 ("disabled", make("off.disabled", p["surface_alt"], p["border"])),
                 ("alternate", make("mixed", on, on, f"-{tick}")),
                 ("selected", "active", make("on.hover", on if self.classic else p["accent_hover"], p["accent_hover"], tick)),
-                ("selected", "focus", make("on.focus", on, p["text"], tick, 2)),
+                ("selected", "focus", make("on.focus", on, p["text"], tick, 3 if self.theme.shape.contrast else 2)),
                 ("selected", make("on", on, on, tick)),
-                ("focus", make("off.focus", p["surface"], on, "", 2)), ("active", make("off.hover", p["hover"], on)),
+                ("focus", make("off.focus", p["surface"], on, "", 3 if self.theme.shape.contrast else 2)), ("active", make("off.hover", p["hover"], on)),
                 border=0, sticky="w", size=(size + gap, size))
             style.layout(name, [(f"{name[1:]}.padding", {"sticky": "nsew", "children": [
                 (f"{kind}.indicator", {"side": "left", "sticky": ""}), (f"{name[1:]}.label", {"side": "left", "sticky": "nsew"})]})])
@@ -358,7 +361,7 @@ class Skin:
         row = max(px(32), self._line + px(12))
         style.layout("Treeview", [("Treeview.treearea", {"sticky": "nsew"})])
         style.configure("Treeview", background=p["surface"], fieldbackground=p["surface"], foreground=p["text"], rowheight=row, borderwidth=0)
-        chosen, on_chosen = (p["accent"], p["accent_text"]) if self.classic else (p["accent_soft"], p["text"])  # as the drawn lists do
+        chosen, on_chosen = (p["accent"], p["accent_text"]) if self.classic or self.theme.shape.contrast else (p["accent_soft"], p["text"])  # as the drawn lists do
         if self.theme.shape.chosen is not None:
             chosen, on_chosen = self.role("chosen", chosen), p["text"]
         style.map("Treeview", background=[("selected", chosen)], foreground=[("disabled", p["text_disabled"]), ("selected", on_chosen)])

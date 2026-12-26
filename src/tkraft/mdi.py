@@ -120,7 +120,9 @@ def _draw_button(control: press.Pressable, part: str, spot: Box, palette: dict[s
     elif hot:
         back = palette["danger"] if part == "close" else look.blend(control, back, palette["text"], 0.18 if held else 0.09)
         control.round_rect(left, top, right, bottom, control.px(6), fill=back, tags="button")
-        ink = press.on_colour(control, back, palette) if part == "close" else palette["text"]
+        # an ink that is not one of the text colours is that of a title filled with the accent (high contrast): it stays
+        quiet = ink in (palette["text"], palette["text_muted"])
+        ink = press.on_colour(control, back, palette) if part == "close" else palette["text"] if quiet else ink
     reach = control.px(4)
     west, north, east, south = middle_x - reach, middle_y - reach, middle_x + reach + 1, middle_y + reach + 1
 
@@ -289,8 +291,11 @@ class _Title(press.Pressable):
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
         child, active, strip = self.child, self.child is self.area.active, self.child.state == "minimised"
+        solid = active and look.solid(self) and not self.classic
         if self.classic:
             fill, ink = overlay.title_colours(self, palette, active)
+        elif solid:
+            fill, ink = look.chosen(self, palette)
         else:
             fill, ink = (palette["accent_soft"], palette["text"]) if active else (palette["surface_alt"], palette["text_muted"])
         if not self.enabled:
@@ -323,7 +328,10 @@ class _Title(press.Pressable):
         self._cut = shown != self.text
         self.create_text(left, height / 2, text=shown, font=font, fill=ink, anchor="w", tags="title")
         if self.area._by_keys(child):
-            self.round_rect(0, 0, width, height, 0, outline=look.style_colour(self, "focus", palette["accent"]), width=self.px(2), tags="ring")
+            thick = look.focus_width(self)
+            self.round_rect(0, 0, width, height, 0, outline=look.style_colour(self, "focus", palette["accent"]), width=thick, tags="ring")
+            if solid:  # the ring does not show on the accent colour: a line inside it
+                self.round_rect(thick, thick, width - thick, height - thick, 0, outline=palette["accent_text"], width=self.px(1), tags="ring")
 
 
 class MdiButtons(press.Pressable):

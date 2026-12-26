@@ -248,7 +248,7 @@ class Slider(_Number):
             passed = (at <= along) if flat else (at >= along)
             colour = accent if passed else look.blend(self, palette["border"], palette["text_muted"], 0.4 if self.enabled else 0.0)
             self.create_rectangle(*box, fill=colour, width=0)
-        draw_track(self, start, end, cross, self.orient, look.blend(self, palette["border"], palette["surface_alt"], 0.3))
+        draw_track(self, start, end, cross, self.orient, look.faint(self, palette, look.blend(self, palette["border"], palette["surface_alt"], 0.3)))
         draw_track(self, start, along, cross, self.orient, accent, part=True)
         x, y = (along, cross) if flat else (cross, along)
         draw_handle(self, x, y, accent, palette, focused=self._focused, held=self.held != "")

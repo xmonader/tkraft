@@ -1155,6 +1155,10 @@ class DataLink:
         if self._invalid is not None or self._kind == "label":
             return
         widget = self.widget
+        background, border = INVALID_BACKGROUND, INVALID_BORDER
+        if paint.shape_of(widget).contrast:  # the pink would hide the white text of a dark ground: the line says it
+            palette = look.colours(widget)
+            background, border = palette["surface"], palette["danger"]
         try:
             flag = getattr(type(widget), "invalid", None)
             if self._kind == "value" and getattr(flag, "fset", None) is not None:
@@ -1165,8 +1169,8 @@ class DataLink:
                 name = "TkradInvalid." + base
                 style = ttk.Style(widget)
                 style.configure(
-                    name, fieldbackground=INVALID_BACKGROUND, background=INVALID_BACKGROUND,
-                    bordercolor=INVALID_BORDER, lightcolor=INVALID_BORDER, darkcolor=INVALID_BORDER,
+                    name, fieldbackground=background, background=background,
+                    bordercolor=border, lightcolor=border, darkcolor=border,
                 )
                 self._invalid = ("style", widget.cget("style"))
                 widget.configure(style=name)
@@ -1177,8 +1181,8 @@ class DataLink:
                 }
                 self._invalid = ("options", saved)
                 widget.configure(
-                    background=INVALID_BACKGROUND, highlightbackground=INVALID_BORDER,
-                    highlightcolor=INVALID_BORDER, highlightthickness=2,
+                    background=background, highlightbackground=border,
+                    highlightcolor=border, highlightthickness=2,
                 )
             if focus:
                 getattr(widget, "entry", widget).focus_set()

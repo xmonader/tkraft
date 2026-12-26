@@ -2,9 +2,11 @@
 guide = """
 Use `theme.attach` once, when the application starts, to give it a look: light or dark colours, the fonts, the spacing and the scale for the display. It works on the window you give. Every window of the same application shares that one theme, and a later call with another window returns the same theme and ignores its `config`.
 
-The `config` dict has these keys. `mode` is `light`, `dark` or `system`, which follows the desktop and is the default. `style` is `modern`, or `win95` and `beos`, which have one look and one appearance each. `colors` maps a token name to `{"light": ..., "dark": ...}`; a token with one colour uses it in both appearances, and a new name adds a token. `fonts` changes the font of `body`, `heading`, `caption` or `mono`, and `spacing` changes `xs`, `sm`, `md`, `lg` or `xl` in pixels. `dpi` set to `False` ignores the scale of the display.
+The `config` dict has these keys. `mode` is `light`, `dark` or `system`, which follows the desktop and is the default. `contrast` is `normal`, the default, or `high`. `style` is `modern`, or `win95` and `beos`, which have one look and one appearance each. `colors` maps a token name to `{"light": ..., "dark": ...}`; a token with one colour uses it in both appearances, and a new name adds a token. `fonts` changes the font of `body`, `heading`, `caption` or `mono`, and `spacing` changes `xs`, `sm`, `md`, `lg` or `xl` in pixels. `dpi` set to `False` ignores the scale of the display.
 
 Read a colour with `colour("accent")`, a font with `font("heading")` and a spacing with `space("md")`. Switch the look with `set_mode("dark")` or `toggle()`, and call `on_change(callback)` to repaint what the theme does not reach, such as a plain Tk label. The callback gets `"light"` or `"dark"`.
+
+For more contrast call `set_contrast("high")`; `contrast` says what is chosen. `mode` keeps its meaning and picks the light or the dark ground. In high contrast your `accent`, `danger`, `success` and `warning` colours are darkened or lightened until they read at 7 to 1, your other overrides of built-in tokens are not used, and tokens of your own stay as they are. A colour of yours that cannot be read raises `ThemeError` from the call that needs it, and the theme stays as it was.
 
 Surprises: an unknown token name raises `ThemeError`, which is a `ValueError`. In `system` mode the theme checks the desktop every few seconds, so the look follows a change made there. In `win95` and `beos` the mode has no effect.
 """

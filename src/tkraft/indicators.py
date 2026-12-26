@@ -53,6 +53,12 @@ def status_colour(widget: tk.Misc, palette: dict[str, str], name: str) -> str:
     return palette.get(name, name)
 
 
+def _track(widget: tk.Misc, palette: dict[str, str], filled: str) -> str:
+    """The empty part of a ring. In high contrast it stands apart from the page and from the ``filled`` part."""
+    track = look.faint(widget, palette, palette["surface_alt"])
+    return look.legible(widget, track, [filled], 3.0) if filled else track
+
+
 class RadialGauge(ctl.Control):
     """A half-circle dial. The arc turns amber at ``warn_at`` and red at ``danger_at``. ``value`` is clamped to the range."""
 
@@ -109,7 +115,7 @@ class RadialGauge(ctl.Control):
         fraction = (self._value - self.minimum) / (self.maximum - self.minimum)
         inset = math.degrees(thick / size)  # the round ends stay above the base line
         begin, sweep = -90 + inset, 180 - 2 * inset
-        self.stamp(paint.ring(self, round(size), thick, begin, sweep * fraction, colour if fraction else "", palette["surface_alt"], begin, sweep), cx, self.px(2), "n")
+        self.stamp(paint.ring(self, round(size), thick, begin, sweep * fraction, colour if fraction else "", _track(self, palette, colour), begin, sweep), cx, self.px(2), "n")
         shown = f"{self._value:g}{self.unit}"
         self.create_text(cx, cy + self.px(2), text=ctl.fit_text(font, shown, int(size * 0.62)), font=font, fill=self.ink(palette), anchor="s")
         if self.label:
@@ -224,7 +230,7 @@ class SevenSegment(ctl.Control):
         digit_w = min(cell_w * 0.78, cell_h * 0.6)
         thick = max(2.0, digit_w / 6)
         lit = status_colour(self, palette, self.colour) if self.enabled else palette["text_disabled"]
-        ghost = look.blend(self, back, palette["border"], 0.45)
+        ghost = look.blend(self, back, palette["border"], 0.15 if paint.shape_of(self).contrast else 0.45)  # a lit part must stand out
         dark: list[Any] = []
         bright: list[Any] = []
         for index, (char, dot) in enumerate(self._cells()):
@@ -313,6 +319,8 @@ class Avatar(ctl.Control):
             self.stamp(paint.outside_disc(self, size, self.backdrop()), left, top)
             return
         fill = self._background(palette) if self.enabled else palette["surface_alt"]
+        if self.enabled:
+            fill = look.legible(self, fill, ["#ffffff"])  # in high contrast the colour is darkened under the white letters
         self.disc(width / 2, height / 2, size / 2, fill=fill)
         font = self.font(max(0.6, size / (self.px(16) * 2.4)), "bold")
         text = initials(self.person)
@@ -409,7 +417,7 @@ class Badge(ctl.Control):
         pill_w = min(width - self.px(2), max(pill_h, font.measure(text) + self.px(12)))
         left, top = (width - pill_w) / 2, (height - pill_h) / 2
         self.round_rect(left, top, left + pill_w, top + pill_h, pill_h / 2, fill=colour)
-        self.create_text(width / 2, height / 2, text=ctl.fit_text(font, text, int(pill_w - self.px(4))), font=font, fill="#ffffff" if self.enabled else palette["surface"])
+        self.create_text(width / 2, height / 2, text=ctl.fit_text(font, text, int(pill_w - self.px(4))), font=font, fill=(palette["accent_text"] if paint.shape_of(self).contrast else "#ffffff") if self.enabled else palette["surface"])
 
 
 class BusySpinner(ctl.Control):
@@ -492,5 +500,5 @@ class BusySpinner(ctl.Control):
             return
         thick = max(self.px(3), size // 9)
         colour = self.ink(palette, "accent") if self._active else ""
-        track = palette["surface_alt"] if self.enabled else palette["border"]
+        track = _track(self, palette, colour) if self.enabled else palette["border"]
         self.stamp(paint.ring(self, size, thick, self._angle, 90, colour, track), width / 2, height / 2, "center")

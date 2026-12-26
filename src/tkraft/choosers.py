@@ -660,7 +660,7 @@ class _FamilyList(_Choices):
             y = (row - self._top) * high
             fill = palette["accent_soft"] if row in self._chosen_rows else palette["hover"] if row == self._hot else ""
             ink = self.ink(palette)
-            if self.classic:  # the chosen family in the selection colour; the pointer lights only what the desktop lit
+            if look.solid(self):  # the chosen family in the selection colour; the pointer lights only what the desktop lit
                 fill = "" if fill == palette["hover"] == palette["window"] else fill
                 if self._lit(row):
                     fill, ink = overlay.chosen(self, palette)
@@ -678,7 +678,7 @@ class _FamilyList(_Choices):
 
     def _lit(self, row: int) -> bool:
         """Whether the row is drawn in the selection colour of a classic style."""
-        return self.classic and self.enabled and row in self._chosen_rows
+        return look.solid(self) and self.enabled and row in self._chosen_rows
 
     def _sample(self, row: int, face: tkfont.Font, palette: dict[str, str]) -> None:
         self.create_text(self.winfo_width() - self.px(10), (row - self._top + 0.5) * self.row_height, text="Aa", anchor="e", font=face,

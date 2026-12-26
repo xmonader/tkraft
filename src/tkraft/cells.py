@@ -503,6 +503,8 @@ class CellEditor:
         font = look.font(self.tree)
         self._bubble = paint.box(self.tree, font.measure(message) + look.px(self.tree, 20), font.metrics("linespace") + look.px(self.tree, 10),
                                  look.px(self.tree, 6), self.palette["danger"])
+        if paint.shape_of(self.tree).contrast:  # the danger colour of a dark ground is pale: white would not read on it
+            self._message.configure(foreground=self.palette["accent_text"])
         self._message.configure(text=message, image=self._bubble, background=self.palette["surface"])
         self._place_message()
         return False
