@@ -17,6 +17,7 @@ from typing import Any
 
 from . import ctl as ctl
 from . import fieldbox as fieldbox
+from . import look as look
 from .pickers import _Limited
 
 LONGEST = datetime.timedelta(days=99999)  # a longer length of time is a typing mistake, not a duration
@@ -27,6 +28,8 @@ _UNIT = r"(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])"
 _PART = re.compile(rf"\s*(\d+(?:[.,]\d+)?)\s*({_UNIT})")
 _CLOCK = re.compile(r"\s*(\d+):([0-5]?\d)(?::([0-5]?\d))?")
 _BARE = re.compile(r"\s*(\d+(?:[.,]\d+)?)")
+_WRITTEN = re.compile(rf"(\d+(?:[.,]\d+)?)(\s*{_UNIT})?")  # a number and, when it has one, its unit
+_SMALLER = {"d": "h", "h": "m", "m": "s", "s": "s"}
 _PYTHON = re.compile(r"(-?\d+) days?, (\d+):([0-5]\d):([0-5]\d)(?:\.\d+)?")  # str() of a timedelta of a day or more
 
 
@@ -57,6 +60,23 @@ def _seconds_of(text: str) -> Decimal | None:
         if rank:  # "1h30": the number takes the next smaller unit
             return total + _number(bare[1]) * _SECONDS[units[rank - 1]]
     return None
+
+
+def _numbers_of(text: str) -> list[tuple[int, str]]:
+    """Where each number of a duration ends, its unit included, and which unit it counts: ``d``, ``h``, ``m`` or ``s``."""
+    written = text.lower()
+    found: list[tuple[int, str]] = []
+    for number in _WRITTEN.finditer(written):
+        if number[2]:
+            unit = number[2].strip()[0]
+        elif written[: number.start()].rstrip().endswith(":"):
+            unit = _SMALLER[found[-1][1]] if found else "m"
+        elif written[number.end() :].lstrip().startswith(":"):
+            unit = "h"
+        else:  # "1h30" takes the next smaller unit; a number alone is minutes
+            unit = _SMALLER[found[-1][1]] if found else "m"
+        found.append((number.end(), unit))
+    return found
 
 
 def parse_duration(text: str) -> datetime.timedelta:
@@ -168,17 +188,20 @@ class DurationField(_Limited):
             return str(error)
 
     # -- stepping
-    def _spans(self) -> list[tuple[int, int]]:
-        """Where the days, hours, minutes and seconds stand in the text."""
-        return [found.span() for found in re.finditer(r"\d+", self._text.get())]
-
     def _part(self) -> int:
+        """The part of the full form that counts what the caret stands on, in the text as it is now."""
+        numbers = _numbers_of(self._text.get())
+        if not numbers:
+            return 0
         caret = self.entry.index("insert")
-        spans = self._spans()
-        return next((index for index, (_start, end) in enumerate(spans) if caret <= end), max(0, len(spans) - 1))
+        unit = next((unit for end, unit in numbers if caret <= end), numbers[-1][1])
+        shown = ["d", "h", "m", "s"][0 if self.days else 1 : 4 if self.seconds else 3]
+        if unit not in shown:  # without days the hours hold them, without seconds the minutes are the smallest
+            unit = "h" if unit == "d" else "m"
+        return shown.index(unit)
 
     def _select_part(self, part: int) -> None:
-        spans = self._spans()
+        spans = [found.span() for found in re.finditer(r"\d+", self._text.get())]
         if spans:
             start, end = spans[min(part, len(spans) - 1)]
             self.entry.selection_range(start, end)
@@ -187,8 +210,10 @@ class DurationField(_Limited):
     def _move(self, direction: int) -> str:
         if self.state != "normal":
             return "break"
-        part = self._part()
+        part = self._part()  # before the text is put in its full form
         if not self._commit(True) and self._text.get().strip():
+            return "break"
+        if not look.alive(self):  # on_change destroyed the field
             return "break"
         if self._value is None:
             value = _ZERO if not self._limit_problem(_ZERO) else self._min if self._min is not None else self._max
@@ -199,7 +224,8 @@ class DurationField(_Limited):
             value = self._value + datetime.timedelta(seconds=direction * units[min(part, len(units) - 1)])
         if value is not None and abs(value) <= LONGEST and not self._limit_problem(value):
             self._set(value)
-        self._select_part(part)
+        if look.alive(self):
+            self._select_part(part)
         return "break"
 
     def _wheel(self, event: tk.Event) -> str | None:

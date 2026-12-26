@@ -13,10 +13,11 @@ character literal. Everything else is a literal that is added as the user types 
 
 from __future__ import annotations
 
+import re
 import sys
 import tkinter as tk
-from collections.abc import Callable
-from decimal import Decimal
+from collections.abc import Callable, Mapping
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any
 
 from . import look as look
@@ -408,6 +409,162 @@ CURRENCY_SYMBOL = "$"
 _ALLOWED_TYPING = set("0123456789.,- \u00a0'_")
 
 
+BASES = {2: ("0b", "01", "b"), 10: ("", "0-9", ""), 16: ("0x", "0-9a-f", "x")}  # prefix, digits, letters to type
+MAX_EXPRESSION = 200  # characters
+MAX_NESTING = 30
+MAX_POWER = 100
+_OPERATOR_CHARACTERS = "+-*/^()\u00d7\u00f7\u2212"
+_SPACING = re.compile(r"[\s\u00a0'_$\u20ac\u00a3\u00a5%]")  # what ``value.parse_number`` ignores as well
+_UNIT_NAME = re.compile(r"[^\d\s+\-*/^().,'_$%\u00d7\u00f7\u2212\u20ac\u00a3\u00a5][^\s+\-*/^().,'_$%\u00d7\u00f7\u2212\u20ac\u00a3\u00a5]*")
+
+
+class _CalculationError(ValueError):
+    """Why a calculation has no result, in words for the user."""
+
+
+class _Calculation:
+    """Works out a text such as ``2 cm + 5 mm`` or ``(FF+1)*2`` with a small parser; nothing is evaluated as code.
+
+    Every step is a pair of a number and whether it is a measure. A measure is held in the base unit, and a number
+    without a unit that is added to one is read in the unit that the field shows."""
+
+    def __init__(self, text: str, number: Callable[[str], Decimal], units: dict[str, Decimal], shown: Decimal,
+                 base: int, operators: bool) -> None:
+        if len(text) > MAX_EXPRESSION:
+            raise _CalculationError("The text is too long.")
+        prefix, digits, _letters = BASES[base]
+        value = rf"(?:{prefix})?[{digits}]+" if prefix else r"\d[\d.,]*|[.,]\d+"
+        names = "|".join(re.escape(name) for name in sorted(units, key=len, reverse=True))
+        symbols = r"\*\*|[+\-*/^()\u00d7\u00f7\u2212]"
+        kinds = f"(?P<number>(?i:{value}))|(?P<symbol>{symbols})" + (f"|(?P<unit>{names})" if names else "")
+        cleaned = _SPACING.sub("", text)
+        self.tokens: list[tuple[str, str]] = []
+        at = 0
+        while at < len(cleaned):
+            found = re.compile(kinds).match(cleaned, at)
+            if found is None:
+                raise _CalculationError(NOT_A_NUMBER_MESSAGE)
+            self.tokens.append((str(found.lastgroup), found[0]))
+            at = found.end()
+        self.number, self.units, self.shown, self.operators = number, units, shown, operators
+        self.at = self.depth = 0
+        self.limit = Decimal(10) ** values.MAX_DIGITS
+
+    def result(self) -> Decimal:
+        """The number in the unit that the field shows."""
+        with localcontext(values.NUMBER_CONTEXT):
+            try:
+                number, measure = self._sum() if self.operators else self._factor()
+                if self.at < len(self.tokens):
+                    raise _CalculationError(NOT_A_NUMBER_MESSAGE)
+                return number / self.shown if measure else number
+            except ArithmeticError:  # what Decimal cannot do, such as zero to the power of zero
+                raise _CalculationError(NOT_A_NUMBER_MESSAGE) from None
+
+    def _take(self, *symbols: str) -> str:
+        if self.at < len(self.tokens) and self.tokens[self.at][0] == "symbol" and self.tokens[self.at][1] in symbols:
+            self.at += 1
+            return self.tokens[self.at - 1][1]
+        return ""
+
+    def _bounded(self, number: Decimal) -> Decimal:
+        if abs(number) >= self.limit:
+            raise _CalculationError("The result is too large.")
+        return number
+
+    def _sum(self) -> tuple[Decimal, bool]:
+        number, measure = self._product()
+        while sign := self._take("+", "-", "\u2212"):
+            other, other_measure = self._product()
+            if measure != other_measure:
+                number, other = (number, other * self.shown) if measure else (number * self.shown, other)
+                measure = True
+            number = self._bounded(number + other if sign == "+" else number - other)
+        return number, measure
+
+    def _product(self) -> tuple[Decimal, bool]:
+        number, measure = self._factor()
+        while sign := self._take("*", "/", "\u00d7", "\u00f7"):
+            other, other_measure = self._factor()
+            if sign in ("*", "\u00d7"):
+                if measure and other_measure:
+                    raise _CalculationError("Two measures cannot be multiplied.")
+                number, measure = number * other, measure or other_measure
+            else:
+                if not other:
+                    raise _CalculationError("Cannot divide by zero.")
+                if other_measure and not measure:
+                    raise _CalculationError("A number cannot be divided by a measure.")
+                number, measure = number / other, measure and not other_measure
+            number = self._bounded(number)
+        return number, measure
+
+    def _factor(self) -> tuple[Decimal, bool]:
+        self.depth += 1
+        if self.depth > MAX_NESTING:
+            raise _CalculationError("The calculation is nested too deeply.")
+        sign = self._take("+", "-", "\u2212")
+        if sign:
+            number, measure = self._factor()
+            found = (number if sign == "+" else -number), measure
+        else:
+            found = self._power()
+        self.depth -= 1
+        return found
+
+    def _power(self) -> tuple[Decimal, bool]:
+        number, measure = self._atom()
+        if not (self.operators and self._take("^", "**")):
+            return number, measure
+        power, power_measure = self._factor()
+        if measure or power_measure:
+            raise _CalculationError("A measure cannot be used in a power.")
+        if abs(power) > MAX_POWER:
+            raise _CalculationError("The power is too large.")
+        if power != power.to_integral_value():
+            raise _CalculationError("A power must be a whole number.")
+        if not number and power < 0:
+            raise _CalculationError("Cannot divide by zero.")
+        return self._bounded(number ** int(power)), False
+
+    def _atom(self) -> tuple[Decimal, bool]:
+        if self.operators and self._take("("):
+            number, measure = self._sum()
+            if not self._take(")"):
+                raise _CalculationError(NOT_A_NUMBER_MESSAGE)
+        elif self.at < len(self.tokens) and self.tokens[self.at][0] == "number":
+            number, measure = self._bounded(self.number(self.tokens[self.at][1])), False
+            self.at += 1
+        else:
+            raise _CalculationError(NOT_A_NUMBER_MESSAGE)
+        if self.at < len(self.tokens) and self.tokens[self.at][0] == "unit":
+            if measure:
+                raise _CalculationError(NOT_A_NUMBER_MESSAGE)
+            number, measure = self._bounded(number * self.units[self.tokens[self.at][1]]), True
+            self.at += 1
+        return number, measure
+
+
+def _unit_factors(units: Any) -> dict[str, Decimal]:
+    """The units of a field with their factors, checked."""
+    if not isinstance(units, Mapping) or not units:
+        raise ValueError(f"units must be names with their factors, such as {{'mm': 1, 'cm': 10}}, not {units!r}")
+    found: dict[str, Decimal] = {}
+    for name, factor in units.items():
+        if not isinstance(name, str) or not _UNIT_NAME.fullmatch(name):
+            raise ValueError(f"units: {name!r} cannot be a unit name; it starts with no digit and has no space or operator")
+        try:
+            number = Decimal(str(factor))
+        except InvalidOperation:
+            number = Decimal(0)
+        if isinstance(factor, bool) or not number.is_finite() or number <= 0:
+            raise ValueError(f"units: the factor of {name!r} must be a number above 0, not {factor!r}")
+        found[name] = number
+    if 1 not in found.values():
+        raise ValueError(f"units needs a base unit with the factor 1, not {units!r}")
+    return found
+
+
 class NumberBehaviour:
     """Turns an Entry into a number field.
 
@@ -416,6 +573,12 @@ class NumberBehaviour:
     with fixed decimals (and a currency sign or grouping when asked); when it gains focus the plain
     number is shown and selected. Pasted text is cleaned (``$1,234.50`` becomes ``1234.50``) and refused
     when the result is not a number.
+
+    Three extras are off by default. ``arithmetic`` accepts a calculation such as ``12*3+4`` and shows its result on
+    Enter or when the field is left. ``base`` 16 or 2 shows and reads whole numbers in that base. ``units`` gives names
+    with factors, such as ``{"mm": 1, "cm": 10}``: the field shows ``unit``, the user may type another one, and the
+    value and the limits are in the base unit (the factor 1). In a field with any of the three, a single point is the
+    decimal mark ("1.125" is not 1125, whatever ``decimals`` is); a plain field may read it as thousands.
     """
 
     def __init__(
@@ -427,6 +590,10 @@ class NumberBehaviour:
         decimals: int | None = None,
         thousands: bool = False,
         symbol: str = CURRENCY_SYMBOL,
+        arithmetic: bool = False,
+        base: int = 10,
+        units: Mapping[str, Any] | None = None,
+        unit: str = "",
     ) -> None:
         if mode not in MODES:
             raise ValueError(f"A number field is one of {', '.join(MODES)}, not {mode!r}")
@@ -442,6 +609,35 @@ class NumberBehaviour:
         self.minimum, self.maximum = minimum, maximum
         self.thousands = thousands or mode == "currency"
         self.symbol = symbol if mode == "currency" else ""
+        self.arithmetic = bool(arithmetic)
+        if base not in BASES:
+            raise ValueError(f"base must be 2, 10 or 16, not {base!r}")
+        if base != 10 and mode != "integer":
+            raise ValueError(f"base {base} needs an integer field, not mode {mode!r}")
+        if base != 10 and (thousands or units is not None):
+            raise ValueError(f"base {base} does not go with {'thousands' if thousands else 'units'}")
+        self.base = base
+        self.units: dict[str, Decimal] = {}
+        self.unit, self.factor = "", Decimal(1)
+        if units is not None:
+            if mode not in ("integer", "decimal"):
+                raise ValueError(f"units do not go with mode {mode!r}")
+            self.units = _unit_factors(units)
+            self.unit = unit or next(name for name, factor in self.units.items() if factor == 1)
+            if self.unit not in self.units:
+                raise ValueError(f"unit must be one of {', '.join(self.units)}, not {unit!r}")
+            self.factor = self.units[self.unit]
+            if mode == "integer" and self.factor != self.factor.to_integral_value():
+                raise ValueError(f"An integer field cannot show the unit {self.unit!r}, whose factor is {self.factor}")
+        elif unit:
+            raise ValueError(f"unit {unit!r} needs units")
+        self.extended = self.arithmetic or base != 10 or bool(self.units)
+        letters = BASES[base][2] + ("abcdef" if base == 16 else "")
+        self._typable = _ALLOWED_TYPING | set("".join(self.units)) | set(letters + letters.upper())
+        if base == 2:
+            self._typable -= set("23456789")
+        if self.arithmetic:
+            self._typable |= set(_OPERATOR_CHARACTERS)
         self._busy = False
         self.focused = False
         _text_variable(entry)
@@ -450,14 +646,34 @@ class NumberBehaviour:
         entry.bind("<FocusIn>", self._focus_in, add="+")
         entry.bind("<FocusOut>", self._focus_out, add="+")
         entry.bind("<<Paste>>", self._paste)
+        if self.extended:
+            for key in ("<Return>", "<KP_Enter>"):
+                entry.bind(key, self._work_out, add="+")
         entry.tkrad_problem = self.problem  # type: ignore[attr-defined]
 
     # -- the value -----------------------------------------------------------------------
 
+    def _parse(self, text: str) -> Decimal | None:
+        """The number that ``text`` stands for, in the unit the field shows; None for an empty text, ValueError else."""
+        if not self.extended:
+            return values.parse_number(text, self.decimals)
+        if not text.strip():
+            return None
+        return _Calculation(text, self._read_digits, self.units, self.factor, self.base, self.arithmetic).result()
+
+    def _read_digits(self, token: str) -> Decimal:
+        if self.base != 10:
+            return Decimal(int(token, self.base))
+        # In a calculation or a measure a single point is the decimal mark: "1.125*8" must not be read as 1125 times 8.
+        single_point = token.count(".") == 1 and "," not in token
+        number = values.parse_number(token, None if single_point else self.decimals)
+        assert number is not None  # a token has at least one digit
+        return number
+
     def number(self) -> Decimal | None:
-        """The number in the text, or None when the field is empty or does not hold a number."""
+        """The number in the text (in the unit shown), or None when the field is empty or does not hold a number."""
         try:
-            return values.parse_number(_get(self.entry), self.decimals)
+            return self._parse(_get(self.entry))
         except ValueError:
             return None
 
@@ -467,12 +683,19 @@ class NumberBehaviour:
         if number is None:
             return None
         rounded = values.round_number(number, self.decimals)
+        if self.factor != 1:
+            with localcontext(values.NUMBER_CONTEXT):
+                rounded *= self.factor
         return int(rounded) if self.mode == "integer" else rounded
 
     def display(self, number: Decimal | None) -> str:
         if number is None:
             return ""
+        if self.base != 10:
+            return self._in_base(number)
         text = values.format_number(number, self.decimals, self.thousands)
+        if self.unit:
+            return f"{text} {self.unit}"
         if self.mode == "percent":
             return f"{text}%"
         if self.symbol:
@@ -480,17 +703,29 @@ class NumberBehaviour:
         return text
 
     def plain(self, number: Decimal | None) -> str:
-        return "" if number is None else values.format_number(number, self.decimals)
+        if number is None:
+            return ""
+        return self._in_base(number) if self.base != 10 else values.format_number(number, self.decimals)
+
+    def _in_base(self, number: Decimal) -> str:
+        whole = int(values.round_number(number, 0))
+        digits = format(abs(whole), "X" if self.base == 16 else "b")
+        return f"{'-' if whole < 0 else ''}{BASES[self.base][0]}{digits}"
 
     def set(self, value: Any) -> None:
-        """Show a number (or text a person could have typed, or None to empty the field)."""
+        """Show a number in the base unit (or text a person could have typed, or None to empty the field)."""
         if value is None or value == "":
             number = None
         elif isinstance(value, bool):
             raise ValueError("a yes or no is not a number")
         elif isinstance(value, str):
-            number = values.parse_number(value, self.decimals)
+            number = self._parse(value)
+            if number is not None:
+                number = values.round_number(number, self.decimals)
         else:
+            if self.factor != 1:
+                with localcontext(values.NUMBER_CONTEXT):
+                    value = Decimal(str(value)) / self.factor
             number = values.round_number(value, self.decimals)
         self._busy = True
         try:
@@ -504,11 +739,16 @@ class NumberBehaviour:
         if not text.strip():
             return ""
         try:
-            number = values.parse_number(text, self.decimals)
+            number = self._parse(text)
+        except _CalculationError as error:
+            return str(error)
         except ValueError:
             return NOT_A_NUMBER_MESSAGE
         if number is None:
             return ""
+        if self.factor != 1:
+            with localcontext(values.NUMBER_CONTEXT):
+                number *= self.factor
         if self.minimum is not None and number < self.minimum:
             return self._range_message()
         if self.maximum is not None and number > self.maximum:
@@ -517,6 +757,9 @@ class NumberBehaviour:
 
     def _range_message(self) -> str:
         def shown(limit: Decimal) -> str:
+            if self.units or self.base != 10:
+                with localcontext(values.NUMBER_CONTEXT):
+                    return self.display(limit / self.factor)
             return values.format_number(limit, self.decimals)
 
         if self.minimum is not None and self.maximum is not None:
@@ -530,8 +773,10 @@ class NumberBehaviour:
     def _allow(self, proposed: str, inserted: str, action: str) -> bool:
         if self._busy or action != "1":  # programmatic changes and deletions are always fine
             return True
-        if not all(character in _ALLOWED_TYPING for character in inserted):
+        if not all(character in self._typable for character in inserted):
             return False
+        if self.arithmetic:
+            return True
         return proposed.count("-") <= 1 and ("-" not in proposed or proposed.startswith("-"))
 
     def _paste(self, _event: object = None) -> str:
@@ -542,6 +787,8 @@ class NumberBehaviour:
             clip = entry.clipboard_get()
         except tk.TclError:
             return "break"
+        if self.extended:
+            return self._paste_text(" ".join(str(clip).split()))
         try:
             number = values.parse_number(clip, self.decimals)
         except ValueError:
@@ -562,15 +809,52 @@ class NumberBehaviour:
         self._busy = True
         try:
             _set(entry, merged)
-            entry.icursor(first + len(pasted))
-            entry.selection_clear()
+            if look.alive(entry):  # a handler of the program may have destroyed it
+                entry.icursor(first + len(pasted))
+                entry.selection_clear()
         finally:
             self._busy = False
         return "break"
 
+    def _paste_text(self, pasted: str) -> str:
+        """Paste a calculation, a number in another base or a measure as it is, when the result can be read."""
+        entry = self.entry
+        try:
+            first, last = int(entry.index("sel.first")), int(entry.index("sel.last"))
+        except tk.TclError:
+            first = last = int(entry.index("insert"))
+        text = _get(entry)
+        merged = text[:first] + pasted + text[last:]
+        if not pasted or not all(character in self._typable for character in pasted) or not self._plausible(merged):
+            entry.bell()
+            return "break"
+        self._busy = True
+        try:
+            _set(entry, merged)
+            if look.alive(entry):  # a handler of the program may have destroyed it
+                entry.icursor(first + len(pasted))
+                entry.selection_clear()
+        finally:
+            self._busy = False
+        return "break"
+
+    def _work_out(self, _event: object = None) -> None:
+        """Enter: show what the text comes to. The key goes on, to a default button for one."""
+        number = self.number()
+        if number is None or str(self.entry.cget("state")) in {"readonly", "disabled"}:
+            return
+        self._busy = True
+        try:
+            _set(self.entry, self.plain(number))
+            if look.alive(self.entry):  # on_change may have destroyed it
+                self.entry.selection_range(0, "end")
+                self.entry.icursor("end")
+        finally:
+            self._busy = False
+
     def _plausible(self, text: str) -> bool:
         try:
-            values.parse_number(text, self.decimals)
+            self._parse(text)
         except ValueError:
             return False
         return True
@@ -582,8 +866,9 @@ class NumberBehaviour:
             self._busy = True
             try:
                 _set(self.entry, self.plain(number))
-                self.entry.selection_range(0, "end")
-                self.entry.icursor("end")
+                if look.alive(self.entry):
+                    self.entry.selection_range(0, "end")
+                    self.entry.icursor("end")
             finally:
                 self._busy = False
 

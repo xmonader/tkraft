@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 import re
 import tkinter as tk
+from collections.abc import Mapping
 from decimal import Decimal
 from tkinter import colorchooser, filedialog, ttk
 from tkinter import font as tkfont
@@ -363,6 +364,10 @@ class NumberEntry(fieldbox.FieldBox):
         placeholder: str = "",
         justify: str = "right",
         state: str = "normal",
+        arithmetic: bool = False,
+        base: int = 10,
+        units: Mapping[str, Any] | None = None,
+        unit: str = "",
         **options: Any,
     ) -> None:
         super().__init__(master, state=state, **options)
@@ -371,6 +376,7 @@ class NumberEntry(fieldbox.FieldBox):
         self._behaviour = input.attach_number(
             self.entry, mode=mode, minimum=_decimal_or_none(minimum), maximum=_decimal_or_none(maximum),
             decimals=decimals, thousands=bool(thousands), symbol=symbol,
+            arithmetic=arithmetic, base=base, units=units, unit=unit,
         )
         self.tkrad_problem = self._behaviour.problem  # the validator asks the field
         self._behaviour.set(value if value != "" else None)

@@ -40,6 +40,14 @@ Use a number field for an amount, a count or a measure in a form. `value` is an 
 Typing accepts only the characters of a number. When the focus leaves the field, the number is shown with `decimals` places, with thousands separators and the `symbol` in `currency` mode. When the focus returns, the plain number is shown and selected. The typing rules are those of `input.attach_number`, which the field uses.
 
 Set `value` to show a number from code. Read `value` in `on_change` to get the number after each change.
+
+With `arithmetic=True` the user can type a calculation such as `12*3+4`, and the field shows 40 on Enter or when it is left. It knows `+`, `*`, `/`, `^`, the minus sign and brackets. Dividing by zero or a result of more than 40 digits leaves the text as it was, with a red outline. Brackets group, so `(5)` is 5 here and not the negative number it is without `arithmetic`.
+
+In a field with `arithmetic`, `units` or another `base`, a single point is the decimal mark: `1.125*8` is 9. A plain field may read a point before three digits as a thousands mark, so that `1.234` in an integer field is 1234.
+
+With `base=16` or `base=2` an integer field shows and reads hexadecimal (`0x1F`) or binary (`0b101`). The prefix can be left out while typing.
+
+With `units` the field shows one unit, and the user can type another: in a field that shows `mm`, `2 cm` becomes 20. `value`, `minimum` and `maximum` are in the base unit, the one with the factor 1. The value is as exact as `decimals` allows in the unit shown.
 """
 sample = """
 from tkraft.fields import NumberEntry
@@ -63,6 +71,10 @@ symbol = "The currency sign shown in `currency` mode. It is `$` by default."
 placeholder = "The grey hint shown while the field is empty. Empty for none."
 justify = "Where the number sits in the entry: `left`, `center` or `right`. The default is `right`."
 state = "`normal`, `readonly` or `disabled`."
+arithmetic = "`True` accepts a calculation such as `12*3+4` and works it out on Enter or when the field is left."
+base = "10, 16 or 2. Base 16 and 2 need `mode=\"integer\"` and go with neither `thousands` nor `units`, and other choices raise `ValueError`."
+units = "Unit names and their factors, such as `{\"mm\": 1, \"cm\": 10, \"m\": 1000}`. One factor must be 1. They go with `integer` and `decimal` mode only."
+unit = "The unit that the field shows, one of `units`. Empty shows the base unit."
 options = "Other settings of the field box, such as `width`, which counts characters."
 
 [ShortcutEntry]

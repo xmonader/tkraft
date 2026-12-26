@@ -223,10 +223,10 @@ def test_a_record_of_text_keeps_a_duration(screen: tk.Tk, tmp_path: Path) -> Non
     field = make(screen, negative=True)
     runtime.bind_field(field, source, "spent")
     assert field.value == D(minutes=90)
-    type_in(field, "2h")
+    type_in(field, "26h")
     source.next()  # moving to another record posts the edit
     connection = sqlite3.connect(path)
-    assert connection.execute("SELECT spent FROM work WHERE id=1").fetchone() == ("2:00:00",)
+    assert connection.execute("SELECT spent FROM work WHERE id=1").fetchone() == ("26:00:00",)
     connection.close()
     assert field.value == -D(hours=1)
 
@@ -238,3 +238,40 @@ def test_a_table_in_memory_keeps_a_duration(screen: tk.Tk) -> None:
     assert field.value == D(minutes=90)
     type_in(field, "26h")
     assert source.post() and source.field("spent") == "26:00:00"
+
+
+@pytest.mark.parametrize(("options", "typed", "caret", "text"), [
+    ({"days": True}, "5:30", "end", "0d 05:31:00"),
+    ({}, "45s", "end", "0:00:46"),
+    ({}, "90m", "end", "1:31:00"),
+    ({}, "90", "end", "1:31:00"),
+    ({}, "2h", "end", "3:00:00"),
+    ({"days": True}, "2h 5s", 1, "0d 03:00:05"),
+    ({"days": True}, "1d 4:30", 2, "2d 04:30:00"),
+    ({}, "2d", "end", "49:00:00"),
+    ({"seconds": False}, "45s", "end", "0:01"),
+    ({}, "1h30", "end", "1:31:00"),
+])
+def test_the_unit_under_the_caret_steps_in_text_as_it_was_typed(screen: tk.Tk, options: dict[str, object], typed: str,
+                                                              caret: int | str, text: str) -> None:
+    field = make(screen, **options)
+    field.entry.insert(0, typed)
+    field.entry.icursor(caret)
+    key(field.entry, "Up")
+    assert field.text == text
+
+
+def test_on_change_may_destroy_the_field_while_it_steps(screen: tk.Tk) -> None:
+    for typed in ("", "2h"):  # the step reports the change, or reading the typed text does
+        field = make(screen, value=D(hours=1))
+        told: list[object] = []
+        field.on_change = lambda value, field=field, told=told: (told.append(value), field.destroy())
+        if typed:
+            field.entry.delete(0, "end")
+            field.entry.insert(0, typed)
+        entry = field.entry
+        entry.focus_force()
+        entry.update()
+        entry.event_generate("<KeyPress>", keysym="Up")
+        screen.update()
+        assert not field.winfo_exists() and len(told) == 1

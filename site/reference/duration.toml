@@ -4,7 +4,7 @@ Use a duration field for a length of time, such as the time spent on a task or t
 
 The user can type `1:30` (hours and minutes), `1:30:15`, `90m`, `1h 30m`, `1h30`, `1.5h`, `45s` or `2d 04:30`. A number alone is minutes. The text is read on Enter and when the field is left. Text that cannot be read, or a length outside the limits, shows a red outline, and `error` says why. Escape puts the last good value back.
 
-Up and Down change the part the cursor is in (days, hours, minutes or seconds) and carry into the next one. PageUp and PageDown change it by ten. The wheel changes it by one while the field has the focus.
+Up and Down change the part the cursor is in (days, hours, minutes or seconds) and carry into the next one. In text that was typed, such as `45s`, the part is the unit the cursor stands on. PageUp and PageDown change it by ten. The wheel changes it by one while the field has the focus.
 
 Bound to an attribute that holds a `timedelta`, the field keeps it a `timedelta`. Bound to a database or table field of text, it stores text such as `26:00:00`.
 """

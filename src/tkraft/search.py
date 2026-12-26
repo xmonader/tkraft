@@ -6,7 +6,8 @@
 
 SearchBox searches when Enter is pressed (``search_on="enter"``) or ``delay`` milliseconds after the user
 stops typing (``search_on="change"``); the clear button and Escape empty the box and search for "" at once.
-(A ``debounce`` event option on the ``on_search`` handler works as well.)
+(A ``debounce`` event option on the ``on_search`` handler works as well.) With ``max_recent`` above 0 it also
+remembers searches: Down or a click on the magnifier lists them, and ``recent`` reads and sets the list.
 
 TagInput turns text into a chip on Enter or a comma and removes the last chip on Backspace in an empty box;
 the cross on a chip removes that chip. Suggestions are offered while the user types.
@@ -21,6 +22,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from . import ctl as ctl
+from . import fieldbox as fieldbox
 from . import icons as icons
 from . import look as look
 from . import paint as paint
@@ -28,6 +30,9 @@ from . import paint as paint
 SEARCH_MODES = ("enter", "change")
 MAX_TAG = 100
 MAX_DELAY = 10000
+MAX_RECENT = 100
+RECENT_ROWS = 9  # in view at once; a longer list scrolls
+CLEAR_RECENT = "Clear recent searches"
 
 
 class _Chip(look.Backing):
@@ -85,16 +90,23 @@ class _Boxed(look.StateOption, look.Watchable, tk.Frame):
 
 
 class SearchBox(_Boxed):
-    """An entry with a magnifier, a clear button and a search event. ``value`` is the text."""
+    """An entry with a magnifier, a clear button and a search event. ``value`` is the text.
+
+    ``max_recent`` is how many searches are remembered (0, the default, for none) and ``recent`` the ones to start
+    with, the newest first."""
 
     on_search: Callable[[str], Any] | None = None
 
     def __init__(self, master: tk.Misc, value: str = "", placeholder: str = "Search", search_on: str = "enter",
-                 delay: int = 300, state: str = "normal", **options: Any) -> None:
+                 delay: int = 300, state: str = "normal", max_recent: int = 0, recent: Iterable[str] = (), **options: Any) -> None:
         if search_on not in SEARCH_MODES:
             raise ValueError(f"search_on must be one of {', '.join(SEARCH_MODES)}, not {search_on!r}")
         self.search_on = search_on
         self.delay = ctl.whole(delay, "delay", 0, MAX_DELAY)
+        self.max_recent = ctl.whole(max_recent, "max_recent", 0, MAX_RECENT)
+        self._recent = self._checked_recent(recent)
+        self._popup: fieldbox.Drop | None = None
+        self._list: fieldbox.RowList | None = None
         super().__init__(master, borderwidth=0, takefocus=0, **options)
         self._setup_box(state)
         self._pending: str | None = None
@@ -107,12 +119,14 @@ class SearchBox(_Boxed):
         self.clear_button.pack(side="right", padx=(self.px(4), self.px(10)))
         self.entry.pack(side="left", fill="both", expand=True, pady=self.px(6), padx=(0, self.px(8)))
         self.clear_button.bind("<Button-1>", lambda _e: self.clear())
-        self.icon.bind("<Button-1>", lambda _e: self.entry.focus_set())
+        self.icon.bind("<Button-1>", self._magnifier)
+        self.entry.bind("<Down>", lambda _e: self._move_recent(1))
+        self.entry.bind("<Up>", lambda _e: self._move_recent(-1))
         self.entry.bind("<Return>", self._enter)
         self.entry.bind("<KP_Enter>", self._enter)
         self.entry.bind("<Escape>", self._escape)
         self.entry.bind("<FocusIn>", lambda _e: self._set_entry_focus(True), add="+")
-        self.entry.bind("<FocusOut>", lambda _e: self._set_entry_focus(False), add="+")
+        self.entry.bind("<FocusOut>", self._focus_out, add="+")
         look.trace(self, self.variable, self._typed)
         self.bind("<Destroy>", self._forget, add="+")
         self.restyle()
@@ -123,6 +137,7 @@ class SearchBox(_Boxed):
     def _apply_enabled(self) -> None:
         if not self.enabled:
             self._cancel()
+            self._close_recent()
         self.restyle()
 
     @property
@@ -139,34 +154,143 @@ class SearchBox(_Boxed):
             return
         self._cancel()
         self.variable.set("")
+        if not look.alive(self):  # on_change destroyed the box
+            return
         self._cancel()  # emptying the text scheduled a search of its own in change mode
         self._fire("")
-        self.entry.focus_set()
+        if look.alive(self):
+            self.entry.focus_set()
 
     def search(self) -> None:
-        """Search for the text now."""
+        """Search for the text now, and remember it when ``max_recent`` is set."""
         self._cancel()
         if self.enabled:
+            self._remember(self.value)
             self._fire(self.value)
+
+    # -- recent searches -----------------------------------------------------------------------------
+
+    @property
+    def is_open(self) -> bool:
+        """Whether the list of recent searches shows."""
+        return self._popup is not None and self._popup.is_open
+
+    @property
+    def recent(self) -> list[str]:
+        """The recent searches, the newest first."""
+        return list(self._recent)
+
+    @recent.setter
+    def recent(self, searches: Iterable[str]) -> None:
+        self._recent = self._checked_recent(searches)
+        self._close_recent()
+        self.restyle()
+
+    def clear_recent(self) -> None:
+        """Forget the recent searches."""
+        self.recent = []
+
+    def _checked_recent(self, searches: Iterable[str]) -> list[str]:
+        items = list(searches) if isinstance(searches, Iterable) and not isinstance(searches, str) else None
+        if items is None or not all(isinstance(item, str) for item in items):
+            raise ValueError(f"recent must be a list of texts, not {searches!r}")
+        if items and not self.max_recent:
+            raise ValueError(f"recent needs max_recent above 0, not {self.max_recent}")
+        found: dict[str, str] = {}
+        for item in items:
+            if text := item.strip():
+                found.setdefault(text.casefold(), text)
+        return list(found.values())[: self.max_recent]
+
+    def _remember(self, text: str) -> None:
+        text = text.strip()
+        if text and self.max_recent:
+            others = [item for item in self._recent if item.casefold() != text.casefold()]
+            self._recent = [text, *others][: self.max_recent]
+            self.restyle()
+
+    def _magnifier(self, _event: tk.Event) -> None:
+        if self.is_open:
+            self._close_recent()
+            return
+        if self.enabled:
+            self.entry.focus_set()
+            self._open_recent()
+
+    def _open_recent(self) -> None:
+        if not self.enabled or not self._recent or self.is_open:
+            return
+        self._popup = fieldbox.Drop(self, self._recent_closed, palette=self._override)
+        panel = fieldbox.ListPanel(self._popup.body, boxed=False, rows=[*self._recent, CLEAR_RECENT], focusable=False,
+                                   width=self.px(120))
+        panel.apply_palette(self._override)
+        self._list = panel.rows
+        self._list.configure(height=min(RECENT_ROWS, len(self._recent) + 1) * self._list.row_height)
+        self._list.on_pick = self._pick_recent
+        panel.pack(fill="both", expand=True)
+        self._popup.show()
+
+    def _move_recent(self, step: int) -> str | None:
+        if not self.max_recent:
+            return None
+        if self.is_open and self._list is not None:
+            self._list.step(step)
+        elif step > 0:
+            self._open_recent()
+        return "break"
+
+    def _pick_recent(self, row: int) -> None:
+        searches = self.recent
+        self._close_recent()
+        if row >= len(searches):
+            self.clear_recent()
+        else:
+            self.variable.set(searches[row])
+            if not look.alive(self):  # on_change destroyed the box
+                return
+            self.search()  # which also drops the search that changing the text scheduled
+        if not look.alive(self):  # and on_search may have
+            return
+        self.entry.focus_set()
+        self.entry.icursor("end")
+
+    def _close_recent(self) -> None:
+        if self._popup is not None:
+            self._popup.close()
+
+    def _recent_closed(self) -> None:
+        self._popup, self._list = None, None
+
+    def _focus_out(self, _event: tk.Event) -> None:
+        self._set_entry_focus(False)
+        look.later(self, lambda: None if self._entry_focus else self._close_recent(), 120)
 
     def _fire(self, text: str) -> None:
         if self.on_search is not None:
             self.on_search(text)
 
     def _enter(self, _event: tk.Event) -> str:
-        self.search()
+        if self.is_open and self._list is not None and self._list.current >= 0:
+            self._pick_recent(self._list.current)
+        else:
+            self._close_recent()
+            self.search()
         return "break"
 
     def _escape(self, _event: tk.Event) -> str | None:
+        if self.is_open:
+            self._close_recent()
+            return "break"
         if not self.value:
             return None  # nothing to clear: the key is for the window, such as a dialog that closes
         self.clear()
         return "break"
 
     def _typed(self) -> None:
+        self._close_recent()
         self._show_clear()
         self._changed()
-        if self.search_on == "change" and self.enabled:
+        if look.alive(self) and self.search_on == "change" and self.enabled:
             self._cancel()
             self._pending = self.after(self.delay, self._due)
 
@@ -204,7 +328,8 @@ class SearchBox(_Boxed):
         self.backing.paint(field, *look.field_edge(self, palette, self._entry_focus and on))
         size = max(12, round(self.px(16)))
         muted = palette["text_muted"] if on else palette["text_disabled"]
-        self.icon.configure(background=field, image=icons.image(self, "search", size, muted))
+        self.icon.configure(background=field, image=icons.image(self, "search", size, muted),
+                            cursor="hand2" if on and self._recent else "")
         self.clear_button.configure(background=field, image=icons.image(self, "close", size, muted))
         font = look.font(self, "TkDefaultFont")
         self.entry.configure(background=field, foreground=text, insertbackground=text, disabledbackground=field,

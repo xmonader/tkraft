@@ -54,6 +54,8 @@ guide = """
 Use a number field for an amount, a price or a count. While the user types, only the characters that a number can hold are accepted. When the entry loses the focus, the number is shown with fixed decimals, and with a currency sign and thousands separators in `currency` mode. When the focus comes back, the plain number is shown and selected. A pasted text such as "$1,234.50" is cleaned to 1234.50, and a paste that is not a number is refused.
 
 The function returns a `NumberBehaviour` object, which holds the settings and checks them. Its `value` is an `int` in `integer` mode, a `Decimal` otherwise, and `None` for an empty or invalid field. Its `set(number)` shows a number, and `problem()` returns the message for a field that is out of range or does not hold a number, or an empty text when it is fine.
+
+Three keywords are off by default: `arithmetic` works out a calculation such as `12*3+4`, `base` 16 or 2 reads whole numbers in that base, and `units` with `unit` converts measures such as `2 cm` to a base unit. With `arithmetic` or `units` a single point is the decimal mark, so `1.125` is never read as 1125. `fields.NumberEntry` describes them.
 """
 sample = """
 import tkinter as tk
