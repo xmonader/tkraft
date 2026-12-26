@@ -1,10 +1,13 @@
 [MonthCalendar]
+parts = ["pickers.DayMarker"]
 guide = """
 Use a month calendar when the day must be visible at all times, such as a booking form. For a field that shows a calendar only when the user asks for it, use `pickers.DateField`.
 
 `value` is the selected day as a `datetime.date`, or None. With `range_mode` on, the first click picks the start, the second click picks the end, and `value` is a pair of dates. The end may come before the start. The days outside `minimum` and `maximum` are greyed out and cannot be picked. Each time a day or a range is completed, `on_change` is called with the new value. A click on a day that was already selected does not call it again.
 
 The keys are the arrows (a day, or a week up and down), Page Up and Page Down (a month, or a year with Ctrl), Home and End, T for today, and Enter or Space to pick. In `range_mode`, Shift with an arrow extends the range. A double click calls `on_activate` with the day, and so does Enter (in `range_mode`, once the range is complete). This is the usual place to close a dialog.
+
+To show that something happens on a day, mark it with `add_marker`. Up to three dots appear under the number, one for each marker, and a plus sign says that there are more. The tips of the markers show when the pointer rests on the day, and when the keys move to it, so give a tip to every marker whose colour carries meaning.
 """
 sample = """
 import datetime
@@ -49,6 +52,16 @@ range = "The start and the end as a pair of dates, or None while no range is com
 first_weekday = "The same as the `first_weekday` option."
 set_limits = "Changes the first and the last day that can be picked. A day already selected stays selected, even when it is now outside the limits."
 on_activate = "A function that is called with the day after a double click on it, or after Enter. In `range_mode` Enter counts only when a range is complete."
+add_marker = "Marks `day` with a dot in `colour` and the text `tip`, and returns the `DayMarker`. The day may be outside the month on show. `ValueError` for a day, colour or tip that is not valid."
+set_markers = "Replaces all markers. `markers` maps a day to a `DayMarker`, a colour, or a list of either. Nothing changes when one of them is refused."
+remove_marker = "Takes `marker` off `day`, or all markers of the day when `marker` is None. Returns True when something was removed."
+clear_markers = "Takes all markers off all days."
+markers = "The markers of `day` as a tuple, in the order they were added."
+marked = "A dictionary of every marked day and its markers, in the order of the days."
+
+[DayMarker.options]
+colour = "The colour of the dot: a role of the theme such as `accent`, `success`, `warning` or `danger`, or a colour that Tk knows, such as `#8e44ad`. A role follows the theme."
+tip = "The text shown for the day when the pointer or the keys rest on it. An empty text shows nothing."
 
 [DateField]
 guide = """

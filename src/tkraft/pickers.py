@@ -4,7 +4,8 @@
                    when ``range_mode`` is on. Keys: arrows move by a day or a week, Page Up and Page Down
                    by a month (Ctrl: a year), Home and End go to the first and last day of the month,
                    Enter or Space picks, T goes to today. ``minimum`` and ``maximum`` grey out the days
-                   outside them, ``first_weekday`` is 0 for Monday to 6 for Sunday.
+                   outside them, ``first_weekday`` is 0 for Monday to 6 for Sunday. A day can carry markers
+                   (``add_marker``), shown as dots under its number, with a tip.
 ``DateField``      a field for a date, a time or both (``mode``). Type the value or press F4 (or the
                    icon) for a calendar. ``value`` is a ``datetime.date``, ``datetime.time`` or
                    ``datetime.datetime`` (or None when the field is empty); ``error`` says why the text is
@@ -28,7 +29,8 @@ import colorsys
 import datetime
 import re
 import tkinter as tk
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from functools import lru_cache
 from tkinter import ttk
 from typing import Any
@@ -39,6 +41,7 @@ from . import look as look
 from . import model as models
 from . import paint as paint
 from . import press as press
+from . import tooltip as tooltips
 
 MODES = ("date", "time", "datetime")
 DEFAULT_FORMATS = {"date": "%Y-%m-%d", "time": "%H:%M", "datetime": "%Y-%m-%d %H:%M"}
@@ -87,6 +90,29 @@ def _check_weekday(value: int) -> int:
     return value
 
 
+def check_colour(widget: tk.Misc, value: Any, name: str = "colour") -> str:
+    """``value`` when it is a colour role of the theme (such as ``accent`` or ``danger``) or a colour Tk knows."""
+    if isinstance(value, str) and value:
+        if value in look.TOKENS:
+            return value
+        try:
+            widget.winfo_rgb(value)
+        except tk.TclError:
+            pass
+        else:
+            return value
+    raise ValueError(f"{name} must be a colour or one of {', '.join(look.TOKENS)}, not {value!r}")
+
+
+@dataclass(frozen=True)
+class DayMarker:
+    """A mark on a day of a ``MonthCalendar``: a dot in ``colour`` (a role of the theme or a Tk colour) and the text
+    ``tip`` shown when the pointer or the keyboard rests on the day."""
+
+    colour: str = "accent"
+    tip: str = ""
+
+
 class _Arrow(press.IconButton):
     """A button that leaves the keyboard focus where it is."""
 
@@ -127,6 +153,7 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
         self._anchor: datetime.date | None = None
         self.on_activate: Callable[[datetime.date], Any] | None = None
         self._cursor = datetime.date.today()
+        self._markers: dict[datetime.date, list[DayMarker]] = {}
         self._build()
         self.value = value
         if value in (None, ""):
@@ -135,6 +162,7 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
         self.bind("<Key>", self._key)
         self.bind("<FocusIn>", lambda _e: self._focus_changed(True))
         self.bind("<FocusOut>", lambda _e: self._focus_changed(False))
+        self.bind("<FocusOut>", lambda _e: self._hide_tips(), add="+")
         self.bind("<MouseWheel>", lambda e: self._step_month(-1 if e.delta > 0 else 1))
         self.bind("<Button-4>", lambda _e: self._step_month(-1))
         self.bind("<Button-5>", lambda _e: self._step_month(1))
@@ -149,6 +177,8 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
         self._lit = False
         self._hot = -1
         self._pictures: dict[tuple[Any, ...], tk.PhotoImage] = {}  # what the cells show: Tk blanks an image nobody holds
+        self._dotted: dict[int, tk.PhotoImage] = {}  # the same for the cells with markers, by their number
+        self._tips: list[tooltips.Tooltip] = []
         pad = look.px(self, 12 if self.bordered else 8)
         self.backing = fieldbox.Edge(self, radius=12) if self.bordered else None
         self._head = tk.Frame(self, borderwidth=0, highlightthickness=0)
@@ -173,6 +203,7 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
             cell.bind("<Enter>", lambda _e, n=number: self._heat(n))
             cell.bind("<Leave>", lambda _e: self._heat(-1))
             self._cells.append(cell)
+            self._tips.append(tooltips.Tooltip(cell, lambda n=number: self._tip_text(n)))
         for part in (self._head, self._title, self._body, *self._weekdays, *self._cells):  # the wheel works over all of it
             tags = part.bindtags()
             part.bindtags((tags[0], str(self), *tags[1:]))
@@ -267,6 +298,86 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
             self._cursor = cursor
             self._show(cursor)
 
+    # -- markers
+    def add_marker(self, day: Any, colour: str = "accent", tip: str = "") -> DayMarker:
+        """Mark a day with a dot in ``colour``, a role of the theme or a Tk colour, with the text ``tip``. The day
+        may be outside the month on show and outside the limits. Returns the marker, to remove it later."""
+        when = self._marked_day(day)
+        marker = self._checked_marker(DayMarker(colour, tip))
+        self._markers.setdefault(when, []).append(marker)
+        self._paint()
+        return marker
+
+    def set_markers(self, markers: Mapping[Any, Any]) -> None:
+        """Replace all markers. ``markers`` maps a day to a ``DayMarker``, a colour, or a list of either. Nothing
+        changes when one of them is refused."""
+        if not isinstance(markers, Mapping):
+            raise ValueError(f"markers must map days to markers, not {markers!r}")
+        found: dict[datetime.date, list[DayMarker]] = {}
+        for day, given in markers.items():
+            items = [given] if isinstance(given, (str, DayMarker)) else given
+            if not isinstance(items, Iterable):
+                raise ValueError(f"the markers of a day must be a list, not {given!r}")
+            listed = [self._checked_marker(item if isinstance(item, DayMarker) else DayMarker(item)) for item in items]
+            if listed:
+                found.setdefault(self._marked_day(day), []).extend(listed)
+        self._markers = found
+        self._paint()
+
+    def remove_marker(self, day: Any, marker: DayMarker | None = None) -> bool:
+        """Take ``marker`` off a day, or all its markers when none is named. True when something was removed."""
+        when = self._marked_day(day)
+        listed = self._markers.get(when, [])
+        if not listed or (marker is not None and marker not in listed):
+            return False
+        if marker is not None:
+            listed.remove(marker)
+        if marker is None or not listed:
+            del self._markers[when]
+        self._paint()
+        return True
+
+    def clear_markers(self) -> None:
+        """Take all markers off all days."""
+        self._markers = {}
+        self._paint()
+
+    def markers(self, day: Any) -> tuple[DayMarker, ...]:
+        """The markers of a day, in the order they were added."""
+        return tuple(self._markers.get(self._marked_day(day), ()))
+
+    def marked(self) -> dict[datetime.date, tuple[DayMarker, ...]]:
+        """Every marked day with its markers, in the order of the days."""
+        return {day: tuple(self._markers[day]) for day in sorted(self._markers)}
+
+    @staticmethod
+    def _marked_day(day: Any) -> datetime.date:
+        found = as_date(day)
+        if found is None:
+            raise ValueError(f"The date must be a date or text like 2030-12-31, not {day!r}")
+        return found
+
+    def _checked_marker(self, marker: DayMarker) -> DayMarker:
+        check_colour(self, marker.colour)
+        if not isinstance(marker.tip, str):
+            raise ValueError(f"tip must be text, not {marker.tip!r}")
+        return marker
+
+    def _tip_text(self, number: int) -> str:
+        if number >= len(self._days):
+            return ""
+        return "\n".join(marker.tip for marker in self._markers.get(self._days[number], ()) if marker.tip)
+
+    def _hide_tips(self) -> None:
+        for tip in self._tips:
+            tip.hide()
+
+    def _ask_for_tip(self) -> None:
+        """The keys moved: show the tip of the day they are on, as the pointer would."""
+        self._hide_tips()
+        if self._cursor in self._days:
+            self._tips[self._days.index(self._cursor)].restart()
+
     def apply_palette(self, palette: dict[str, str] | None) -> None:
         """Colours chosen by the designer for the preview (the theme gives them to a running program)."""
         self._override = palette
@@ -290,6 +401,7 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
         return day
 
     def _show(self, day: datetime.date) -> None:
+        self._hide_tips()
         self._shown = (day.year, day.month)
         self._days = month_grid(day.year, day.month, self._first)
         self._paint()
@@ -358,9 +470,41 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
             if len(self._pictures) > 40:  # colours of a theme that is gone
                 self._pictures = {}
             picture = self._pictures[key] = paint.box(self, wide, high_px, look.px(self, radius) if radius else 0, fill, outline, look.px(self, ring), corners=corners)
+        markers = self._markers.get(day)
+        if markers:
+            picture = self._dotted[number] = self._with_dots(picture, markers, palette, palette["accent_text"] if end and usable else "", "" if usable else fill)
+        else:
+            self._dotted.pop(number, None)
         bold = end or (self.show_today and day == datetime.date.today())
         cell.configure(text=str(day.day), image=picture, foreground=ink, background=surface, activebackground=surface,
                        font=look.font(self, weight="bold" if bold else "normal"), cursor="hand2" if usable else "")
+
+    def _with_dots(self, base: tk.PhotoImage, markers: list[DayMarker], palette: dict[str, str], rim: str, fade: str) -> tk.PhotoImage:
+        """A copy of the cell's picture with the dots near its lower edge. ``rim`` is a line around each dot, for a
+        dot on the fill of a chosen day; ``fade`` is the fill a dot of an unusable day is mixed into."""
+        picture = tk.PhotoImage(master=self)
+        picture.tk.call(picture, "copy", base)
+        dot, gap, edge = look.px(self, 4), look.px(self, 2), look.px(self, 1) if rim else 0
+        more = len(markers) > 3
+        plus = look.px(self, 5) | 1  # odd, so that the two strokes cross in the middle
+        shown = markers[:3]
+        wide = len(shown) * (dot + 2 * edge) + (len(shown) - 1) * gap + (gap + plus if more else 0)
+        x = (base.width() - wide) // 2
+        middle = base.height() - look.px(self, 6)
+        for marker in shown:
+            colour = palette.get(marker.colour) or marker.colour
+            if fade:
+                colour = look.blend(self, colour, fade, 0.55)
+            disc = paint.disc(self, dot + 2 * edge, colour, rim, edge or 1)
+            picture.tk.call(picture, "copy", disc, "-to", x, middle - disc.height() // 2)
+            x += dot + 2 * edge + gap
+        if more:
+            colour = rim or palette["text_disabled" if fade else "text_muted"]
+            stroke = look.px(self, 1)
+            top, half = middle - plus // 2, (plus - stroke) // 2
+            picture.put(colour, to=(x, top + half, x + plus, top + half + stroke))
+            picture.put(colour, to=(x + half, top, x + half + stroke, top + plus))
+        return picture
 
     def _range_bounds(self) -> tuple[datetime.date | None, datetime.date | None]:
         if self._start is None:
@@ -458,6 +602,7 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
                 return None
         except (OverflowError, ValueError):
             pass  # the first or last day the calendar knows
+        self._ask_for_tip()
         return "break"
 
 
@@ -1687,5 +1832,5 @@ class AutoCombobox(models.ModelClient, fieldbox.FieldBox):
             self.close_list()
 
 
-__all__ = ["AutoCombobox", "ColorField", "DateField", "MonthCalendar", "TimeField", "add_months", "as_colour", "as_date", "matches",
+__all__ = ["AutoCombobox", "ColorField", "DateField", "DayMarker", "MonthCalendar", "TimeField", "add_months", "as_colour", "as_date", "check_colour", "matches",
            "month_grid", "parse_time"]
