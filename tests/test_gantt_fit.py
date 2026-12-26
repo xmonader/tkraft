@@ -197,3 +197,17 @@ def test_the_marks_of_a_chosen_row_stand_apart_from_its_ground(tk_root: tk.Tk, l
         marks = [bar] if key == "a" else [palette["text" if look_of.get("style") else "accent"], palette["text_muted"]]
         for mark in marks:
             assert theme.contrast_ratio(mark, ground) >= 3, (key, mark, ground)
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_part_that_is_left_of_a_bar_has_an_edge_in_high_contrast(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    attached = theme.attach(tk_root, {"contrast": "high", "mode": mode})
+    chart = Gantt(tk_root, [Task("a", "Design", datetime.date(2026, 1, 1), datetime.date(2026, 1, 9), progress=0.2)], date=datetime.date(2026, 1, 1))
+    chart.pack(fill="both", expand=True)
+    tk_root.deiconify()
+    tk_root.update()
+    edges = []
+    monkeypatch.setattr(chart.board, "round_rect", lambda *_place, outline="", **_more: edges.append(outline))
+    chart.board.redraw()
+    ground = attached.palette()["surface"]
+    assert edges and all(edge and theme.contrast_ratio(edge, ground) >= 3 for edge in edges)

@@ -814,7 +814,8 @@ class _Board(ctl.Control):
             self._rect(max(left + inset, cut_left), top + inset, min(done, far - inset, cut_far), bottom - inset, colour, "progress")
         else:
             base = look.blend(self, palette["surface"], palette["accent"], 0.45 if held else 0.3) if self.enabled else palette["border"]
-            self.round_rect(cut_left, top, cut_far, bottom, self.px(4), fill=base, tags=f"bar {tag}")
+            edge = palette["accent" if self.enabled else "text_disabled"] if look.solid(self) else ""  # high contrast: the pale part needs a line
+            self.round_rect(cut_left, top, cut_far, bottom, self.px(4), fill=base, outline=edge, tags=f"bar {tag}")
             done = left + round((far - left) * task.progress)
             if min(done, cut_far) - cut_left >= 1:
                 colour = palette["accent"] if self.enabled else palette["text_disabled"]
