@@ -207,6 +207,7 @@ INTERNAL = {  # modules with nothing that a program is meant to use by its own n
     "overlay": "shared by floating and navigation components",
     "paint": "smooth shapes as images, used to draw the controls",
     "skin": "the ttk styles that theme installs",
+    "textsearch": "the search that DataTree, TreeTable and ListView share",
 }
 
 PART_OF = {  # a public widget class that is a part of a component in the index

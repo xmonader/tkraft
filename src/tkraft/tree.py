@@ -29,6 +29,7 @@ from . import cells as cells
 from . import look as look
 from . import model as models
 from . import paint as paint
+from . import textsearch as textsearch
 
 SELECT_MODES = ("browse", "extended", "none")
 
@@ -173,7 +174,63 @@ class _Rows(cells.Panel):
         return palette
 
 
-class DataTree(look.Watchable, models.ModelClient, _Rows):
+class _Highlights:
+    """The matched parts of the rows in view, drawn over their texts: a Treeview cell takes one colour only. The
+    labels hand the mouse on to the tree."""
+
+    def __init__(self, tree: ttk.Treeview) -> None:
+        self.tree = tree
+        self.labels: list[tk.Label] = []
+        self._used = 0
+        self._last = (0, -1000, 0, 0)  # the button, time and place of the last press on a label
+
+    def clear(self) -> None:
+        self.begin()
+        self.end()
+
+    def begin(self) -> None:
+        self._used = 0
+
+    def put(self, x: int, y: int, width: int, height: int, text: str, back: str, ink: str, anchor: str) -> None:
+        if self._used == len(self.labels):
+            self.labels.append(self._make())
+        label = self.labels[self._used]
+        self._used += 1
+        label.configure(text=text, background=back, foreground=ink, anchor=anchor)
+        label.place(x=x, y=y, width=width, height=height)
+
+    def end(self) -> None:
+        for label in self.labels[self._used:]:
+            label.place_forget()
+
+    def _make(self) -> tk.Label:
+        label = tk.Label(self.tree, borderwidth=0, highlightthickness=0, padx=0, pady=0, takefocus=0, font="TkDefaultFont")
+        label.lower()  # under the check boxes and the cell editor
+        for sequence in ("<ButtonPress>", "<ButtonRelease>", "<Motion>", "<B1-Motion>", "<MouseWheel>"):
+            label.bind(sequence, lambda event, sequence=sequence: self._forward(label, sequence, event))
+        return label
+
+    def _forward(self, label: tk.Label, sequence: str, event: tk.Event) -> None:
+        options: dict[str, Any] = {"x": label.winfo_x() + event.x, "y": label.winfo_y() + event.y, "rootx": event.x_root,
+                                   "rooty": event.y_root, "state": int(event.state), "time": event.time}
+        if sequence in ("<ButtonPress>", "<ButtonRelease>"):
+            sequence = f"{sequence[:-1]}-{event.num}>"
+            if sequence.startswith("<ButtonPress") and event.num < 4 and self._doubled(event):  # 4 and 5 are the wheel
+                # Tk saw the press on the label between the two on the tree, so it needs both again in a row.
+                self.tree.event_generate(sequence, **options)
+        elif sequence == "<MouseWheel>":
+            options["delta"] = event.delta
+        self.tree.event_generate(sequence, **options)
+
+    def _doubled(self, event: tk.Event) -> bool:
+        """Whether a press is the second of a double click, by the limits Tk has."""
+        num, time, x, y = self._last
+        double = (event.num == num and 0 <= event.time - time <= 500 and abs(event.x_root - x) <= 5 and abs(event.y_root - y) <= 5)
+        self._last = (0, -1000, 0, 0) if double else (event.num, event.time, event.x_root, event.y_root)
+        return double
+
+
+class DataTree(textsearch.Searchable, look.Watchable, models.ModelClient, _Rows):
     """A tree with columns, check boxes and editable cells."""
 
     empty_text = "No items"
@@ -219,6 +276,10 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
         self._editor: cells.CellEditor | None = None
         self._edit_at = ("", "")  # the node and column of the editor
         self._source_iids: list[str] = []
+        # While only matches show, rows are detached from the tree: these keep its shape, and what was open.
+        self._kept_children: dict[str, tuple[str, ...]] | None = None
+        self._kept_parents: dict[str, str] = {}
+        self._kept_open: dict[str, bool] = {}
         self.on_check: Callable[[str, str], Any] | None = None
         self.on_select: Callable[[list[str]], Any] | None = None
         self.on_edit: Callable[[str, str, Any], Any] | None = None
@@ -228,6 +289,7 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
         self._checks = cells.CheckCells(self.tree, self._cell_state, self._row_colour, {
             "<Button-1>": self._click_cell, "<Double-1>": self._double, "<Motion>": lambda event: self._hover.at(event.y),
             **dict.fromkeys(cells.WHEEL, self._wheel)})
+        self._highlights = _Highlights(self.tree)
         self._configure_columns()
         self.tree.bind("<Button-1>", self._click, add="+")
         self.tree.bind("<space>", self._space)
@@ -267,17 +329,156 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
         self._measure_columns()
         for iid in self._data if self._new_boxes else ():
             self._show_check(iid)
+        self._rows_soon()
 
     def _is_empty(self) -> bool:
         return not self._data
 
     def _texts(self, iid: str) -> tuple[str, dict[str, str]]:
         node = self._data[iid]
-        return node["text"], {c.key: c.display(node["values"].get(c.key)) for c in self._columns if c.type != "bool"}
+        return textsearch.one_line(node["text"]), {
+            c.key: textsearch.one_line(c.display(node["values"].get(c.key))) for c in self._columns if c.type != "bool"}
 
     def _rows_moved(self) -> None:
         super()._rows_moved()
+        if self._kept_children is not None and self._data and not self._found:
+            self._show_empty(textsearch.NO_MATCHES)
         self._checks.soon()
+        self._highlight()
+
+    # -- search
+    def _search_find(self, query: str) -> list[str]:
+        found: list[str] = []
+        for iid in self._walk():
+            text, values = self._texts(iid)
+            if any(textsearch.contains(shown, query) for shown in (text, *values.values())):
+                found.append(iid)
+        return found
+
+    def _search_show(self) -> None:
+        filtered = self._kept_children is not None
+        if self._query and self._matches_only:
+            self._filter(self._found)
+        else:
+            self._close_branches(self._set_open)
+            self._unfilter()
+        if filtered or self._kept_children is not None:
+            self._follow_row()
+        self._rows_soon()
+
+    def _follow_row(self) -> None:
+        """Keep an open editor on its row, which may have moved, and drop it when the row is not shown."""
+        editor, (iid, key) = self.editor, self._edit_at
+        if editor is None:
+            return
+        self.tree.update_idletasks()
+        box = cells.cell_box(self.tree, iid, "#0" if key == "#text" else key) if self.tree.exists(iid) else None
+        if box is None:
+            self._drop_editor()
+        elif not editor.closed:
+            editor.move_to(box)
+
+    def _search_goto(self, iid: str) -> None:
+        self._close_editor()
+        if str(self.tree.cget("selectmode")) != "none":
+            self.tree.selection_set(iid)
+        self.tree.focus(iid)
+        self.tree.see(iid)  # opens the nodes above it
+        self._rows_soon()
+
+    def _filter(self, matches: list[str]) -> None:
+        """Show the matches and the nodes above them, all open."""
+        if self._kept_children is None:
+            shape: dict[str, tuple[str, ...]] = {}
+            waiting = [""]
+            while waiting:
+                iid = waiting.pop()
+                children = self.tree.get_children(iid)
+                if children:
+                    shape[iid] = children
+                    waiting.extend(children)
+            self._kept_children = shape
+            self._kept_parents = {child: parent for parent, children in shape.items() if parent for child in children}
+        above = textsearch.ancestors(matches, self.parent)
+        keep = above.union(matches)
+        for parent, children in self._kept_children.items():
+            if not parent or parent in keep:
+                wanted = tuple(child for child in children if child in keep)
+                if self.tree.get_children(parent) != wanted:
+                    self.tree.set_children(parent, *wanted)
+        self._open_branches(above, lambda iid: bool(self.tree.tk.getboolean(self.tree.item(iid, "open"))), self._set_open)
+        if self.tree.focus() not in keep:  # the arrow keys do nothing from a row that is not shown
+            self.tree.focus(matches[0] if matches else "")
+
+    def _set_open(self, iid: str, open_: bool) -> None:
+        self.tree.item(iid, open=open_)
+
+    def _search_forget(self) -> None:
+        self._close_branches(self._set_open)
+
+    def _unfilter(self) -> None:
+        """Put every row back. Done before the shape of the tree changes, too; what is open stays open."""
+        if self._kept_children is None:
+            return
+        for parent, children in self._kept_children.items():
+            self.tree.set_children(parent, *children)
+        self._kept_children, self._kept_parents = None, {}
+
+    def _kids(self, iid: str) -> tuple[str, ...]:
+        """The children of a node, shown or not."""
+        if self._kept_children is not None:
+            return self._kept_children.get(iid, ())
+        return self.tree.get_children(iid)
+
+    def _highlight(self) -> None:
+        marks = self._highlights
+        if not self._query:
+            marks.clear()
+            return
+        marks.begin()
+        tree, palette = self.tree, self.palette()
+        font = tkfont.nametofont("TkDefaultFont", root=self._root())
+        line, width, pad = font.metrics("linespace"), tree.winfo_width(), look.px(self, 12)
+        for iid in cells.rows_in_view(tree, tree.winfo_height()):
+            full, values = self._texts(iid)
+            chosen = self.enabled and iid in tree.selection()
+            back, ink = textsearch.colours(palette, self.chosen(palette)[0] if chosen else "")
+            for key, whole in [("#0", full), *values.items()]:
+                shown = str(tree.item(iid, "text") if key == "#0" else tree.set(iid, key))
+                found = textsearch.shown_spans(whole, shown, self._query)
+                box = tree.bbox(iid, key) if found else ""
+                if not box:
+                    continue
+                left, top, wide, high = box
+                right = min(left + wide, width)
+                if key == "#0":
+                    start = self._text_start(iid, max(left, 0), right, top + high // 2)
+                else:
+                    anchor = str(tree.column(key, "anchor"))
+                    spare = wide - font.measure(shown)
+                    start = left + (spare - pad if anchor == "e" else spare // 2 if anchor == "center" else pad)
+                if start is None:
+                    continue
+                for first, last in found:
+                    x = start + font.measure(shown[:first])
+                    end = x + font.measure(shown[first:last])
+                    a, b = max(x, left, 0), min(end, right)
+                    if a < b:  # a part that is cut off at the left keeps its right end in view
+                        marks.put(a, top + (high - line) // 2, b - a, line, shown[first:last], back, ink, "w" if a == x else "e")
+        marks.end()
+
+    def _text_start(self, iid: str, left: int, right: int, y: int) -> int | None:
+        """Where Tk draws the text of a node, after the arrow and the box; None when that is scrolled out of view."""
+        def on_text(x: int) -> bool:
+            return "text" in str(self.tree.identify_element(x, y))
+
+        low, high = left, right - 1
+        if low > high or not on_text(high) or (on_text(low) and low > 0):
+            return None
+        while low < high:
+            middle = (low + high) // 2
+            low, high = (low, middle) if on_text(middle) else (middle + 1, high)
+        return low
 
     def _row_lit(self) -> None:
         self._checks.tint()
@@ -389,7 +590,7 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
         self._align_columns()
         self._measure_columns()
         for iid in done:
-            if self.tree.get_children(iid):
+            if self._kids(iid):
                 self._show_check(iid)  # once all its children are there, not at each of them
 
     def add(
@@ -413,6 +614,7 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
         if isinstance(values, (list, tuple)):
             values = {column.key: value for column, value in zip(self._columns, values)}
         stored = {column.key: (values or {}).get(column.key) for column in self._columns}
+        self._unfilter()
         self._data[iid] = {"text": str(text), "values": stored, "checked": bool(checked)}
         self.tree.insert(parent, index, iid=iid, text=str(text), open=open)
         self._show(iid)
@@ -423,13 +625,16 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
         if iid not in self._data:
             raise KeyError(f"There is no node {iid!r}")
         self._close_editor()  # an editor on a node that goes away has nothing to write to
+        self._unfilter()
         parent = self.tree.parent(iid)
-        for gone in [iid, *self._descendants(iid)]:
+        for gone in [iid, *self._walk(iid)]:
             self._data.pop(gone, None)
+            self._kept_open.pop(gone, None)
             for part in ("text", *(column.key for column in self._columns)):
                 self._cut_now.pop((gone, part), None)  # its id can be used again
         self.tree.delete(iid)
         self._rows_soon()
+        self._search_changed()
         if parent:
             self._show_check_chain(parent)
         self._changed()
@@ -439,15 +644,20 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
         self._empty()
 
     def _empty(self) -> None:
+        self._unfilter()
+        self._search_changed()
         self.tree.delete(*self.tree.get_children(""))
         self._data.clear()
+        self._kept_open = {}
         self._cut_now.clear()
         self._rows_soon()
 
     def child_ids(self, iid: str = "") -> list[str]:
-        return list(self.tree.get_children(iid))
+        return list(self._kids(iid))
 
     def parent(self, iid: str) -> str:
+        if iid in self._kept_parents:
+            return self._kept_parents[iid]
         return str(self.tree.parent(iid))
 
     def get(self, iid: str) -> dict[str, Any]:
@@ -468,15 +678,13 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
     def expand(self, iid: str, open: bool = True) -> None:
         self.tree.item(iid, open=open)
 
-    def _descendants(self, iid: str) -> Iterator[str]:
-        for child in self.tree.get_children(iid):
-            yield child
-            yield from self._descendants(child)
-
     def _walk(self, iid: str = "") -> Iterator[str]:
-        for child in self.tree.get_children(iid):
+        """Every node under ``iid``, a node before the ones under it. A tree may be deeper than Python can recurse."""
+        waiting = list(reversed(self._kids(iid)))
+        while waiting:
+            child = waiting.pop()
             yield child
-            yield from self._walk(child)
+            waiting.extend(reversed(self._kids(child)))
 
     def _visible(self, iid: str = "") -> Iterator[str]:
         for child in self.tree.get_children(iid):
@@ -487,11 +695,12 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
     def _show(self, iid: str) -> None:
         node = self._data[iid]
         shown = [column.display(node["values"].get(column.key)) for column in self._columns]
-        self.tree.item(iid, text=node["text"], values=shown)
+        self.tree.item(iid, text=textsearch.one_line(node["text"]), values=[textsearch.one_line(value) for value in shown])
         for part in ("text", *(column.key for column in self._columns)):
             self._cut_now.pop((iid, part), None)
         self._show_check(iid)
         self._rows_soon()
+        self._search_changed()
 
     # -- check boxes
     def state(self, iid: str) -> str:
@@ -499,7 +708,7 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
         if not self.checkboxes:
             return "off"
         if self.tristate:
-            kids = self.tree.get_children(iid)
+            kids = self._kids(iid)
             if kids:
                 states = {self.state(kid) for kid in kids}
                 if states == {"on"}:
@@ -523,7 +732,7 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
             raise KeyError(f"There is no node {iid!r}")
         before = self.state(iid)
         self._set_flag(iid, bool(checked))
-        for gone in [iid, *self._descendants(iid)]:
+        for gone in [iid, *self._walk(iid)]:
             self._show_check(gone)
         self._show_check_chain(self.parent(iid))
         if self.state(iid) != before:
@@ -534,7 +743,7 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
     def _set_flag(self, iid: str, flag: bool) -> None:
         self._data[iid]["checked"] = flag
         if self.tristate:
-            for kid in self.tree.get_children(iid):
+            for kid in self._kids(iid):
                 self._set_flag(kid, flag)
 
     def toggle(self, iid: str) -> None:
@@ -568,7 +777,7 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
     @property
     def checked_leaves(self) -> list[str]:
         """The checked nodes that have no children."""
-        return [iid for iid in self._walk() if not self.tree.get_children(iid) and self.state(iid) == "on"]
+        return [iid for iid in self._walk() if not self._kids(iid) and self.state(iid) == "on"]
 
     @property
     def selection(self) -> list[str]:
@@ -800,6 +1009,8 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
 
     def _rebuild(self, source: models.Model) -> None:
         text_key, id_key = self._model_layout(source)
+        self._unfilter()  # what is open is read below
+        self._search_changed()
         if not source.keys and not source.count():  # a model with no columns yet (an empty list) has no nodes
             self._empty()
             self._columns, self._source_iids = [], []
@@ -820,6 +1031,7 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
             iid: (node["checked"], bool(self.tree.item(iid, "open"))) for iid, node in self._data.items() if self.tree.exists(iid)
         }
         selected, focused = [i for i in self.tree.selection()], self.tree.focus()
+        searched = self._kept_open  # what was open before the search outlives the rebuilding
         self._empty()
         self._configure_columns()
         parents = {
@@ -849,6 +1061,7 @@ class DataTree(look.Watchable, models.ModelClient, _Rows):
             if iid in self._data:
                 self._data[iid]["checked"] = checked
                 self.tree.item(iid, open=opened)
+        self._kept_open = {iid: was for iid, was in searched.items() if iid in self._data}
         for iid in self._data:
             self._show_check(iid)
         still = [iid for iid in selected if iid in self._data]

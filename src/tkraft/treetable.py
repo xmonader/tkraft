@@ -56,6 +56,7 @@ from . import icons as icons
 from . import look as look
 from . import paint as paint
 from . import press as press
+from . import textsearch as textsearch
 
 KINDS = ("text", "number", "check", "choice")
 ALIGNS = ("", "left", "center", "right")
@@ -230,7 +231,7 @@ class _View(ctl.Control):
         return self._focused
 
 
-class TreeTable(look.StateOption, look.Watchable, tk.Frame):
+class TreeTable(textsearch.Searchable, look.StateOption, look.Watchable, tk.Frame):
     """A tree with columns and editable cells. See the module text."""
 
     def __init__(
@@ -275,6 +276,8 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         self._tickets = itertools.count(1)  # one series for the tree: a node added again gets no old number
         self._lines: list[Line] | None = None
         self._index: dict[str, int] | None = None
+        self._keep: set[str] | None = None  # the nodes shown while only matches are; None for all
+        self._kept_open: dict[str, bool] = {}
         self._sort: tuple[str, bool] | None = None
         self._chosen: dict[str, None] = {}
         self._cursor = self._anchor = ""
@@ -444,7 +447,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         self._place_in(above, node, index)
         if node.open and loader is not None:
             self._start_load(node)
-        self._changed_rows()
+        self._changed_data()
         return iid
 
     def _add_specs(self, specs: Iterable[Mapping[str, Any]], under: _Node) -> None:
@@ -514,11 +517,12 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         names = {node.iid for node in gone}
         for name in names:
             del self._nodes[name]
+            self._kept_open.pop(name, None)  # its id can be used again
         if self._cursor in names:
             self._cursor = stand_in
         if self._anchor in names:
             self._anchor = self._cursor
-        self._changed_rows()
+        self._changed_data()
         if names & self._chosen.keys():
             self._set_chosen([name for name in self._chosen if name not in names])
 
@@ -540,7 +544,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         node.parent.order = None
         node.parent = above
         self._place_in(above, node, index)
-        self._changed_rows()
+        self._changed_data()
 
     def update_node(self, iid: str, values: Any = None, icon: str | None = None) -> None:
         """Change the values of some columns, or the icon. Nothing changes when a value does not fit."""
@@ -553,7 +557,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         node.icon = picture
         assert node.parent is not None
         node.parent.order = None
-        self._changed_rows()
+        self._changed_data()
 
     def set_value(self, iid: str, key: str, value: Any) -> None:
         self.update_node(iid, {key: value})
@@ -592,7 +596,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         self._root_node.order = None
         for node in self._nodes.values():
             node.order = None
-        self._changed_rows()
+        self._changed_data()
         if self._cursor:
             self._scroll_to(self._cursor)
 
@@ -608,16 +612,17 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         return node.order
 
     def _get_lines(self) -> list[Line]:
+        self._search_sync()
         if self._lines is None:
             lines: list[Line] = []
-            waiting = [(child, 0) for child in reversed(self._ordered(self._root_node))]
+            waiting = [(child, 0) for child in reversed(self._below(self._root_node))]
             while waiting:
                 node, level = waiting.pop()
                 lines.append((node, level, "node"))
                 if node.open:
                     if node.state:
                         lines.append((node, level + 1, "busy" if node.state == "loading" else "error"))
-                    waiting.extend((child, level + 1) for child in reversed(self._ordered(node)))
+                    waiting.extend((child, level + 1) for child in reversed(self._below(node)))
             self._lines, self._index = lines, None
         return self._lines
 
@@ -632,12 +637,81 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         """The nodes that have a row, top to bottom (in view or scrolled away)."""
         return [node.iid for node, _level, kind in self._get_lines() if kind == "node"]
 
+    def _below(self, node: _Node) -> list[_Node]:
+        """The children that have a row, in their order on screen."""
+        children = self._ordered(node)
+        return children if self._keep is None else [child for child in children if child.iid in self._keep]
+
+    def _expandable(self, node: _Node) -> bool:
+        """Whether the node has an open mark: something to show under it, or something to load."""
+        if self._keep is None:
+            return node.expandable
+        return (node.loader is not None and not node.loaded) or any(child.iid in self._keep for child in node.children)
+
     def _shown(self, node: _Node) -> bool:
+        if self._keep is not None and node.iid not in self._keep:
+            return False
         while node.parent is not None:
             node = node.parent
             if not node.open:
                 return False
         return True
+
+    def _changed_data(self) -> None:
+        self._search_changed()
+        self._changed_rows()
+
+    # -- search -------------------------------------------------------------------------------------
+
+    def _search_find(self, query: str) -> list[str]:
+        columns = [column for column in self._columns if column.kind != "check"]
+        found: list[str] = []
+        waiting = list(reversed(self._ordered(self._root_node)))
+        while waiting:
+            node = waiting.pop()
+            if any(textsearch.contains(textsearch.one_line(column.display(node.values[column.key])), query) for column in columns):
+                found.append(node.iid)
+            waiting.extend(reversed(self._ordered(node)))
+        return found
+
+    def _search_show(self) -> None:
+        if self._query and self._matches_only:
+            above = textsearch.ancestors(self._found, self._parent_id)
+            # opened as they are: a search loads nothing
+            self._open_branches(above, lambda iid: self._nodes[iid].open, self._set_open)
+            self._keep = above.union(self._found)
+        else:
+            self._close_branches(self._set_open)
+            self._keep = None
+            for name in ("_cursor", "_anchor"):  # from a node in a branch that closed again, to what is in sight
+                held = self._nodes.get(getattr(self, name))
+                while held is not None and held.parent is not None and held.parent is not self._root_node and not self._shown(held):
+                    held = held.parent
+                if held is not None:
+                    setattr(self, name, held.iid)
+        self._changed_rows()
+
+    def _set_open(self, iid: str, open_: bool) -> None:
+        self._nodes[iid].open = open_
+
+    def _search_forget(self) -> None:
+        self._close_branches(self._set_open)
+
+    def _parent_id(self, iid: str) -> str:
+        above = self._nodes[iid].parent
+        assert above is not None
+        return above.iid
+
+    def _search_goto(self, iid: str) -> None:
+        if not self._close_editor() or iid not in self._nodes:
+            return
+        self._clear_message()
+        for above in textsearch.ancestors([iid], self._parent_id):
+            self._nodes[above].open = True
+        self._changed_rows()
+        number = self._line_of(iid)
+        if number >= 0:
+            self._go(number)
 
     def _changed_rows(self) -> None:
         self._lines = self._index = None
@@ -953,7 +1027,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         """Where the open mark of a node is, or None when it has none or is not in view."""
         number = self._line_of(iid)
         top = None if number < 0 else self._top_of(number)
-        if top is None or not self._nodes[iid].expandable:
+        if top is None or not self._expandable(self._nodes[iid]):
             return None
         return self._mark_left(self._get_lines()[number][1]), top, look.px(self, INDENT), self.row_height
 
@@ -1065,7 +1139,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
                 self.expand(node.iid)
             return
         mark = self._mark_left(level)
-        if node.expandable and mark <= event.x < mark + look.px(self, INDENT):
+        if self._expandable(node) and mark <= event.x < mark + look.px(self, INDENT):
             self._flip(node)
             return
         at = self._column_at(event.x)
@@ -1102,7 +1176,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
             node, level, kind = self._get_lines()[number]
             column = self._columns[at] if at >= 0 else None
             mark = self._mark_left(level)
-            on_mark = node.expandable and mark <= event.x < mark + look.px(self, INDENT)
+            on_mark = self._expandable(node) and mark <= event.x < mark + look.px(self, INDENT)
             if kind == "node" and not on_mark and (column is None or column.kind != "check" or not column.editable):
                 if not self._close_editor():
                     return
@@ -1203,15 +1277,15 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
             return None
         node = self._nodes[self._cursor]
         if key == "Left":
-            if node.open and node.expandable:
+            if node.open and self._expandable(node):
                 self.collapse(node.iid)
             elif node.parent is not None and node.parent is not self._root_node:
                 self._go(self._line_of(node.parent.iid))
         elif key == "Right":
-            if node.expandable and (not node.open or node.state == "error"):
+            if self._expandable(node) and (not node.open or node.state == "error"):
                 self.expand(node.iid)
-            elif node.open and node.children:
-                self._go(self._line_of(self._ordered(node)[0].iid))
+            elif node.open and self._below(node):
+                self._go(self._line_of(self._below(node)[0].iid))
         elif key in ("asterisk", "KP_Multiply"):
             self.expand_all(node.iid)
         elif key == "space":
@@ -1429,7 +1503,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         node.values[key] = value
         assert node.parent is not None
         node.parent.order = None
-        self._changed_rows()
+        self._changed_data()
         self.last_edit = (iid, key, old, value)
         if self.on_edit is not None:
             self.on_edit(iid, key, old, value)
@@ -1481,7 +1555,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
         for number in range(self._top, min(count, self._top + (height - high) // high + 1)):
             self._draw_line(number, high + (number - self._top) * high, width, palette)
         if not lines:
-            view.create_text(width / 2, high * 2, text=EMPTY, font=view.font(), fill=palette["text_muted"])
+            view.create_text(width / 2, high * 2, text=textsearch.NO_MATCHES if self._nodes else EMPTY, font=view.font(), fill=palette["text_muted"])
         self._draw_headings(width, palette)
         self._place_editor()
         self._place_message()
@@ -1551,7 +1625,7 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
                 if at == 0:
                     start = self._value_left(node, level)
                     mark = self._mark_left(level)
-                    if node.expandable and mark + view.px(INDENT) <= right:
+                    if self._expandable(node) and mark + view.px(INDENT) <= right:
                         self._draw_mark(mark + view.px(INDENT) / 2, middle, node.open, palette, ink if chosen else "")
                     if node.icon and start <= right:
                         size = view.px(16)
@@ -1564,9 +1638,14 @@ class TreeTable(look.StateOption, look.Watchable, tk.Frame):
                         if box_left + size <= right:
                             self._draw_check(round(box_left), round(middle - size / 2), size, value, palette)
                 else:
-                    text = column.display(value).replace("\n", " ")
+                    text = textsearch.one_line(column.display(value))
                     x = {"w": start, "center": (start + right - pad) / 2, "e": right - pad}[column.anchor]
-                    view.create_text(x, middle, text=ctl.fit_text(font, text, right - pad - start), anchor=column.anchor, font=font, fill=ink)
+                    fitted = ctl.fit_text(font, text, right - pad - start)
+                    view.create_text(x, middle, text=fitted, anchor=column.anchor, font=font, fill=ink)
+                    found = textsearch.shown_spans(text, fitted, self._query) if self._query else []
+                    if found:
+                        wide_text = 0 if column.anchor == "w" else font.measure(fitted)
+                        textsearch.draw(view, x - (wide_text if column.anchor == "e" else wide_text / 2), middle, fitted, found, font, *textsearch.colours(palette, fill if chosen else ""))
             left = right
         if node.iid == self._cursor:
             column = self._columns[self._column]

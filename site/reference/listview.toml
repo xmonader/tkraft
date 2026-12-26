@@ -9,9 +9,14 @@ Read the choice with `value`, a list of item indexes, and `cursor` for the item 
 Click chooses an item, Ctrl+click toggles it and Shift+click extends the choice. In the icon views, a drag from empty space draws a rubber band. The arrow keys, Home, End and the page keys move the focus. Typing jumps to an item. F2, or a slow second click when `renamable` is set, renames it. Space toggles the check box of the focus item, or its choice when there are no check boxes. In `details`, a click on a heading sorts the items. From the keyboard, Ctrl+Left and Ctrl+Right mark a column, and Ctrl+Enter sorts by the marked column.
 
 An item is named by its index in `items`, and that index stays the same when the view is sorted. `order` lists the indexes as they show on the screen. Replacing `items` clears the choice and the check boxes. `checked` and `set_checked` raise `ValueError` unless `checkboxes` is set. An `IntVar` as `variable` needs `selectmode="browse"`.
+
+`set_search(text)` searches without regard to case and highlights the matching part of each text, and an empty text ends the search. `find_next` and `find_previous` go to the matches in turn and go round at the end. `match_count` and `current_match` say how many there are and which one is chosen, and `on_matches` is told when either changes. The names are searched, and in the `details` view the values of the columns too. Going to a match chooses it and scrolls to it. With `matches_only` set, only the matching items show; `value` and `checked` keep the hidden ones, and `select_all` takes only those shown. Typing still jumps to an item. Connect a `search.SearchBox`, or an entry of your own, as the sample does.
 """
 sample = """
+from tkinter import ttk
+
 from tkraft.listview import ListView
+from tkraft.search import SearchBox
 
 files = [
     {"text": "Photos", "icon": "folder", "values": ["", "Folder"]},
@@ -19,6 +24,10 @@ files = [
     {"text": "trip.jpg", "icon": "image", "values": ["2.1 MB", "Image"], "checked": True},
     {"text": "notes.txt", "icon": "file", "values": ["3 KB", "Text"]},
 ]
+box = SearchBox(root, placeholder="Search", search_on="change")
+box.pack(padx=20, pady=(20, 0), fill="x")
+found = ttk.Label(root)
+found.pack(padx=20, anchor="w")
 listing = ListView(
     root,
     items=files,
@@ -32,6 +41,26 @@ listing.pack(padx=20, pady=20, fill="both", expand=True)
 def chosen(indexes: list[int]) -> None:
     print("Chosen:", [files[i]["text"] for i in indexes])
 
+
+def search(text: str) -> None:
+    if text and text == listing.search_text:
+        listing.find_next()  # Enter again goes on
+    else:
+        listing.set_search(text)
+        listing.find_next()
+
+
+def counted(count: int, current: int) -> None:
+    found.configure(text=f"{current} of {count}" if count else "No matches")
+
+
+box.on_search = search
+box.entry.bind("<Shift-Return>", lambda _event: (listing.find_previous(), "break")[1])
+listing.on_matches = counted
+box.value = "notes"
+box.search()
+print(listing.value)  # [3]
+listing.set_search("")
 
 listing.on_change = chosen
 listing.value = [1, 2]

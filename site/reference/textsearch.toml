@@ -1,0 +1,2 @@
+[Searchable.members]
+on_matches = "Called with the number of matches and the number of the current one (from 1, or 0) whenever either of them changes."

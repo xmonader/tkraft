@@ -37,6 +37,7 @@ from . import ctl as ctl
 from . import icons as icons
 from . import look as look
 from . import paint as paint
+from . import textsearch as textsearch
 from . import tiles as tiles
 
 VIEWS = ("large", "small", "list", "details")
@@ -100,12 +101,7 @@ def _sort_value(value: Any) -> tuple[int, Any] | None:
     return 1, str(value).casefold()
 
 
-def _one_line(text: str) -> str:
-    """``text`` for a row, which has room for one line."""
-    return " ".join(text.splitlines())
-
-
-class ListView(look.StateOption, look.Watchable, cells.Panel):
+class ListView(textsearch.Searchable, look.StateOption, look.Watchable, cells.Panel):
     """A list of items with four views. See the module text."""
 
     empty_text = "No items"
@@ -152,8 +148,9 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         self._loader = loader
         self._view = view
         self._items: list[_Item] = []
-        self._order: list[int] = []  # item index at each place on screen
-        self._place_of: list[int] = []  # the place of each item
+        self._sorted: list[int] = []  # every item as sorted
+        self._order: list[int] = []  # item index at each place on screen: fewer while only matches show
+        self._place_of: list[int] = []  # the place of each item, -1 while it is not shown
         self._sort: tuple[str, bool] | None = None
         self._selected: set[int] = set()
         self._checked: set[int] = set()
@@ -278,6 +275,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
             made.append(_Item(str(item.get("text", "")), icon, image, dict(values)))
         self.end_rename(False)
         self._stop_pointer_work()
+        self._now = None  # an index names another item now
         had = bool(self._selected)
         self._items, self._checked = made, checked
         self._selected = set()
@@ -290,6 +288,8 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         self._layout()
         if had:
             self._announce()
+        if self.winfo_exists():  # a callback may have destroyed the view
+            self._search_tell()
 
     @property
     def order(self) -> list[int]:
@@ -318,10 +318,46 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
             present = [i for i in order if found[i] is not None]
             present.sort(key=found.__getitem__, reverse=descending)  # type: ignore[arg-type]  # ties keep their order
             order = present + [i for i in order if found[i] is None]
+        self._sorted = order
+        if self._query:
+            self._search_refresh()
+        else:
+            self._put_in_order(order)
+
+    def _put_in_order(self, order: list[int]) -> None:
         self._order = order
-        self._place_of = [0] * count
+        self._place_of = [-1] * len(self._items)
         for place, index in enumerate(order):
             self._place_of[index] = place
+
+    # -- search ------------------------------------------------------------------------------------------------
+    def _shown_texts(self, item: _Item) -> Iterable[str]:
+        """The texts of an item that the view shows."""
+        yield textsearch.one_line(item.text)
+        if self._view == "details":
+            for column in self._columns[1:]:
+                value = item.values.get(column.key)
+                if value is not None:
+                    yield textsearch.one_line(str(value))
+
+    def _search_find(self, query: str) -> list[int]:
+        return [index for index in self._sorted if any(textsearch.contains(text, query) for text in self._shown_texts(self._items[index]))]
+
+    def _search_show(self) -> None:
+        order = self._found if self._query and self._matches_only else self._sorted
+        if order != self._order or len(self._place_of) != len(self._items):
+            if self._editing >= 0 and self._editing not in set(order):
+                self.end_rename(False)
+            self._put_in_order(list(order))
+            self._hovered = -1
+            if self._cursor >= 0 and self._place_of[self._cursor] < 0:  # the keys act on an item in view
+                self._cursor = self._anchor = order[0] if order else -1
+        self._layout()
+
+    def _search_goto(self, index: int) -> None:
+        self._editor_left()
+        if self.winfo_exists():
+            self.select(index)
 
     # -- views -------------------------------------------------------------------------------------------------
     @property
@@ -338,9 +374,13 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         self._stop_pointer_work()
         seen = self._cursor >= 0 and self._in_view(self._cursor)
         self._view, self._marked, self._hovered, self._left = view, "", -1, 0
-        self._layout()
+        if self._query:
+            self._search_refresh()  # other texts show now
+        else:
+            self._layout()
         if seen:
             self.see(self._cursor)
+        self._search_tell()
 
     @property
     def columns_shown(self) -> int:
@@ -412,7 +452,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         def rows_high(width: int) -> int:
             item_w, item_h = self._cell
             cols = max(1, (width - self._margin) // item_w) if self._view in ICON_VIEWS else 1
-            return math.ceil(len(self._items) / cols) * item_h
+            return math.ceil(len(self._order) / cols) * item_h
 
         self._room = (max(1, wide), max(1, high))
         across = self._total_width > wide
@@ -437,7 +477,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         self._place_editor()
 
     def _total_height(self) -> int:
-        return math.ceil(len(self._items) / self._cols) * self._cell[1]
+        return math.ceil(len(self._order) / self._cols) * self._cell[1]
 
     @property
     def _body_height(self) -> int:
@@ -453,8 +493,10 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         return self._margin + column * width - self._left, row * height - self._top + self._head
 
     def bbox(self, index: int) -> tuple[int, int, int, int]:
-        """The space of an item on the canvas, in view or not."""
+        """The space of an item on the canvas, in view or not; all zero while a search hides it."""
         self._check_index(index)
+        if self._place_of[index] < 0:
+            return 0, 0, 0, 0
         x, y = self._origin(self._place_of[index])
         width, height = self._cell
         return x, y, x + width, y + height
@@ -492,7 +534,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         if self._view == "large":
             return x + px(6), y + px(2), right - px(6), bottom - px(2)
         if self._view == "small":
-            used = self._text_offset + self._font.measure(_one_line(self._items[index].text)) + px(6)
+            used = self._text_offset + self._font.measure(textsearch.one_line(self._items[index].text)) + px(6)
             return x + px(2), y + 1, min(right - px(2), x + used), bottom - 1
         if self._view == "details":
             return x, y, x + self._total_width, bottom
@@ -500,14 +542,14 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
 
     def index_at(self, x: int, y: int) -> int | None:
         """The item at a point of the canvas."""
-        if y < self._head or not self._items:
+        if y < self._head or not self._order:
             return None
         width, height = self._cell
         column = (x + self._left - self._margin) // width
         if not 0 <= column < self._cols:
             return None
         place = (y - self._head + self._top) // height * self._cols + column
-        if not 0 <= place < len(self._items):
+        if not 0 <= place < len(self._order):
             return None
         index = self._order[place]
         left, top, right, bottom = self._hit_box(index)
@@ -523,6 +565,8 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         """Put the row of an item at the top, as far as the end of the list allows."""
         self._check_index(index)
         place = self._place_of[index]
+        if place < 0:
+            return
         self._scroll(place // self._cols * self._cell[1])
         self._first = place
 
@@ -564,6 +608,8 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         return "break"
 
     def _in_view(self, index: int) -> bool:
+        if self._place_of[index] < 0:
+            return False
         _x, top, _right, bottom = self.bbox(index)
         return top >= self._head and bottom <= self._room[1]
 
@@ -574,6 +620,8 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
 
     def _top_showing(self, index: int) -> int:
         """The scroll position nearest to the present one that shows an item."""
+        if self._place_of[index] < 0:
+            return self._top
         _x, top, _right, bottom = self.bbox(index)
         if top < self._head:
             return self._top - (self._head - top)
@@ -622,7 +670,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         before = set(self._selected)
         if self.selectmode != "extended":
             extend = toggle = False
-        if extend and self._anchor >= 0:
+        if extend and self._anchor >= 0 and self._place_of[self._anchor] >= 0 and self._place_of[index] >= 0:
             low, high = sorted((self._place_of[self._anchor], self._place_of[index]))
             span = set(self._order[low:high + 1])
             self._selected = self._selected | span if toggle else span
@@ -637,8 +685,8 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
             self._announce()
 
     def select_all(self) -> None:
-        if self.selectmode == "extended" and len(self._selected) != len(self._items):
-            self._selected = set(range(len(self._items)))
+        if self.selectmode == "extended" and self._selected != set(self._order):
+            self._selected = set(self._order)
             self.redraw()
             self._announce()
 
@@ -795,10 +843,10 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         self._shown = []
         self._marks = {}
         canvas.configure(background=palette["surface"])
-        self._show_empty("" if self._items else self.empty_text)
+        self._show_empty("" if self._order else textsearch.NO_MATCHES if self._items else self.empty_text)
         _width, height = self._cell
         first = self._top // height * self._cols
-        last = min(len(self._items), (math.ceil((self._top + self._body_height) / height)) * self._cols)
+        last = min(len(self._order), (math.ceil((self._top + self._body_height) / height)) * self._cols)
         if len(self._pictures) > max(PICTURE_CACHE, 2 * (last - first)):
             self._pictures.clear()  # between frames: a picture on the canvas must stay alive until the next one
         focused = self._has_focus()
@@ -859,16 +907,19 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         frame = self._hit_box(index)
         if self._view == "details":
             frame = (frame[0], frame[1], min(frame[2], self._room[0]), frame[3])
+        row_fill = ""
         if chosen:
             back, chosen_ink = look.chosen(self, palette, focused)
+            row_fill = back
             self._fill_box(frame, (tag, "back"), back)
             if self.enabled:
                 ink = chosen_ink
         elif self._hovered == self._place_of[index]:
             self._fill_box(frame, (tag, "hover"), palette["hover"])
         if index == self._cursor and focused and self.enabled:
-            ring = look.style_colour(self, "focus", palette["accent"])
-            self._fill_box(frame, (tag, "focus"), edge=ring, thick=px(2) if chosen and not self._classic else px(1))
+            high = paint.shape_of(self).contrast
+            ring = palette["accent_text"] if high and chosen else look.style_colour(self, "focus", palette["accent"])
+            self._fill_box(frame, (tag, "focus"), edge=ring, thick=look.focus_width(self) if (chosen or high) and not self._classic else px(1))
         if self.checkboxes:
             self._draw_check(index, palette, tag)
         large = self._view == "large"
@@ -888,6 +939,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
                 veil = paint.polygon(self, size, size, [(0, 0), (size, 0), (size, size), (0, size)], fill=palette["surface"], opacity=0.6)
                 canvas.create_image(*centre, image=self._keep(veil), tags=tag)
         left, top, right, bottom = self.label_box(index)
+        marked = textsearch.colours(palette, row_fill)  # of the highlights on this item
         if large:
             room = right - left - px(4)
             caption = self._captions.get((item.text, room))
@@ -897,13 +949,33 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
                 caption = self._captions[item.text, room] = tiles.wrap_caption(self._font, item.text, room)
             canvas.create_text((left + right) // 2, top, text=caption, anchor="n", justify="center", font=self._font, fill=ink,
                                tags=(tag, "label"))
+            if self._query:
+                self._mark_caption(textsearch.one_line(item.text), caption, (left + right) // 2, top, tag, marked)
         elif self._view != "details" or right > left:  # with no room, ``cut`` would keep the whole text
-            canvas.create_text(left, (top + bottom) // 2, text=self._cuts.cut(_one_line(item.text), right - left), anchor="w", font=self._font,
-                               fill=ink, tags=(tag, "label"))
+            full = textsearch.one_line(item.text)
+            shown = self._cuts.cut(full, right - left)
+            canvas.create_text(left, (top + bottom) // 2, text=shown, anchor="w", font=self._font, fill=ink, tags=(tag, "label"))
+            self._mark(left, (top + bottom) // 2, full, shown, tag, marked)
         if self._view == "details":
-            self._draw_values(index, ink, tag)
+            self._draw_values(index, ink, tag, marked)
 
-    def _draw_values(self, index: int, ink: str, tag: str) -> None:
+    def _mark(self, left: float, middle: float, full: str, shown: str, tag: str, pair: tuple[str, str], offset: int = 0) -> None:
+        """Highlight the matched parts of a text drawn from ``left``."""
+        if not self._query:
+            return
+        found = textsearch.shown_spans(full, shown, self._query, offset)
+        if found:
+            textsearch.draw(self.canvas, left, middle, shown, found, self._font, *pair, (tag,))
+
+    def _mark_caption(self, full: str, caption: str, centre: float, top: float, tag: str, pair: tuple[str, str]) -> None:
+        offset = 0
+        for number, line in enumerate(caption.split("\n")):
+            at = full.find(line.removesuffix(textsearch.ELLIPSIS), offset)
+            whole, at = (full, at) if at >= 0 else (line, 0)  # spaces dropped at the wrap: search the line alone
+            self._mark(centre - self._font.measure(line) / 2, top + (number + 0.5) * self._line, whole, line, tag, pair, at)
+            offset = at + len(line)
+
+    def _draw_values(self, index: int, ink: str, tag: str, pair: tuple[str, str]) -> None:
         item, pad = self._items[index], self._px(8)
         _x, y, _right, bottom = self.bbox(index)
         for column in self._columns[1:]:
@@ -912,8 +984,12 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
             if value is None or right < 0 or left > self._room[0]:
                 continue
             x = right - pad if column.anchor == "e" else (left + right) // 2 if column.anchor == "center" else left + pad
-            self.canvas.create_text(x, (y + bottom) // 2, text=self._cuts.cut(_one_line(str(value)), right - left - 2 * pad), anchor=column.anchor,
-                                    font=self._font, fill=ink, tags=(tag, "value"))
+            full = textsearch.one_line(str(value))
+            shown = self._cuts.cut(full, right - left - 2 * pad)
+            self.canvas.create_text(x, (y + bottom) // 2, text=shown, anchor=column.anchor, font=self._font, fill=ink, tags=(tag, "value"))
+            if self._query:
+                width = 0 if column.anchor == "w" else self._font.measure(shown)
+                self._mark(x - (width if column.anchor == "e" else width / 2), (y + bottom) // 2, full, shown, tag, pair)
 
     def _draw_check(self, index: int, palette: dict[str, str], tag: str) -> None:
         left, top, right, _bottom = self.check_box(index)
@@ -1004,7 +1080,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         width, height = self._cell
         column = (x + self._left - self._margin) // width
         place = (y - self._head + self._top) // height * self._cols + column
-        if not (0 <= column < self._cols and 0 <= place < len(self._items)):
+        if not (0 <= column < self._cols and 0 <= place < len(self._order)):
             return None
         index = self._order[place]
         left, top, right, bottom = self.check_box(index)
@@ -1149,7 +1225,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         for row in range(low_y // height, high_y // height + 1):
             for column in range(max(0, (low_x - self._margin) // width), min(self._cols, (high_x - self._margin) // width + 1)):
                 place = row * self._cols + column
-                if place >= len(self._items):
+                if place >= len(self._order):
                     break
                 left, top, right, bottom = self._hit_box(self._order[place])
                 if left + shift_x <= high_x and right + shift_x > low_x and top + shift_y <= high_y and bottom + shift_y > low_y:
@@ -1214,7 +1290,7 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
             return "break"
         if key == "space" and self._cursor >= 0:
             if self.checkboxes and not ctrl:
-                group = self._selected if self._cursor in self._selected else {self._cursor}
+                group = {i for i in self._selected if self._place_of[i] >= 0} if self._cursor in self._selected else {self._cursor}
                 self._check_many(group, self._cursor not in self._checked)
             elif self.selectmode == "extended":
                 self.select(self._cursor, toggle=True)
@@ -1258,14 +1334,14 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         return True
 
     def _arrow(self, key: str, shift: bool, ctrl: bool) -> None:
-        count = len(self._items)
+        count = len(self._order)
         if self._view == "details" and key in {"Left", "Right"}:
             self._scroll(self._top, self._left + (WHEEL_STEP if key == "Right" else -WHEEL_STEP))
             return
         if not count or (self._view == "list" and key in {"Left", "Right"}):
             return
         cols = self._cols
-        if self._cursor < 0:
+        if self._cursor < 0 or self._place_of[self._cursor] < 0:
             target = count - 1 if key == "End" else 0
         else:
             place = self._place_of[self._cursor]
@@ -1294,12 +1370,12 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
             self._typed = ""
         self._typed += char.casefold()
         self._typed_at = time
-        count = len(self._items)
+        count = len(self._order)
         if not count:
             return
         repeated = len(set(self._typed)) == 1
         wanted = self._typed[0] if repeated else self._typed
-        start = 0 if self._cursor < 0 else self._place_of[self._cursor] + (1 if repeated else 0)
+        start = 0 if self._cursor < 0 or self._place_of[self._cursor] < 0 else self._place_of[self._cursor] + (1 if repeated else 0)
         for step in range(count):
             index = self._order[(start + step) % count]
             if self._items[index].text.casefold().startswith(wanted):
@@ -1331,6 +1407,8 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         self.end_rename(True)
         # the rename before may have been refused, or its callback destroyed the view or shortened the list
         if not self.winfo_exists() or self._editor is not None or index >= len(self._items):
+            return False
+        if self._place_of[index] < 0:
             return False
         self.see(index)
         entry = ttk.Entry(self.canvas, style=look.entry_style(self, self.palette(), "TEntry"), font="TkDefaultFont")
@@ -1409,9 +1487,10 @@ class ListView(look.StateOption, look.Watchable, cells.Panel):
         if commit and new != old:
             self._items[index].text = new
             self.renamed = (index, old)
-            if self._sort is not None and self._sort[0] == TEXT:
+            if self._query or (self._sort is not None and self._sort[0] == TEXT):
                 self._arrange()
                 self._layout()
+                self._search_tell()
             else:
                 self.redraw()
             if self.winfo_exists():

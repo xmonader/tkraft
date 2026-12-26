@@ -9,10 +9,19 @@ Read the choice with `value`, the list of chosen ids, and `cursor`, the node tha
 Up, Down and the page keys move the cursor. Left closes an open node, or goes to its parent. Right opens a node, or goes to its first child. The asterisk opens every node below. Space toggles a check cell, or chooses the row. F2 or Enter edits the cell of the chosen column. In an editor, Enter takes the value, Escape drops it, and Tab moves to the next cell that can be edited.
 
 Replacing the nodes is done with `clear` or `remove`, and the columns cannot be changed after the table is made. A value that does not fit its column raises `ValueError`, and a `validate(iid, key, value)` callback can refuse an edit: it returns a text with the reason, or `False`. A node with a `loader` shows a busy row while it loads. When the load fails, the reason is shown, and a click tries the load again.
+
+`set_search(text)` searches without regard to case and highlights the matching part of each text, and an empty text ends the search. `find_next` and `find_previous` go to the matches in turn and go round at the end. `match_count` and `current_match` say how many there are and which one is chosen, and `on_matches` is told when either changes. A row matches when one of its cells does; check box cells are not searched. Going to a match selects it, opens the nodes above it and scrolls to it. With `matches_only` set, only the matches and the nodes above them show, and ending the search opens the nodes that were open before. A branch that the user closes during such a search stays closed until the next search, unless it drops out of the matches and comes back. Children that a `loader` has not loaded yet are not searched, and a search does not load them. Once they are loaded, they are searched too. Connect a `search.SearchBox`, or an entry of your own, as the sample does.
 """
 sample = """
+from tkinter import ttk
+
+from tkraft.search import SearchBox
 from tkraft.treetable import TreeTable
 
+box = SearchBox(root, placeholder="Search", search_on="change")
+box.pack(padx=20, pady=(20, 0), fill="x")
+found = ttk.Label(root)
+found.pack(padx=20, anchor="w")
 ledger = TreeTable(
     root,
     columns=[
@@ -32,6 +41,26 @@ ledger.add(values={"name": "Expenses", "amount": 0})
 def chosen(ids: list[str]) -> None:
     print("Chosen:", [ledger.get(iid)["values"]["name"] for iid in ids])
 
+
+def search(text: str) -> None:
+    if text and text == ledger.search_text:
+        ledger.find_next()  # Enter again goes on
+    else:
+        ledger.set_search(text)
+        ledger.find_next()
+
+
+def counted(count: int, current: int) -> None:
+    found.configure(text=f"{current} of {count}" if count else "No matches")
+
+
+box.on_search = search
+box.entry.bind("<Shift-Return>", lambda _event: (ledger.find_previous(), "break")[1])
+ledger.on_matches = counted
+box.value = "cash"
+box.search()
+print(ledger.selection == [cash])  # True
+ledger.set_search("")
 
 ledger.on_select = chosen
 ledger.value = [bank, cash]

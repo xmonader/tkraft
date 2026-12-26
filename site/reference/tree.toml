@@ -9,10 +9,19 @@ Read the checked nodes with `value`, which lists the ids whose box is on, in tre
 With `editable` set, F2, a double click or Enter opens an editor on a cell. Tab moves to the next cell, and Escape cancels the edit. `on_validate(iid, key, value)` is asked first. It returns a text to refuse the value with that message, `False` to refuse it without one, or nothing to accept it. Then `on_edit(iid, key, value)` is called. The key is `#text` for the text of the node.
 
 With `tristate` on, a parent's box is `mixed` when only some of its children are on, and checking a parent checks all its children. `set_checked` calls `on_check` for the node it changes only. Ids must be unique, and a repeated id raises `ValueError`. `value` is empty when `checkboxes` is off.
+
+`set_search(text)` searches without regard to case and highlights the matching part of each text, and an empty text ends the search. `find_next` and `find_previous` go to the matches in turn and go round at the end. `match_count` and `current_match` say how many there are and which one is chosen, and `on_matches` is told when either changes. Going to a match selects it, opens the nodes above it and scrolls to it. With `matches_only` set, only the matches and the nodes above them show, and ending the search opens the nodes that were open before. A branch that the user closes during such a search stays closed until the next search, unless it drops out of the matches and comes back. A text of several lines shows on one line. A selected row that is hidden stays selected, but `selection` leaves it out until it shows again. The matches follow changes to the tree. Connect a `search.SearchBox`, or an entry of your own, as the sample does.
 """
 sample = """
+from tkinter import ttk
+
+from tkraft.search import SearchBox
 from tkraft.tree import DataTree
 
+box = SearchBox(root, placeholder="Search", search_on="change")
+box.pack(padx=20, pady=(20, 0), fill="x")
+found = ttk.Label(root)
+found.pack(padx=20, anchor="w")
 folders = DataTree(
     root,
     columns=[{"key": "size", "heading": "Size (KB)", "type": "int"}],
@@ -27,6 +36,25 @@ folders = DataTree(
     ],
 )
 folders.pack(padx=20, pady=20, fill="both", expand=True)
+
+def search(text: str) -> None:
+    if text and text == folders.search_text:
+        folders.find_next()  # Enter again goes on
+    else:
+        folders.set_search(text)
+        folders.find_next()
+
+
+def counted(count: int, current: int) -> None:
+    found.configure(text=f"{current} of {count}" if count else "No matches")
+
+
+box.on_search = search
+box.entry.bind("<Shift-Return>", lambda _event: (folders.find_previous(), "break")[1])
+folders.on_matches = counted
+box.value = "mp3"
+box.search()
+print(folders.selection)  # ['song']
 
 folders.on_check = lambda iid, state: print(iid, "is", state)
 folders.toggle("song")
