@@ -28,12 +28,14 @@ row the same.
 
 from __future__ import annotations
 
+import datetime
 import tkinter as tk
 from collections.abc import Callable, Iterator, MutableMapping
 from typing import Any
 
 from . import model as models
 from . import value as values
+from .duration import format_duration
 
 
 class RecordError(Exception):
@@ -486,6 +488,8 @@ class FieldLink:
     def _convert(column: models.Column, raw: Any) -> Any:
         if isinstance(raw, str) and column.type != "text":
             return column.parse(raw)
+        if column.type == "text" and isinstance(raw, datetime.timedelta):
+            return format_duration(raw)
         if column.type == "text" and raw is not None and not isinstance(raw, str):
             return str(raw)
         return raw

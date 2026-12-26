@@ -1,0 +1,65 @@
+[DurationField]
+guide = """
+Use a duration field for a length of time, such as the time spent on a task or the length of a break. `value` is a `datetime.timedelta`, or `None` while the field is empty. For a time of day, use `pickers.TimeField`.
+
+The user can type `1:30` (hours and minutes), `1:30:15`, `90m`, `1h 30m`, `1h30`, `1.5h`, `45s` or `2d 04:30`. A number alone is minutes. The text is read on Enter and when the field is left. Text that cannot be read, or a length outside the limits, shows a red outline, and `error` says why. Escape puts the last good value back.
+
+Up and Down change the part the cursor is in (days, hours, minutes or seconds) and carry into the next one. PageUp and PageDown change it by ten. The wheel changes it by one while the field has the focus.
+
+Bound to an attribute that holds a `timedelta`, the field keeps it a `timedelta`. Bound to a database or table field of text, it stores text such as `26:00:00`.
+"""
+sample = """
+import datetime
+
+from tkraft.duration import DurationField
+
+spent = DurationField(root, value=datetime.timedelta(minutes=90), seconds=False, step=15, width=12)
+spent.pack(padx=20, pady=20)
+spent.on_change = lambda length: print("spent:", length)
+
+spent.value = "2h 15m"
+print(spent.text)
+"""
+
+[DurationField.options]
+value = "The length at the start: a `timedelta`, a text such as `1h 30m`, or `None` for an empty field."
+seconds = "`True` shows and keeps seconds. With `False`, seconds are dropped."
+days = "`True` shows whole days as a part of their own, as `1d 06:00:00`. With `False`, the hours go past 24."
+step = "How many minutes Up and Down change in the minutes part, from 1 to 720."
+minimum = "The shortest length allowed, as a `timedelta` or a text. `None` for no limit."
+maximum = "The longest length allowed. `None` for no limit."
+negative = "`True` allows lengths below zero, written as `-1:30:00`."
+state = "`normal`, `readonly` or `disabled`."
+placeholder = "The grey hint in an empty field. `None` shows the form of the text, such as `hh:mm:ss`."
+options = "Other settings of the field box, such as `width`, which counts characters."
+
+
+[parse_duration]
+guide = """
+Reads a length of time from text in the forms that `duration.DurationField` accepts, and returns a `timedelta`. It raises `ValueError` for text that is not a duration.
+"""
+sample = """
+from tkraft.duration import parse_duration
+
+print(parse_duration("1h 30m"))
+"""
+
+[parse_duration.options]
+text = "The text to read, at most 40 characters."
+
+[format_duration]
+guide = """
+Writes a `timedelta` as `duration.DurationField` shows it, for a label or a file.
+"""
+sample = """
+import datetime
+
+from tkraft.duration import format_duration
+
+print(format_duration(datetime.timedelta(hours=30), days=True))
+"""
+
+[format_duration.options]
+value = "The `timedelta` to write."
+seconds = "`True` writes the seconds."
+days = "`True` writes whole days apart, as `1d 06:00:00`."

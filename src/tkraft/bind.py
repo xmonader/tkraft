@@ -6,7 +6,7 @@ the object changes the control. The object can be a dataclass, any object with a
 
     path        "name" or "address.city" (attributes, dict keys or list positions, separated by dots)
     converter   how the control's text becomes the attribute's type: "auto" (the type the attribute
-                has now), "str", "int", "float", "decimal", "bool", "date", "datetime" or "list"
+                has now), "str", "int", "float", "decimal", "bool", "date", "datetime", "duration" or "list"
 
 Nothing loops: a write from the control is remembered, so the check that looks for changes made to
 the object does not write it back. A control whose validation rules fail does not write, and neither does
@@ -48,9 +48,10 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from . import value as values
+from .duration import parse_duration
 
 POLL_MS = 50
-CONVERTERS = ("auto", "str", "int", "float", "decimal", "bool", "date", "datetime", "list")
+CONVERTERS = ("auto", "str", "int", "float", "decimal", "bool", "date", "datetime", "duration", "list")
 PROPERTIES = ("enabled", "visible")
 MAX_PASSES = 20
 MISSING = object()
@@ -170,6 +171,12 @@ def _to_datetime(text: Any) -> datetime.datetime:
     return datetime.datetime.fromisoformat(str(text).strip())
 
 
+def _to_duration(text: Any) -> datetime.timedelta:
+    if isinstance(text, datetime.timedelta):
+        return text
+    return parse_duration("" if text is None else str(text))
+
+
 def _to_list(text: Any) -> list[str]:
     if isinstance(text, list | tuple):
         return [str(item) for item in text]
@@ -179,9 +186,9 @@ def _to_list(text: Any) -> list[str]:
 PARSERS: dict[str, Callable[[Any], Any]] = {
     "str": lambda text: "" if text is None else str(text),
     "int": _to_int, "float": _to_float, "decimal": _to_decimal, "bool": _to_bool,
-    "date": _to_date, "datetime": _to_datetime, "list": _to_list,
+    "date": _to_date, "datetime": _to_datetime, "duration": _to_duration, "list": _to_list,
 }
-NEEDS_TEXT = frozenset({"int", "float", "decimal", "date", "datetime"})  # an empty control has no value for these
+NEEDS_TEXT = frozenset({"int", "float", "decimal", "date", "datetime", "duration"})  # an empty control has no value for these
 
 
 def converter_for(name: str, current: Any) -> str:
@@ -202,6 +209,8 @@ def converter_for(name: str, current: Any) -> str:
         return "datetime"
     if isinstance(current, datetime.date):
         return "date"
+    if isinstance(current, datetime.timedelta):
+        return "duration"
     if isinstance(current, list | tuple):
         return "list"
     return "str"
@@ -227,6 +236,8 @@ def to_control(value: Any, widget: tk.Misc) -> Any:
 def from_control(raw: Any, name: str, current: Any) -> Any:
     """The attribute value for what a control holds; ValueError when it does not convert."""
     chosen = converter_for(name, current)
+    if name == "auto" and current is None and isinstance(raw, datetime.timedelta):
+        chosen = "duration"  # an empty attribute has no type of its own to go by
     if isinstance(raw, str) and not raw.strip() and chosen in NEEDS_TEXT:
         raise ValueError("empty")
     return PARSERS[chosen](raw)
@@ -527,7 +538,7 @@ class Binder:
         return {
             "int": "Enter a whole number.", "float": "Enter a number.", "decimal": "Enter a number.",
             "date": "Enter a date as year-month-day.", "datetime": "Enter a date and time as year-month-day hour:minute.",
-            "bool": "Enter yes or no.",
+            "bool": "Enter yes or no.", "duration": "Enter a duration, such as 1:30 or 1h 30m.",
         }.get(chosen, "This value cannot be used.")
 
     # -- the object changed ----------------------------------------------------------------

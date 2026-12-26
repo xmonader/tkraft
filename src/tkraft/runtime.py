@@ -11,6 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 from urllib.parse import quote
 
 from . import choosers, icons, look, paint
+from .duration import format_duration
 from .tooltip import Tooltip
 
 __all__ = [
@@ -1260,6 +1261,8 @@ class DataLink:
             return value.isoformat(" ")
         if isinstance(value, (datetime.date, datetime.time)):
             return value.isoformat()
+        if isinstance(value, datetime.timedelta):
+            return format_duration(value)
         if isinstance(value, (list, tuple)):
             return ",".join(str(item) for item in value)
         return value
