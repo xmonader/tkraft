@@ -52,7 +52,7 @@ about = "The bindings of one form: the controls that show an object's attributes
 form = "The window or frame that holds the controls."
 
 [Binder.members]
-add = "Binds the control `widget` to the attribute `path` of the model. It is shown at once when an object is bound. `converter` is one of `auto`, `str`, `int`, `float`, `decimal`, `bool`, `date`, `datetime` or `list`."
+add = "Binds the control `widget` to the attribute `path` of the model. It is shown at once when an object is bound. `converter` is one of `auto`, `str`, `int`, `float`, `decimal`, `bool`, `date`, `datetime`, `duration` or `list`."
 bind = "Shows the object in the bound controls and keeps both in step from now on. `None` unbinds. Handlers in `on_model_changed` are called after the change."
 on_model_changed = "Functions called without arguments each time an object is bound or unbound."
 sync = "Looks at the object now, so that changes made to it reach the controls, and runs the expressions that read it."
