@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from tkraft import look, theme
+from tkraft import look, paint, theme
 from tkraft.pickers import DayMarker, MonthCalendar
 
 D = datetime.date
@@ -170,3 +170,43 @@ def test_a_destroyed_calendar_with_a_tip_waiting_is_quiet(tk_root: tk.Tk, monkey
     tk_root.after(700, tk_root.quit)
     tk_root.mainloop()
     assert errors == []
+
+
+def test_a_key_that_closes_the_calendar_leaves_no_tip_waiting(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
+    errors: list[Any] = []
+    monkeypatch.setattr(tk.Tk, "report_callback_exception", lambda _root, _kind, error, _trace: errors.append(error))
+    calendar = show(tk_root)
+    calendar.add_marker(calendar.cursor, RED, "Tip")
+    tips = calendar._tips[calendar._days.index(calendar.cursor)]
+    calendar.on_activate = lambda _day: calendar.destroy()
+    calendar.focus_force()
+    tk_root.update()
+    calendar.event_generate("<Key-Return>")
+    tk_root.update()
+    assert not calendar.winfo_exists() and tips._job is None and errors == []
+
+
+def ratio(widget: tk.Misc, first: str, second: str) -> float:
+    return theme.contrast_ratio(*(look.hex_of(paint.rgb(widget, colour)) for colour in (first, second)))
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_given_colours_and_the_middle_of_a_range_are_seen_in_high_contrast(tk_root: tk.Tk, mode: str) -> None:
+    calendar = show(tk_root, mode=mode, range_mode=True, value=(D(2024, 2, 5), D(2024, 2, 9)))
+    theme.attach(tk_root, {"mode": mode, "contrast": "high"})
+    faint = "#ffff00" if mode == "light" else "#000080"  # no contrast with the page as they are
+    outside, inside = D(2024, 2, 20), D(2024, 2, 7)
+    calendar.add_marker(outside, faint)
+    calendar.add_marker(inside, faint)
+    tk_root.update()
+    palette = look.colours(calendar)
+    page = palette["surface"]
+    assert not has(calendar, outside, faint)
+    dots = {colour for row in pixels(calendar, outside)[-10:] for colour in row}
+    assert any(ratio(calendar, colour, page) >= 3 and colour != palette["text"] for colour in dots), dots
+    middle = pixels(calendar, inside)
+    fill = middle[len(middle) // 2][len(middle[0]) // 2]
+    assert ratio(calendar, fill, page) >= 3, fill
+    assert ratio(calendar, str(cell(calendar, inside).cget("foreground")), fill) >= 7
+    rim = [colour for row in middle[-10:] for colour in row if ratio(calendar, colour, fill) >= 3]
+    assert rim, "the dot does not stand out of the fill"

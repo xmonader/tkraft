@@ -90,7 +90,7 @@ def _check_weekday(value: int) -> int:
     return value
 
 
-def check_colour(widget: tk.Misc, value: Any, name: str = "colour") -> str:
+def _check_colour(widget: tk.Misc, value: Any, name: str = "colour") -> str:
     """``value`` when it is a colour role of the theme (such as ``accent`` or ``danger``) or a colour Tk knows."""
     if isinstance(value, str) and value:
         if value in look.TOKENS:
@@ -358,7 +358,7 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
         return found
 
     def _checked_marker(self, marker: DayMarker) -> DayMarker:
-        check_colour(self, marker.colour)
+        _check_colour(self, marker.colour)
         if not isinstance(marker.tip, str):
             raise ValueError(f"tip must be text, not {marker.tip!r}")
         return marker
@@ -374,6 +374,8 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
 
     def _ask_for_tip(self) -> None:
         """The keys moved: show the tip of the day they are on, as the pointer would."""
+        if not look.alive(self):  # on_change or on_activate closed the panel the calendar is in
+            return
         self._hide_tips()
         if self._cursor in self._days:
             self._tips[self._days.index(self._cursor)].restart()
@@ -454,6 +456,8 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
                 corners = "left" if day == low else "right"
         elif chosen:
             fill = palette["accent_soft"] if usable else palette["surface_alt"]
+            if usable and paint.shape_of(self).contrast:  # the tint is too faint: fill as the ends are filled
+                fill, ink = look.chosen(self, palette)
             column = number % 7
             corners, radius = ("left", 6) if column == 0 else ("right", 6) if column == 6 else ("all", 0)
         elif usable and number == self._hot:
@@ -463,6 +467,9 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
         ring = 1
         if self._lit and self.enabled and day == self._cursor and not end:
             outline, ring = palette["accent"], 2
+        strong = end or (chosen and usable and paint.shape_of(self).contrast)
+        if outline == fill == palette["accent"] and not end:
+            outline = palette["accent_text"]  # today or the cursor on a strongly filled day
         wide, high_px = (look.px(self, size) for size in self.CELL)
         key = (wide, high_px, radius, fill, outline, ring, corners)
         picture = self._pictures.get(key)
@@ -472,16 +479,19 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
             picture = self._pictures[key] = paint.box(self, wide, high_px, look.px(self, radius) if radius else 0, fill, outline, look.px(self, ring), corners=corners)
         markers = self._markers.get(day)
         if markers:
-            picture = self._dotted[number] = self._with_dots(picture, markers, palette, palette["accent_text"] if end and usable else "", "" if usable else fill)
+            picture = self._dotted[number] = self._with_dots(picture, markers, palette, palette["accent_text"] if strong and usable else "", "" if usable else fill,
+                                                             fill or surface)
         else:
             self._dotted.pop(number, None)
         bold = end or (self.show_today and day == datetime.date.today())
         cell.configure(text=str(day.day), image=picture, foreground=ink, background=surface, activebackground=surface,
                        font=look.font(self, weight="bold" if bold else "normal"), cursor="hand2" if usable else "")
 
-    def _with_dots(self, base: tk.PhotoImage, markers: list[DayMarker], palette: dict[str, str], rim: str, fade: str) -> tk.PhotoImage:
+    def _with_dots(self, base: tk.PhotoImage, markers: list[DayMarker], palette: dict[str, str], rim: str, fade: str,
+                   ground: str) -> tk.PhotoImage:
         """A copy of the cell's picture with the dots near its lower edge. ``rim`` is a line around each dot, for a
-        dot on the fill of a chosen day; ``fade`` is the fill a dot of an unusable day is mixed into."""
+        dot on the fill of a chosen day; ``fade`` is the fill a dot of an unusable day is mixed into. ``ground`` is the
+        fill of the cell: in high contrast a dot reads on it, or on its rim."""
         picture = tk.PhotoImage(master=self)
         picture.tk.call(picture, "copy", base)
         dot, gap, edge = look.px(self, 4), look.px(self, 2), look.px(self, 1) if rim else 0
@@ -495,6 +505,7 @@ class MonthCalendar(look.StateOption, look.Watchable, tk.Frame):
             colour = palette.get(marker.colour) or marker.colour
             if fade:
                 colour = look.blend(self, colour, fade, 0.55)
+            colour = look.legible(self, colour, [rim or ground], 3.0)
             disc = paint.disc(self, dot + 2 * edge, colour, rim, edge or 1)
             picture.tk.call(picture, "copy", disc, "-to", x, middle - disc.height() // 2)
             x += dot + 2 * edge + gap
@@ -1749,6 +1760,8 @@ class AutoCombobox(models.ModelClient, fieldbox.FieldBox):
 
     def _clicked(self, row: int) -> None:
         self._accept(self._shown[row])
+        if not look.alive(self):  # on_change destroyed the field
+            return
         self.close_list()
         self.entry.icursor(tk.END)
 
@@ -1757,11 +1770,11 @@ class AutoCombobox(models.ModelClient, fieldbox.FieldBox):
             return "break"
         if self.is_open and 0 <= self._active < len(self._shown) and (self._navigated or self._text.get().strip()):
             self._accept(self._shown[self._active])
-            self.close_list()
         else:
             self._resolve()
+        if look.alive(self):  # on_change may have destroyed the field
             self.close_list()
-        self.entry.icursor(tk.END)
+            self.entry.icursor(tk.END)
         return "break"
 
     def _escape(self, _event: tk.Event) -> str | None:
@@ -1832,5 +1845,5 @@ class AutoCombobox(models.ModelClient, fieldbox.FieldBox):
             self.close_list()
 
 
-__all__ = ["AutoCombobox", "ColorField", "DateField", "DayMarker", "MonthCalendar", "TimeField", "add_months", "as_colour", "as_date", "check_colour", "matches",
+__all__ = ["AutoCombobox", "ColorField", "DateField", "DayMarker", "MonthCalendar", "TimeField", "add_months", "as_colour", "as_date", "matches",
            "month_grid", "parse_time"]

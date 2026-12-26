@@ -19,7 +19,8 @@ scrolls, with Shift sideways, and with Control it zooms.
 Keys: Up and Down choose, Home and End go to the first and last row, Page Up and Page Down move by a screen. Left and Right
 move the chosen task by a day, Shift+Left and Shift+Right change its length. On a group Left folds and Right unfolds, and
 Space does both. Where nothing can be moved, Left and Right scroll; Control+Left and Control+Right always do. Enter opens,
-plus and minus zoom, T goes to today.
+plus and minus zoom, F fits the time axis
+to all tasks, T goes to today.
 
 ``on_change(change)`` runs before a task is moved or resized by the mouse or the keys; False refuses. After a change the
 widget generates ``<<TaskChanged>>`` and ``last_change`` holds the ``Change``. ``<<TaskSelected>>`` and ``on_select(task)``
@@ -304,6 +305,7 @@ class _Board(ctl.Control):
         self.left: float | None = None  # the day (as an ordinal) at the left edge of the time area; None: not scrolled yet
         self.grab: _Grab | None = None
         self.divider = False  # the divider is being dragged
+        self.fit_pending = False  # a fit was asked for before the chart was shown
         self.hot: int | None = None  # the row under the pointer
         self._bar_look = ("", "")  # the style and the colour the scroll bars were made for
         super().__init__(chart, state=state)
@@ -327,8 +329,9 @@ class _Board(ctl.Control):
         }
         for keysym, action in keys.items():
             self.listen(f"<{keysym}>", lambda _event, action=action: self._key(action))
-        for keysym in ("t", "T"):  # T is what comes with Shift or Caps Lock
-            self.listen(f"<{keysym}>", self._to_today)
+        for keysyms, letter in ((("t", "T"), lambda: chart.go_to(today())), (("f", "F"), chart.zoom_to_fit)):
+            for keysym in keysyms:  # the capital is what comes with Shift or Caps Lock
+                self.listen(f"<{keysym}>", lambda event, letter=letter: self._letter(event, letter))
         self.listen("<Escape>", lambda _event: "break" if self.cancel() else None)
 
     # -- where things are
@@ -458,7 +461,25 @@ class _Board(ctl.Control):
         first = self.first()
         return max(FIRST_DAY, min(low, first)), min(LAST_DAY + 1, max(high, first + self.view_days()))
 
+    def fit_all(self) -> None:
+        """The most detailed zoom that shows every task, scrolled to the first; the widest one when none does."""
+        spans = self.chart._data.spans.values()
+        if not spans:
+            self.fit_pending = False  # there is nothing to fit, now or when tasks come later
+            return
+        low = min(start.toordinal() for start, _end in spans)
+        high = max(end.toordinal() for _start, end in spans) + 1
+        room = max(1, self.right() - self.names)
+        for zoom in ZOOMS:
+            width = self.px(DAY_WIDTHS[zoom])
+            pad = math.ceil(self.px(10) / width)  # room for half a milestone at either end
+            if (high - low + 2 * pad) * width <= room:
+                break
+        self.chart._zoom = zoom
+        self.scroll_to_day(low - pad)
+
     def scroll_to_day(self, ordinal: float) -> None:
+        self.fit_pending = False  # the latest wish counts
         self.left = max(FIRST_DAY, min(LAST_DAY + 1 - self.view_days(), ordinal))
         if self.grab is not None and self.grab.dates is not None:  # the days moved under the pointer
             self._follow(self.grab)
@@ -639,12 +660,12 @@ class _Board(ctl.Control):
         action()
         return "break"
 
-    def _to_today(self, event: tk.Event) -> str | None:
-        # Control+T and Alt+T belong to the application
+    def _letter(self, event: tk.Event, action: Callable[[], Any]) -> str | None:
+        # a letter with Control or Alt belongs to the application
         other = 0x4 | 0x20000 | (0 if self.tk.call("tk", "windowingsystem") == "win32" else 0x8)
         if isinstance(event.state, int) and event.state & other:
             return None
-        return self._key(lambda: self.chart.go_to(today()))
+        return self._key(action)
 
     def _page(self) -> int:
         return max(1, self.view_height() // self.row - 1)
@@ -685,6 +706,8 @@ class _Board(ctl.Control):
     # -- drawing
 
     def draw(self, width: int, height: int, palette: dict[str, str]) -> None:
+        if self.fit_pending and self.winfo_ismapped():
+            self.fit_all()
         if self.left is None and self.chart._tasks:  # from now on the view stays where it is
             self.left = self.home()
         rows, names, right = self.visible_rows(), self.names, self.right()
@@ -724,15 +747,16 @@ class _Board(ctl.Control):
                 self._rect(max(self.names, self.x_of(ordinal)), self.head, min(right, self.x_of(ordinal + 1)), bottom, shade, "weekend")
 
     def _draw_marked_rows(self, rows: range, width: int, palette: dict[str, str], names: int) -> None:
-        """The fill under the chosen row and, in the modern style, under the row of the pointer. A classic style fills
-        only the name, so that the bar stays as readable as the others."""
+        """The fill under the chosen row and, in the modern style, under the row of the pointer. Where a chosen row is
+        filled with a strong colour (a classic style, high contrast) only the name is, so that the bar and the links stay
+        as readable as the others."""
         current = self.chart.current
         for index in rows:
             top = self.row_top(index)
             if self.chart._data.rows[index][0] == current:
                 if self.enabled:
                     fill = look.chosen(self, palette, self._focused)[0]
-                    if not self.classic:
+                    if not look.solid(self):
                         self._rect(names, top, width, top + self.row, fill, "chosen")
             elif index == self.hot and self.enabled and not self.classic:
                 self._rect(names, top, width, top + self.row, look.lit(self, palette), "hover")
@@ -1200,6 +1224,7 @@ class Gantt(look.StateOption, tk.Frame):
     @zoom.setter
     def zoom(self, zoom: str) -> None:
         self._check_zoom(zoom)
+        self.board.fit_pending = False  # the latest wish counts, also when it is the present zoom
         if zoom != self._zoom:
             self.board.cancel()
             self.board.left = self.board.first()  # the same day stays at the left edge
@@ -1232,6 +1257,22 @@ class Gantt(look.StateOption, tk.Frame):
     def go_to(self, date: Any) -> None:
         """Scroll so that ``date`` (a date or text like 2030-12-31) is at the left edge."""
         self.board.scroll_to_day(self._date_of(date).toordinal())
+
+    def zoom_to_fit(self) -> None:
+        """Choose the most detailed zoom at which every task is on show, folded ones included, and scroll to the
+        first. When even ``month`` cannot show them all, the start is shown. Without tasks nothing changes. Asked for
+        before the chart is shown, it is done again with the size the chart then has."""
+        self.board.cancel()
+        self.board.fit_all()
+        self.board.fit_pending = bool(self._tasks) and not self.board.winfo_ismapped()
+        self.board.invalidate()
+
+    def pan(self, days: int) -> bool:
+        """Scroll the time axis by whole days, later for a positive number. It stops where the scroll bar ends; False
+        when nothing moved."""
+        days = max(-LAST_DAY, min(LAST_DAY, ctl.whole(days, "days")))
+        self.board.fit_pending = False
+        return self.board.scroll_days(days)
 
     def see(self, key: Any) -> None:
         """Unfold and scroll as little as needed to show a task."""

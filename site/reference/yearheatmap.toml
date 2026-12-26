@@ -1,0 +1,65 @@
+[YearHeatmap]
+guide = """
+Use a year heatmap to show one number for each day over months, such as commits, sales, hours slept or minutes of practice, when the pattern over the year matters more than one exact figure. For exact figures use a table or a chart.
+
+Give `data` as a mapping of days to numbers. A day that is not in it, or has None or NaN, is drawn as an empty outline. A day worth zero is a grey square. Infinity and text are refused with `ValueError`. Show one year with `year`, or any range of up to ten years with `start` and `end`. Without either, the current year is shown.
+
+With `levels` as a number, the shades divide the way from zero to the largest value on show, so the same value can have another shade after the data or the range changes. When the data holds a negative value, the shades divide the way from the smallest to the largest value instead, and zero is shaded like any other number. Give `levels` as rising limits to keep the shades the same everywhere: with `[1, 5, 10]`, a value below 1 is grey, and the three shades start at 1, 5 and 10.
+
+Colour alone does not tell the values apart for everyone. The tip of a day gives its date and value, both when the pointer rests on it and when the keys move to it.
+
+The keys follow the grid: Up and Down move by a day, Left and Right by a week. Page Up and Page Down move by a month, Home and End go to the first and last day, Enter or Space opens the chosen day, and Escape chooses nothing. A widget that is too narrow draws smaller squares, and then scrolls sideways with the wheel and keeps the chosen day in view.
+"""
+sample = """
+import datetime
+from tkinter import ttk
+from tkraft.yearheatmap import YearHeatmap
+
+first = datetime.date(2030, 1, 1)
+walked = {first + datetime.timedelta(days=n): (n * 7919) % 13 for n in range(200)}
+
+heat = YearHeatmap(root, walked, year=2030, levels=[1, 4, 7, 10], colour="success")
+heat.pack(padx=20, pady=(20, 10))
+chosen = ttk.Label(root, text="Choose a day")
+chosen.pack(padx=20, pady=(0, 20))
+
+def show_day(day):
+    if day is None:
+        chosen.configure(text="Choose a day")
+        return
+    kilometres = heat.get(day)
+    chosen.configure(text=f"{day:%d %B}: " + ("not recorded" if kilometres is None else f"{kilometres:g} km"))
+
+heat.on_change = show_day
+"""
+
+[YearHeatmap.options]
+data = "A mapping of days (dates, or text like `2030-12-31`) to numbers. None and NaN mean no data. A day named twice, or a value that is not a finite number, raises ValueError."
+year = "The year to show. Do not give it together with `start` and `end`."
+start = "The first day of a range to show. It goes with `end`."
+end = "The last day of the range, at most ten years after `start`."
+first_weekday = "The day at the top of each column: 0 for Monday up to 6 for Sunday."
+colour = "The colour of the shades: a role of the theme such as `accent` or `success`, or a colour that Tk knows."
+levels = "Either how many shades there are (1 to 9), placed by the values on show, or up to nine rising limits at which the shades start."
+legend = "Whether the shades are explained under the grid."
+tip = "A function `tip(day, value)` that returns the text for a day. `value` is None for a day without data. None gives the date and the value."
+state = "`normal` or `disabled`. A disabled heatmap is pale and ignores the mouse and the keys."
+options = "Other options of a Tk canvas, such as `width` and `height` in screen pixels. Without them the widget asks for the room its squares need."
+
+[YearHeatmap.members]
+data = "A copy of the values by day. Setting it replaces them all."
+start = "The first day shown."
+end = "The last day shown."
+colour = "The same as the `colour` option."
+levels = "The same as the `levels` option."
+first_weekday = "The same as the `first_weekday` option."
+value = "The chosen day as a `datetime.date`, or None. Setting a day outside the range raises ValueError."
+on_activate = "A function that is called with the day after a double click on it, or after Enter or Space."
+set_year = "Shows the days of one year. A chosen day outside it is no longer chosen."
+set_range = "Shows the days from `start` to `end`. A chosen day outside them is no longer chosen."
+get = "The value of `day`, or None when it has no data."
+set_day = "Gives `day` a value. None or NaN takes its value away."
+shade = "The shade `day` is drawn in: 0 for grey, up to `shades`. None when the day has no data."
+shades = "How many shades of the colour there are, without the grey."
+day_area = "Left, top, right and bottom of the square of `day` on the widget, or None for a day that is not shown."
+day_at = "The day whose square is at `x`, `y` on the widget, or None."

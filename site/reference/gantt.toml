@@ -52,5 +52,7 @@ add = "Adds a task. `ValueError` when its id is already used, or its parent or d
 is_collapsed = "`True` when the group `key` is folded. `ValueError` for an id that is not a task."
 expand = "Unfolds the group `key`. Nothing happens for a task that is not folded."
 toggle = "Folds the group `key` when it is open, and unfolds it when it is folded."
+zoom_to_fit = "Chooses the most detailed zoom step (`day`, `week` or `month`) at which all tasks are on show, those in folded groups included, and scrolls to the first. The steps are fixed, so there may be room to spare. When even `month` cannot show everything, the start is shown and the rest is reached by scrolling. Without tasks nothing changes. The F key does the same."
+pan = "Scrolls the time axis by a whole number of days, later for a positive number. It stops where the scroll bar ends, and returns False when nothing moved."
 "<<TaskChanged>>" = "Sent after the user moves or resizes a task. `last_change` holds the `Change`."
 "<<TaskSelected>>" = "Sent when the chosen task changes."

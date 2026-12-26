@@ -600,3 +600,26 @@ def test_rating_stars_are_gold_unless_the_theme_has_its_own_warning_colour(tk_ro
     tk_root.update()
     star = rating._pictures[0]
     assert "#{:02x}{:02x}{:02x}".format(*star.get(star.width() // 2, 15)) == expected
+
+
+@pytest.mark.parametrize("how", ["enter", "click", "typed"])
+def test_a_combobox_may_be_destroyed_by_its_own_on_change(screen: tk.Tk, how: str) -> None:
+    errors: list[BaseException] = []
+    screen.report_callback_exception = lambda _kind, error, _trace: errors.append(error)  # type: ignore[method-assign,assignment]
+    box = show(pickers.AutoCombobox(screen, items=["Pineapple", "Pine"]))
+    box.entry.focus_force()
+    screen.update()
+    box.on_change = lambda _value: box.destroy()
+    if how == "typed":
+        box.entry.insert(0, "pine")
+    else:
+        box.open_list()
+        screen.update()
+    if how == "click":
+        box._clicked(0)
+    else:
+        if how == "enter":
+            box.entry.event_generate("<KeyPress>", keysym="Down")
+        box.entry.event_generate("<KeyPress>", keysym="Return")
+    screen.update()
+    assert not box.winfo_exists() and errors == []
