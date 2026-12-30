@@ -43,6 +43,16 @@ class Samples:
         return reading
 
 
+def in_turn(sample: Callable[[], Any], turns: threading.Semaphore) -> Callable[[], Any]:
+    """Each reading waits until ``turns`` is released, so a slow machine cannot take several between two checks."""
+
+    def take() -> Any:
+        turns.acquire(timeout=30)
+        return sample()
+
+    return take
+
+
 def watch(root: tk.Tk, program: dict[str, Any], sample: Callable[[], Any], interval: str = "5 s") -> Any:
     program["theme"].attach(root, {"mode": "light"})
     root.geometry("1080x740")
@@ -74,19 +84,22 @@ def text(widget: tk.Misc) -> str:
 
 def test_monitor_shows_each_sample_in_the_cards_the_rings_and_the_chart(tk_root: tk.Tk, program: dict[str, Any], errors: list[Any]) -> None:
     sample = Samples({"cpu": 25.0, "memory": 40.4, "disk": 80.0, "load": 1.5}, {"cpu": 75.0, "memory": 40.0, "disk": 80.0, "load": 0.25})
-    app = watch(tk_root, program, sample, "1 s")
+    turns = threading.Semaphore(1)
+    app = watch(tk_root, program, in_turn(sample, turns), "1 s")
     wait_for(tk_root, lambda: app.samples == 1)
     assert {name: card.value for name, card in app.cards.items()} == {"cpu": "25%", "memory": "40%", "disk": "80%", "load": "1.50"}
     assert {name: ring.value for name, ring in app.rings.items()} == {"cpu": 25.0, "memory": 40.4, "disk": 80.0}
     assert app.cards["cpu"].delta is None and app.chart.series == {"Processor": [25.0], "Memory": [40.4]}
     assert text(app.status).startswith("1 sample, the last one at ") and not app.notice.winfo_ismapped()
 
-    wait_for(tk_root, lambda: app.samples == 2, seconds=4)  # the timer asks for the next one by itself
+    turns.release()
+    wait_for(tk_root, lambda: app.samples == 2)  # the timer asks for the next one by itself
     assert app.cards["cpu"].value == "75%" and app.cards["cpu"].delta == "+50 points" and app.cards["cpu"].trend == (25.0, 75.0)
     assert app.cards["load"].value == "0.25" and app.cards["load"].delta == "-1.25" and app.cards["disk"].delta is None
     assert app.rings["cpu"].value == 75.0 and app.load_line.values == (1.5, 0.25) and text(app.load_text) == "0.25 now, 1.50 at most"
     assert app.chart.series == {"Processor": [25.0, 75.0], "Memory": [40.4, 40.0]} and len(app.chart.labels) == 2
     assert errors == []
+    turns.release()  # nothing stays waiting when the window closes
 
 
 def test_monitor_pauses_resumes_and_changes_its_interval(tk_root: tk.Tk, program: dict[str, Any], errors: list[Any]) -> None:
@@ -143,19 +156,23 @@ def test_monitor_keeps_the_last_samples_so_that_the_chart_scrolls(tk_root: tk.Tk
 
 def test_monitor_says_which_source_is_missing_and_reports_a_failed_sample(tk_root: tk.Tk, program: dict[str, Any], errors: list[Any]) -> None:
     whole = {"cpu": 5.0, "memory": 20.0, "disk": 30.0, "load": 0.5}
-    app = watch(tk_root, program, Samples({**whole, "cpu": None, "load": None}, OSError("the disk went away"), whole), "1 s")
+    turns = threading.Semaphore(1)
+    app = watch(tk_root, program, in_turn(Samples({**whole, "cpu": None, "load": None}, OSError("the disk went away"), whole), turns), "1 s")
     wait_for(tk_root, lambda: app.samples == 1)
     assert app.cards["cpu"].value == "n/a" and app.cards["load"].value == "n/a" and app.cards["memory"].value == "20%"
     assert app.notice.winfo_ismapped() and app.notice.title == "Not available on this system" and app.notice.text == "Processor, Load average"
     assert app.rings["cpu"].state == "disabled" and app.rings["memory"].state == "normal"
     assert text(app.load_text) == "Not available on this system" and app.chart.series == {"Processor": [None], "Memory": [20.0]}
 
-    wait_for(tk_root, lambda: text(app.status) == "The sample failed: the disk went away", seconds=4)
+    turns.release()
+    wait_for(tk_root, lambda: text(app.status) == "The sample failed: the disk went away")
     assert app.samples == 1
-    wait_for(tk_root, lambda: app.samples == 2, seconds=4)  # the next one is taken all the same
+    turns.release()
+    wait_for(tk_root, lambda: app.samples == 2)  # the next one is taken all the same
     tk_root.update()
     assert app.cards["cpu"].value == "5%" and app.rings["cpu"].state == "normal" and not app.notice.winfo_ismapped()
     assert errors == []
+    turns.release()
 
 
 def test_the_real_readings_of_this_machine_are_in_range_or_missing(program: dict[str, Any]) -> None:
