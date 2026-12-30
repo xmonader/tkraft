@@ -1,0 +1,33 @@
+[PhoneField]
+guide = """
+Use a phone field where the program needs a number it can dial or send a message to from anywhere. The user chooses the country and types the number as they know it, and `value` is the number in E.164 form, such as `+201001234567`.
+
+`value` is None while the number box is empty and while it does not hold a number. To tell the two apart, look at `text`. `error` says what is wrong; it appears, with a red outline, when the user presses Enter or leaves the box, and goes away once the number is right.
+
+Only the shape is checked. The calling code must exist, the number needs at least four digits and the whole number at most fifteen. The field does not know the numbering plan of any country, so a number can pass here and not exist. To be sure of a number, send a message to it.
+
+The prefix that is dialled only from inside a country is dropped: one leading 0 in most, `06` in Hungary, `8` in Russia, Kazakhstan and Turkmenistan, `80` in Belarus and `1` in the countries with the code `+1`. Italy, Vatican City, San Marino, Cote d'Ivoire, Congo, Benin and Gabon keep their 0. A number typed or pasted with `+` chooses its own country. Where several countries share a calling code, such as `+1`, the chosen country stays if it has that code.
+
+The country box is a `gridcombo.GridCombo`: type a name, two letters or a code to find one. Tab moves from it to the number.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.phonefield import PhoneField
+
+phone = PhoneField(root, country="EG")
+phone.pack(fill="x", padx=20, pady=(20, 10))
+result = ttk.Label(root, text="No number")
+result.pack(padx=20, pady=(0, 20))
+phone.on_change = lambda number: result.configure(text=number or "No number")
+"""
+
+[PhoneField.options]
+value = "A number that starts with `+` and a calling code, or None."
+country = "The two letters of the country chosen at the start, such as `EG`. Empty for none."
+placeholder = "Grey text in the empty number box."
+state = "`normal`, `readonly` or `disabled`."
+options = "`width` is the width of the number box in characters; other options are those of a Tk frame."
+
+[PhoneField.members]
+value = "The number in E.164 form, or None. Setting text that is not such a number raises ValueError."
+focus_set = "Puts the keyboard in the number box."

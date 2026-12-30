@@ -1,0 +1,40 @@
+[CodeInput]
+guide = """
+Use a code input for a short code that the user copies from a message or a device: a one-time code at sign in, a pairing code or a PIN. For a password or any text of no fixed length use an entry.
+
+`value` holds what has been typed, so it is shorter than `length` until every box is filled. Put the check in `on_complete`, which runs when the user fills the last box by typing or pasting. Setting `value` from the program does not run it. After a wrong code call `clear`.
+
+Pasting works with the code alone, with spaces or hyphens in it, and with a whole message that holds exactly one run of the right length. A message with two such runs is refused with a beep, because the field cannot tell which one is the code. Only the digits 0 to 9 are taken, and with `letters` also the letters A to Z in either case. The case is kept as typed.
+
+The field is one Tab stop. Typing moves on to the next box, Backspace takes back, Delete empties the current box, Left, Right, Home and End move, and a click picks a box. With `mask` the boxes show dots and Ctrl+C copies nothing; this hides the code from someone looking at the screen and is no other protection.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.codeinput import CodeInput
+
+ttk.Label(root, text="Enter the 6 digit code (try 493021)").pack(padx=20, pady=(20, 5))
+code = CodeInput(root, length=6)
+code.pack(padx=20)
+answer = ttk.Label(root, text="")
+answer.pack(padx=20, pady=(5, 20))
+
+def check(text):
+    answer.configure(text="Signed in" if text == "493021" else "Wrong code")
+    if text != "493021":
+        code.clear()
+
+code.on_complete = check
+"""
+
+[CodeInput.options]
+length = "How many boxes, 1 to 12."
+value = "The text in the boxes at the start."
+letters = "Whether letters are taken as well as digits."
+mask = "Whether the boxes show dots instead of the characters."
+state = "`normal` or `disabled`."
+options = "Other options of a Tk canvas, such as `width` in screen pixels."
+
+[CodeInput.members]
+value = "The text typed so far. Setting more than `length` characters, or one that is not allowed, raises ValueError."
+on_complete = "A function that is called with the code when the user fills the last box."
+box_of = "Left, top, right and bottom of the box with the given number on the widget."

@@ -1,0 +1,55 @@
+[Calculator]
+guide = """
+Use a calculator where people add things up while they fill a form and would otherwise reach for another program. Where they only need to type a sum into one box, `CalcField` or a number field of `input` takes less room.
+
+It takes plus, minus, times, divide, `^` for powers and brackets, and works them out with `Decimal`, so 0.1 + 0.2 is 0.3. Nothing is run as code. A result has at most 16 significant digits; the calculation that follows goes on with more, so a third times three is 1. A result of 40 digits or more is refused.
+
+Type digits and operators, press Enter or = for the result, Backspace to take back and Escape or Delete to clear. A comma from the number pad is a decimal point. Pasting takes a number or a calculation, and Ctrl+C copies the last result. `value` is that result, a `Decimal` or None; a calculation that cannot be done leaves it as it was and shows why.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.calcfield import Calculator
+
+calculator = Calculator(root)
+calculator.pack(padx=20, pady=(20, 5))
+last = ttk.Label(root, text="No result yet")
+last.pack(padx=20, pady=(0, 20))
+calculator.on_change = lambda value: last.configure(text=f"Result: {value}")
+"""
+
+[Calculator.options]
+value = "A number to start with."
+state = "`normal` or `disabled`."
+options = "Other options of a Tk canvas, such as `width` and `height` in screen pixels."
+
+[Calculator.members]
+value = "The last result as a `Decimal`, or None. Setting it puts the number on the display."
+expression = "The calculation on the display."
+on_result = "A function that is called with the result at each =, also when it did not change."
+evaluate = "Works out what is typed. False, with `error` set, when it cannot be done."
+box_of = "Left, top, right and bottom of a key on the widget."
+key_at = "The key at a point of the widget, or an empty text."
+
+[CalcField]
+guide = """
+Use a calculation field for an amount that is often a sum: the total of a few receipts, a width from two measurements. It holds a `Decimal`.
+
+Type a number or a calculation and press Enter, or leave the field, and it shows the result. Text that cannot be worked out gets a red outline and `value` keeps the last good number; Escape brings its text back. The arrow, F4 and Alt+Down open a `Calculator` under the field. = or Enter there puts the result in the field and closes the panel. Escape, Tab or a click outside closes it without a change.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.calcfield import CalcField
+
+ttk.Label(root, text="Amount (try 12.50 + 3 * 4)").pack(padx=20, pady=(20, 5))
+amount = CalcField(root)
+amount.pack(fill="x", padx=20)
+result = ttk.Label(root, text="Nothing yet")
+result.pack(padx=20, pady=(5, 20))
+amount.on_change = lambda value: result.configure(text="Nothing yet" if value is None else f"Value: {value}")
+"""
+
+[CalcField.options]
+value = "A number to start with, as a Decimal, an int, a float or text."
+state = "`normal`, `readonly` or `disabled`."
+placeholder = "Grey text in the empty field."
+options = "Other options of a field, such as `width`."

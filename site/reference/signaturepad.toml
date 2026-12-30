@@ -1,0 +1,38 @@
+[SignaturePad]
+guide = """
+Use a signature pad where a person signs on the screen for a delivery, a consent form or a visit. It keeps the lines drawn; it does not prove who drew them, and it is not an electronic signature in any legal or cryptographic sense.
+
+`value`, also called `strokes`, is a list of strokes, each a list of points `(x, y)` in design pixels from the top left corner. Store it as JSON and set it again to show a signature. Stored data may hold at most 2000 strokes and 20000 points; anything else that is not such a list raises `ValueError`.
+
+`to_svg` returns a drawing as text and `to_png` the bytes of a picture, both black on a clear ground, whatever the theme of the program. Write them to a file yourself.
+
+A pen or a finger works as the mouse does. Tk gives no pressure, so the line has one width. Without a pointer, the arrow keys move a cross, with Shift in small steps, Space puts the pen down and lifts it, Escape gives up the stroke being drawn, Backspace or Ctrl+Z takes back the last stroke and Delete clears.
+"""
+sample = """
+from pathlib import Path
+from tkinter import ttk
+from tkraft.signaturepad import SignaturePad
+
+pad = SignaturePad(root)
+pad.pack(padx=20, pady=(20, 10))
+buttons = ttk.Frame(root)
+buttons.pack(padx=20, pady=(0, 20))
+ttk.Button(buttons, text="Undo", command=pad.undo).pack(side="left")
+ttk.Button(buttons, text="Clear", command=pad.clear).pack(side="left", padx=8)
+save = ttk.Button(buttons, text="Save SVG", state="disabled",
+                  command=lambda: Path("signature.svg").write_text(pad.to_svg(), encoding="utf-8"))
+save.pack(side="left")
+pad.on_change = lambda strokes: save.configure(state="normal" if strokes else "disabled")
+"""
+
+[SignaturePad.options]
+value = "Strokes to show at the start."
+placeholder = "Grey text in the empty pad."
+state = "`normal` or `disabled`."
+options = "Other options of a Tk canvas, such as `width` and `height` in screen pixels."
+
+[SignaturePad.members]
+value = "The strokes, a copy. Setting it replaces them."
+is_empty = "Whether nothing is signed."
+to_svg = "The strokes as SVG text in `colour`."
+to_png = "The strokes as the bytes of a PNG, `scale` pixels to a design pixel, in `colour`."

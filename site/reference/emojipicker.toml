@@ -1,0 +1,35 @@
+[EmojiPicker]
+guide = """
+Use an emoji picker where people write messages, names or labels and may want an emoji in them. It is a panel: put it in a window, a popover or a drawer, and insert the emoji in `on_pick`.
+
+Typing in the search box looks through the Unicode names of all categories, such as "rocket" or "slice of pizza"; every word has to be in the name. Down moves from the search box to the squares and Enter picks the first result. In the squares the arrows, Home, End, Page Up and Page Down move, and Enter or Space picks. Tab goes from the search box to the categories and to the squares.
+
+The picker does not save the recent ones. Keep `recent` with the settings of the program and give it back the next time. Entries that are not in the catalogue, from an older version or a damaged file, are dropped.
+
+How the signs look is up to the fonts of the computer. On Linux, Tk 8.6 draws them in one colour, and drawing from a colour emoji font can end a program with an X error that Python cannot catch. So when such a font is installed, the picker asks Tk which font it would use for each sign before drawing it, and leaves a dashed box, which cannot be picked, for a sign that would come from the colour font. That lookup takes a moment the first time a page of signs is shown. It protects the panel only: a program that shows an emoji it got from somewhere else is not covered.
+
+Flags, skin tones and joined signs such as families are not offered, because Tk would show their parts one by one.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.emojipicker import EmojiPicker
+
+message = ttk.Entry(root, width=30)
+message.pack(fill="x", padx=20, pady=(20, 10))
+picker = EmojiPicker(root)
+picker.pack(padx=20, pady=(0, 20))
+picker.on_pick = lambda emoji: message.insert("insert", emoji)
+"""
+
+[EmojiPicker.options]
+recent = "The emoji picked before, newest first."
+state = "`normal` or `disabled`."
+outlined = "Whether the panel has its own outline; False inside a panel that has one."
+options = "Other options of a Tk frame."
+
+[EmojiPicker.members]
+value = "The emoji picked last, or an empty text."
+recent = "The latest picks, newest first, at most 32. Setting it replaces them."
+category = "The category shown, `Recent` or one of the others in `names`."
+on_pick = "A function that is called with the emoji at each pick, also when it is the same as the last."
+focus_set = "Puts the keyboard in the search box."
