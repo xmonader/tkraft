@@ -1,0 +1,56 @@
+[NotificationCentre]
+parts = ["notifications.Notification"]
+guide = """
+Use a notification centre for messages that a person may want to read later: finished jobs, failures, news from a server. For a message that only matters at this moment a `toast.Toast` is enough, and the centre can show one for each entry.
+
+The centre is a frame: put it in a side panel, a `navigation.Drawer` or a window of its own. Give the number of unread entries to an `indicators.Badge` with `on_change`.
+
+`post` may be called from a worker thread. Entries stand under the day of their time, the newest first, and only `limit` of them are kept. The time comes from the call or from `clock`, so a test can set it. The history is not saved: store `entries` yourself and post them again with their times.
+
+A click marks an entry read and calls `on_open`. Keys: Up, Down, Page Up, Page Down, Home and End move, Left and Right choose a button of the entry, Enter or Space presses it or opens the entry, M marks it read or unread and Delete removes it.
+"""
+sample = """
+from tkraft import toast
+from tkraft.indicators import Badge
+from tkraft.notifications import NotificationCentre
+
+badge = Badge(root)
+badge.pack(anchor="e", padx=10, pady=(10, 0))
+centre = NotificationCentre(root, toast=toast.Toast(root))
+centre.pack(fill="both", expand=True)
+centre.on_change = lambda unread: setattr(badge, "count", unread)
+centre.post("Backup finished", "1 204 files copied.", kind="success", actions=[("Open folder", lambda: None)])
+"""
+
+[NotificationCentre.options]
+limit = "How many entries are kept, from 1 to 10 000. The oldest go first."
+clock = "A function that returns the current `datetime`. None uses the clock of the computer."
+toast = "A `toast.Toast` that shows each new entry, or None."
+state = "`normal` or `disabled`. A disabled centre ignores the mouse and the keys and still takes posts."
+options = "Other options of a Tk frame."
+
+[NotificationCentre.members]
+on_open = "A function that is called with the entry when the user opens one."
+focus_set = "Gives the keyboard to the list of entries."
+
+[Notification]
+about = "One entry of a `NotificationCentre`."
+guide = """
+The centre makes these from what is posted. They cannot be changed: `mark_read` of the centre makes new ones.
+"""
+sample = """
+from tkraft.notifications import NotificationCentre
+
+centre = NotificationCentre(root)
+for entry in centre.entries:  # each one is a Notification
+    print(entry.time, entry.title, entry.read)
+"""
+
+[Notification.options]
+id = "The number that `post` returned."
+title = "The first line."
+text = "What more there is to say."
+kind = "`info`, `success`, `warning` or `error`."
+time = "When it happened, in local time."
+actions = "Pairs of the text of a button and its function, at most three."
+read = "Whether the person has read it."
