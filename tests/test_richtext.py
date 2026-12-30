@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import tkinter as tk
 import tkinter.font
 from collections.abc import Callable
@@ -13,7 +14,7 @@ from typing import Any
 import pytest
 
 from tkraft import look, rich_format, theme
-from tkraft.find import FindReplace
+from tkraft.find import FindReplace, Searcher
 from tkraft.richtext import CLIPBOARD_TYPE, FormatBar, RichTextEditor
 
 
@@ -698,3 +699,444 @@ def test_pasting_replaces_the_selection_in_one_step(tk_root: tk.Tk) -> None:
     keys(editor, "<<Paste>>")
     assert runs(editor) == [{"text": "twotwo", "bold": True}, {"text": " three"}]
     assert editor.undo() and editor.value == before and not editor.undo()
+
+
+# -- tables ---------------------------------------------------------------------------------------------------------------
+
+GRID = "| Item | Qty |\n|---|---|\n| Tea | 2 |\n| Milk | 1 |"
+
+
+def cells(editor: RichTextEditor, number: int = 0) -> list[list[str]]:
+    return [["".join(run["text"] for run in cell) for cell in row] for row in editor.value[number]["table"]["rows"]]
+
+
+def cursor(editor: RichTextEditor, row: int, column: int, end: bool = True) -> None:
+    editor.text.tag_remove("sel", "1.0", "end")
+    editor.text.mark_set("insert", editor._cell_range(row, column)[1 if end else 0])
+    editor.update()
+
+
+def test_a_table_is_shown_and_read_back(tk_root: tk.Tk) -> None:
+    value = rich_format.from_markdown("Before\n\n" + GRID + "\n\nAfter")
+    editor = show(tk_root, value)
+    assert editor.value == value
+    assert editor.text.get("1.0", "end-1c") == "Before\n\tItem\tQty\n\tTea\t2\n\tMilk\t1\nAfter"
+    assert str(editor.text.tag_cget(next(name for name in editor.text.tag_names("2.0") if name.startswith("cols-")), "tabs"))
+
+
+def test_columns_are_under_each_other_and_follow_the_text_and_the_alignment(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, "| Item | Qty |\n|---|--:|\n| A long name of a thing | 2 |\n| x | 100 |")
+
+    def box(row: int, column: int) -> tuple[int, int]:
+        start, end = editor._cell_range(row, column)
+        return editor.text.bbox(start)[0], editor.text.bbox(f"{end}-1c")[0] + editor.text.bbox(f"{end}-1c")[2]
+
+    assert box(1, 0)[0] == box(2, 0)[0] == box(3, 0)[0]
+    assert abs(box(2, 1)[1] - box(3, 1)[1]) <= 1 and box(2, 1)[0] > box(2, 0)[1], "right aligned, past the longest cell"
+    before = box(3, 1)[0]
+    cursor(editor, 3, 0)
+    write(editor, "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy")
+    assert box(3, 1)[0] > before, "the column grows with its text"
+
+
+def test_typing_goes_into_the_cell_and_never_breaks_the_table(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID)
+    cursor(editor, 2, 0)
+    write(editor, " pot")
+    editor.text.mark_set("insert", "3.0")
+    write(editor, "Oat ")
+    editor.text.insert(editor._cell_range(1, 1)[1], "\n\tx")
+    assert cells(editor) == [["Item", "Qty  x"], ["Tea pot", "2"], ["Oat Milk", "1"]]
+    assert len(editor.value) == 1
+
+
+def test_tab_goes_from_cell_to_cell_and_adds_a_row(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID)
+    cursor(editor, 1, 0)
+    keys(editor, "Tab")
+    assert editor.text.get("sel.first", "sel.last") == "Qty"
+    keys(editor, "Tab")
+    write(editor, "Jam")
+    assert cells(editor)[1] == ["Jam", "2"], "typing replaces the chosen cell"
+    keys(editor, "<Shift-Tab>")
+    assert editor.text.get("sel.first", "sel.last") == "Qty"
+    cursor(editor, 3, 1)
+    keys(editor, "Tab")
+    write(editor, "Egg")
+    assert cells(editor)[3] == ["Egg", ""] and len(cells(editor)) == 4
+    cursor(editor, 1, 0)
+    keys(editor, "<Shift-Tab>")
+    assert editor.text.index("insert") == editor._cell_range(1, 0)[1], "nothing before the first cell"
+    editor.undo()
+    editor.undo()
+    assert len(cells(editor)) == 3, "the new row is a step of its own"
+
+
+def test_enter_goes_down_and_out_of_the_table(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID)
+    cursor(editor, 1, 1)
+    keys(editor, "Return")
+    assert editor.text.index("insert") == editor._cell_range(2, 1)[1]
+    keys(editor, "Return", "Return")
+    write(editor, "after")
+    assert [block.get("table") is None for block in editor.value] == [False, True]
+    assert editor.value[1]["runs"] == [{"text": "after"}] and len(cells(editor)) == 3
+    cursor(editor, 1, 0, end=False)
+    keys(editor, "Return")
+    write(editor, "top")
+    assert editor.value[0]["runs"] == [{"text": "top"}] and cells(editor, 1)[0] == ["Item", "Qty"]
+
+
+def test_backspace_and_delete_stop_at_the_edge_of_a_cell(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, "up\n\n" + GRID + "\n\ndown")
+    cursor(editor, 3, 0, end=False)
+    keys(editor, "BackSpace")
+    assert editor.text.index("insert") == editor._cell_range(2, 1)[1]
+    keys(editor, "Delete")
+    cursor(editor, 4, 1)
+    keys(editor, "Delete")
+    assert not editor.undo_manager.can_undo, "Delete at the end of a cell does nothing"
+    editor.text.mark_set("insert", "5.0")
+    keys(editor, "BackSpace")
+    assert editor.text.index("insert") == editor.text.index("4.end")
+    editor.text.mark_set("insert", "1.end")
+    keys(editor, "Delete")
+    assert cells(editor, 1) == [["Item", "Qty"], ["Tea", "2"], ["Milk", "1"]] and len(editor.value) == 3
+    cursor(editor, 3, 0)
+    keys(editor, "BackSpace")
+    assert cells(editor, 1)[1] == ["Te", "2"]
+
+
+def test_an_empty_table_goes_with_backspace(tk_root: tk.Tk) -> None:
+    editor = show(tk_root)
+    editor.insert_table(2, 2)
+    keys(editor, "BackSpace")
+    assert editor.value == []
+
+
+def test_left_and_right_pass_over_the_start_of_a_row(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID)
+    cursor(editor, 2, 0, end=False)
+    keys(editor, "Left")
+    assert editor.text.index("insert") == editor.text.index("1.end")
+    keys(editor, "Right")
+    assert editor.text.index("insert") == "2.1"
+    keys(editor, "End", "Home")
+    assert editor.text.index("insert") == "2.1"
+
+
+def test_deleting_a_selection_clears_cells_and_takes_a_whole_table(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, "before\n\n" + GRID + "\n\nafter")
+    value = editor.value
+    select(editor, "3.3", "4.3")
+    keys(editor, "Delete")
+    assert cells(editor, 1) == [["Item", "Qty"], ["Te", ""], ["lk", "1"]]
+    editor.undo()
+    assert editor.value == value
+    select(editor, "1.2", "3.3")  # from the paragraph into the table
+    keys(editor, "BackSpace")
+    assert editor.value[0]["runs"] == [{"text": "be"}] and cells(editor, 1) == [["", ""], ["a", "2"], ["Milk", "1"]]
+    editor.undo()
+    select(editor, "1.2", "5.2")  # the table is chosen whole
+    keys(editor, "Delete")
+    assert editor.value == rich_format.from_markdown("beter")
+    editor.undo()
+    assert editor.value == value
+    select(editor, "2.0", "4.end")
+    keys(editor, "BackSpace")
+    assert [block["runs"] for block in editor.value] == [[{"text": "before"}], [], [{"text": "after"}]], "an empty line is left, as for any text"
+
+
+def test_rows_and_columns_are_added_and_taken_away_as_one_step_each(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID)
+    value = editor.value
+    cursor(editor, 2, 0)
+    assert editor.insert_row(below=False)
+    assert cells(editor) == [["Item", "Qty"], ["", ""], ["Tea", "2"], ["Milk", "1"]]
+    assert editor.insert_column(after=True)
+    assert cells(editor)[0] == ["Item", "", "Qty"]
+    assert editor.delete_column() and editor.delete_row()
+    assert editor.value == value
+    for _step in range(4):
+        editor.undo()
+    assert editor.value == value and not editor.undo_manager.can_undo
+    cursor(editor, 1, 0)
+    assert editor.delete_row()
+    assert cells(editor) == [["Tea", "2"], ["Milk", "1"]] and editor.value[0]["table"]["header"] is False
+    assert editor.delete_column() and editor.delete_column()
+    assert editor.value == []
+    assert editor.insert_row() is False and editor.delete_table() is False
+
+
+def test_header_and_column_alignment(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID)
+
+    def weight(index: str) -> str:
+        name = next(name for name in editor.text.tag_names(index) if name.startswith("para-"))
+        return tkinter.font.nametofont(str(editor.text.tag_cget(name, "font")), root=editor).actual("weight") if editor.text.tag_cget(name, "font") else "normal"
+
+    assert weight("1.1") == "bold" and weight("2.1") == "normal"
+    cursor(editor, 2, 1)
+    editor.set_align("right")
+    assert editor.value[0]["table"]["aligns"] == ["left", "right"] and editor.block == {"type": "table", "level": 0, "align": "right"}
+    assert editor.set_header(False) and weight("1.1") == "normal" and editor.value[0]["table"]["header"] is False
+    editor.undo()
+    assert editor.value[0]["table"]["header"] is True and weight("1.1") == "bold"
+    editor.set_block("heading", 1)
+    editor.toggle_block("bullet")
+    assert editor.value[0]["table"] and len(editor.value) == 1, "a table stays a table"
+
+
+def test_cells_have_the_inline_formats(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID)
+    select(editor, *editor._cell_range(2, 0))
+    keys(editor, "<Control-b>")
+    assert editor.value[0]["table"]["rows"][1][0] == [{"text": "Tea", "bold": True}]
+    select(editor, "2.1", "3.end")
+    editor.toggle("italic")
+    editor.toggle("underline")
+    rows = editor.value[0]["table"]["rows"]
+    assert all(run.get("italic") and run.get("underline") for row in rows[1:] for cell in row for run in cell)
+    assert not any("underline" in editor.text.tag_cget(name, "underline") or editor._formats.get(name) for name in editor.text.tag_names("2.0"))
+    keys(editor, "<Control-b>")
+    assert editor.format.get("bold"), "tabs between cells do not count against a format"
+
+
+def test_insert_table(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, "one two")
+    editor.text.mark_set("insert", "1.3")
+    assert editor.insert_table(2, 3)
+    write(editor, "h")
+    assert [block.get("table") is not None for block in editor.value] == [False, True, False]
+    assert cells(editor, 1) == [["h", "", ""], ["", "", ""]] and editor.value[2]["runs"] == [{"text": " two"}]
+    assert editor.insert_table() is False, "not a table in a table"
+    editor.undo()
+    editor.undo()
+    assert editor.value == rich_format.from_markdown("one two")
+    for wrong in ((0, 1), (1, 0), (1, 51), (101, 50)):
+        with pytest.raises(ValueError):
+            editor.insert_table(*wrong)
+
+
+def test_insert_table_from_the_menu_and_its_commands(tk_root: tk.Tk) -> None:
+    editor = show(tk_root)
+
+    def choose(text: str) -> None:
+        keys(editor, "<Shift-F10>")
+        items = {item.text: item for item in editor.menu.items if hasattr(item, "text")}
+        editor.menu.close()
+        items[text].command()
+        editor.update()
+
+    choose("Insert table")
+    assert len(cells(editor)) == 3
+    choose("Insert row below")
+    choose("Insert column right")
+    assert len(cells(editor)) == 4 and len(cells(editor)[0]) == 4
+    choose("Delete column")
+    choose("Delete row")
+    choose("Header row")
+    assert editor.value[0]["table"]["header"] is False and len(cells(editor)) == 3
+    choose("Delete table")
+    assert editor.value == []
+
+
+def test_copy_and_paste_of_cells(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID + "\n\nend")
+    select(editor, "2.1", "2.3")
+    editor.copy()
+    assert editor.clipboard_get() == "Te"
+    cursor(editor, 3, 0)
+    editor.paste()
+    assert cells(editor)[2] == ["MilkTe", "1"]
+    select(editor, "2.1", "2.end")  # both cells of a row
+    editor.copy()
+    assert editor.clipboard_get() == "Tea\t2"
+    cursor(editor, 3, 1)
+    editor.paste()
+    assert cells(editor) == [["Item", "Qty", ""], ["Tea", "2", ""], ["MilkTe", "Tea", "2"]], "the table grows to hold it"
+    editor.text.mark_set("insert", "4.end")
+    editor.paste()
+    assert len(editor.value) == 4 and cells(editor, 2) == [["Tea", "2"]] and editor.value[3]["runs"] == []
+    editor.undo()
+    assert len(editor.value) == 2
+
+
+def test_copy_of_a_whole_table_keeps_header_and_alignment(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, "a\n\n| x | y |\n|--:|---|\n| 1 | 2 |\n\nb")
+    original = editor.value[1]
+    select(editor, "1.0", "4.end")
+    editor.copy()
+    assert editor.cut()
+    assert editor.value == []
+    editor.paste()
+    assert editor.value[1] == original
+    other = show(tk_root)
+    other.paste()
+    assert other.value[1] == original
+
+
+def test_pasting_text_into_a_cell_stays_on_one_line(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID)
+    editor.clipboard_clear()
+    editor.clipboard_append("a\nb\tc")
+    cursor(editor, 2, 0)
+    editor.paste()
+    assert cells(editor)[1] == ["Teaa b c", "2"]
+    editor.clipboard_clear()
+    editor.clipboard_append(json.dumps(rich_format.from_markdown("- p\n- **q**")), type=CLIPBOARD_TYPE)
+    cursor(editor, 3, 0)
+    editor.paste()
+    assert cells(editor)[2] == ["Milkp q", "1"] and editor.value[0]["table"]["rows"][2][0][-1] == {"text": "q", "bold": True}
+    editor.undo_manager.clear()
+    editor.insert_rule()
+    assert len(editor.value) == 1 and not editor.undo_manager.can_undo, "no picture or line in a cell, and no undo step"
+
+
+def test_find_and_replace_work_in_cells(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID)
+    finder = Searcher(editor.text, editor.undo_manager)
+    pattern = re.compile("i")
+    assert finder.replace_all(pattern, "ee") == 1
+    assert cells(editor)[2] == ["Meelk", "1"]
+    assert finder.replace_all(re.compile("a\t2"), "z") == 1
+    assert len(cells(editor)) == 3 and all(len(row) == 2 for row in cells(editor))
+    editor.undo()
+    editor.undo()
+    assert cells(editor) == [["Item", "Qty"], ["Tea", "2"], ["Milk", "1"]]
+
+
+def test_a_table_has_lines_around_its_cells(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID)
+    lines = [frame for frame in editor._ruled if frame.winfo_ismapped()]
+    assert len([frame for frame in lines if frame.winfo_width() > 3]) == 4, "above each row and under the last"
+    assert len({frame.winfo_x() for frame in lines if frame.winfo_width() <= 3}) == 3
+    editor.value = []
+    editor.update()
+    assert not any(frame.winfo_ismapped() for frame in editor._ruled) and not editor._grids
+
+
+def test_a_wide_table_scrolls_sideways(tk_root: tk.Tk) -> None:
+    editor = show(tk_root, [{"table": {"rows": [["a long heading of a column"] * 8]}}])
+    assert editor.xscroll.winfo_ismapped()
+    editor.value = []
+    editor.update()
+    assert not editor.xscroll.winfo_ismapped()
+
+
+def test_a_readonly_editor_keeps_its_table(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID, state="readonly")
+    value = editor.value
+    cursor(editor, 2, 0)
+    keys(editor, "Tab", "Return", "BackSpace", "Delete")
+    assert not (editor.insert_row() or editor.delete_row() or editor.insert_column() or editor.delete_table() or editor.set_header(False))
+    assert editor.insert_table() is False and editor.value == value
+
+
+def test_a_table_is_shown_and_printed_elsewhere(tk_root: tk.Tk) -> None:
+    from tkraft.markdown import MarkdownView
+    from tkraft.print_layout import Document
+
+    editor = md(tk_root, GRID)
+    view = MarkdownView(tk_root, editor.to_markdown())
+    assert "\tMilk\t1" in view.get("1.0", "end"), "the Markdown view draws it as a table"
+    assert Document.from_blocks(editor.blocks()).to_bytes().startswith(b"%PDF")
+
+
+def test_rows_copied_from_the_middle_of_a_table_have_no_header(tk_root: tk.Tk) -> None:
+    editor = md(tk_root, GRID + "\n\nend")
+    select(editor, "2.1", "3.end")
+    editor.copy()
+    editor.text.tag_remove("sel", "1.0", "end")
+    editor.text.mark_set("insert", "4.end")
+    editor.paste()
+    pasted = editor.value[2]["table"]
+    assert pasted["header"] is False and len(pasted["rows"]) == 2
+
+
+def test_a_paste_never_makes_a_table_larger_than_allowed(tk_root: tk.Tk) -> None:
+    editor = show(tk_root, [{"table": {"rows": [["a", "b"]] * 2500}}])
+    editor.clipboard_clear()
+    editor.clipboard_append(json.dumps([{"table": {"rows": [["x", "y", "z"]]}}]), type=CLIPBOARD_TYPE)
+    cursor(editor, 2, 1)
+    editor.paste()
+    found = cells(editor)
+    assert len(found) == 2500 and len(found[0]) == 2 and found[1] == ["a", "x"]
+    assert editor.insert_row() is False and editor.insert_column() is False
+
+
+ACROSS = [{"table": {"header": True, "aligns": ["left", "right"], "rows": [["h1", "h2"], ["a", ""]]}}, {"type": "rule"}]
+
+
+def table_texts(document: list) -> list:
+    return [[["".join(run["text"] for run in cell) for cell in row] for row in block["table"]["rows"]] for block in document if "table" in block]
+
+
+@pytest.mark.parametrize("sequence", ["<Return>", "<Shift-Return>"])
+def test_enter_over_a_selection_that_starts_in_a_table_keeps_every_cell(tk_root: tk.Tk, sequence: str) -> None:
+    editor = show(tk_root, ACROSS)
+    editor.text.tag_add("sel", "1.3", "3.1")
+    editor.text.mark_set("insert", "3.1")  # outside the table, the other end inside it
+    keys(editor, sequence)
+    assert table_texts(editor.value) == [[["h1", ""], ["", ""]]]
+
+
+def test_a_table_inserted_over_a_selection_that_ends_in_a_table(tk_root: tk.Tk) -> None:
+    editor = show(tk_root, [{"runs": [{"text": "intro"}]}, ACROSS[0], {"runs": [{"text": "end"}]}])
+    editor.text.tag_add("sel", "1.0", "3.0")
+    editor.text.mark_set("insert", "1.0")
+    assert editor.insert_table(1, 2)
+    assert table_texts(editor.value)[0] == [["", ""]]
+    assert all(len(row) == 2 for table in table_texts(editor.value) for row in table)
+
+
+@pytest.mark.parametrize("start,end", [("2.1", "3.1"), ("1.0", "2.0")])
+def test_a_table_is_not_inserted_over_a_selection_that_leaves_one_around_it(tk_root: tk.Tk, start: str, end: str) -> None:
+    editor = show(tk_root, [ACROSS[0], {"runs": [{"text": "end"}]}])
+    before = editor.value
+    editor.text.tag_add("sel", start, end)
+    editor.text.mark_set("insert", end)
+    assert not editor.insert_table(1, 2)
+    assert editor.value == before
+
+
+def test_a_table_inserted_over_a_selection_that_ends_in_code(tk_root: tk.Tk) -> None:
+    editor = show(tk_root, [{"runs": []}, {"runs": [{"text": "gone"}]}, {"type": "code", "runs": [{"text": "x = 1"}]}])
+    editor.text.tag_add("sel", "1.0", "3.0")
+    editor.text.mark_set("insert", "1.0")
+    assert editor.insert_table(1, 2)
+    assert [block["type"] for block in editor.value if "table" not in block][-1] == "code"
+    assert table_texts(editor.value) == [[["", ""]]]
+
+
+def test_the_table_button_of_the_bar_inserts_a_table_and_then_offers_rows_and_columns(tk_root: tk.Tk) -> None:
+    editor = show(tk_root, toolbar=True)
+    assert editor.bar is not None
+    button, menu = editor.bar.buttons["table"], editor.bar.table_menu
+    button.focus_force()
+    button.event_generate("<Key-space>", when="now")
+    editor.update()
+    assert table_texts(editor.value) == [[["", "", ""]] * 3] and not menu.is_open
+    assert str(editor.focus_get()) == str(editor.text), "the keyboard is in the first cell"
+    button.invoke()
+    editor.update()
+    assert menu.is_open
+    items = {item.text: item for item in menu.items if hasattr(item, "text")}
+    assert {"Insert row above", "Insert row below", "Insert column left", "Insert column right", "Delete row", "Delete column",
+            "Delete table", "Header row"} == set(items)
+    menu.close()
+    items["Insert column right"].command()
+    assert len(table_texts(editor.value)[0][0]) == 4
+
+
+def test_the_table_button_is_off_in_code_and_when_the_text_cannot_be_edited(tk_root: tk.Tk) -> None:
+    editor = show(tk_root, [{"type": "code", "runs": [{"text": "x"}]}], toolbar=True)
+    assert editor.bar is not None
+    button = editor.bar.buttons["table"]
+    assert not button.enabled
+    editor.value = [{"runs": []}]
+    editor.update()
+    assert button.enabled
+    editor.configure(state="readonly")
+    editor.update()
+    assert not button.enabled

@@ -188,6 +188,7 @@ ICONS: dict[str, tuple[str, list[Op]]] = {
     "list_bullet": ("items points text format", [D(4.5, 6, 1.5), D(4.5, 12, 1.5), D(4.5, 18, 1.5), L(9.5, 6, 20, 6), L(9.5, 12, 20, 12), L(9.5, 18, 20, 18)]),
     "list_number": ("ordered items text format", [L(3.5, 4.8, 5.2, 3.8, 5.2, 9.2), L(3.3, 15.4, 4.8, 14.6, 6.3, 15.8, 3.4, 20, 6.6, 20), L(10.5, 6, 20, 6), L(10.5, 12, 20, 12), L(10.5, 18, 20, 18)]),
     "list_check": ("tasks todo ticked items text format", [L(3.2, 6.8, 5.2, 8.8, 9, 4.6), L(3.2, 16.8, 5.2, 18.8, 9, 14.6), L(13, 7, 20.5, 7), L(13, 17, 20.5, 17)]),
+    "table": ("grid rows columns cells text format", [R(3, 5, 18, 14, 2), L(3, 9.7, 21, 9.7), L(3, 14.3, 21, 14.3), L(9, 9.7, 9, 19), L(15, 9.7, 15, 19)]),
     "quote": ("citation text format", [L(4.5, 5, 4.5, 19), L(9.5, 7, 20, 7), L(9.5, 12, 20, 12), L(9.5, 17, 16, 17)]),
     "align_left": ("paragraph text format", [L(4, 5, 20, 5), L(4, 9.7, 14, 9.7), L(4, 14.3, 20, 14.3), L(4, 19, 11, 19)]),
     "align_center": ("centre paragraph text format", [L(4, 5, 20, 5), L(7, 9.7, 17, 9.7), L(4, 14.3, 20, 14.3), L(8.5, 19, 15.5, 19)]),

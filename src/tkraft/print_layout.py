@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import pdf
+from . import pdf, rich_format
 
 ALIGNS = ("left", "center", "right", "justify")
 RUN_KEYS = ("text", "bold", "italic", "underline", "strike", "code", "colour", "color", "highlight", "size", "family", "link")
@@ -1061,7 +1061,8 @@ class Document:
         missing have their usual value and keys that are unknown are ignored. A check block is ticked when ``checked`` is
         true; the picture of an image block is its ``image``, ``source``, ``src``, ``path`` or ``data``. The path of a ``src``
         starts at ``base_dir``, its ``width`` is in pixels of 1/96 inch, and its ``alt`` is printed when it cannot be read;
-        pictures are not fetched from the web."""
+        pictures are not fetched from the web. A block with ``table``, as ``rich_format`` describes it, is a table: its header
+        row is bold and repeated on every page, and its columns are aligned as ``aligns`` says."""
         document = cls(**options)
         numbers: dict[int, int] = {}
         before = ""
@@ -1095,6 +1096,9 @@ class Document:
                     numbers[level] = numbers.get(level, 0) + 1
                 marker = {"bullet": cls._dot(level), "number": f"{numbers.get(level)}."}.get(kind, "")
                 document._item(runs, marker, "" if kind != "check" else "done" if block.get("checked") else "open", level, align, strict=False)
+            elif block.get("table") is not None:
+                document._rich_table(block)
+                kind = "table"
             elif kind == "rule":
                 document.rule()
             elif kind == "image":
@@ -1114,6 +1118,16 @@ class Document:
                 document.paragraph("", align)._last_text().runs = runs_of(runs, base, strict=False)
             before = kind
         return document
+
+    def _rich_table(self, block: dict[str, Any]) -> None:
+        """A table of the rich text editor. Unlike ``table`` its numbers stand where the column says."""
+        table = rich_format.clean([block])[0]["table"]  # checks it and makes every row as long as the widest
+        base = replace(self.style, size=self.size * 0.92)
+        head = replace(base, bold=True)
+        rows = [[runs_of(cell, head if table["header"] and not number else base, "cell", strict=False) for cell in row]
+                for number, row in enumerate(table["rows"])]
+        titles = rows.pop(0) if table["header"] else [[] for _ in table["aligns"]]
+        self._add(_Table(titles, rows, table["aligns"], [0.0] * len(titles), base, True))
 
     def _last_text(self) -> _Text:
         last = self._blocks[-1]

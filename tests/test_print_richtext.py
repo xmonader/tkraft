@@ -10,8 +10,10 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tkraft import rich_format
-from tkraft.print_layout import Document, ImageOp
+from tkraft.print_layout import Document, ImageOp, TextOp
 from tkraft.richtext import RichTextEditor
 
 
@@ -65,3 +67,35 @@ def test_pictures_of_the_editor_print_and_a_missing_one_shows_its_description(tm
     for source in ("gone.png", "https://example.org/a.png", "data:image/png;base64,@@@"):
         data, sizes = pictures({"src": source, "alt": "A red dot"})
         assert sizes == [] and b"(A red dot)" in streams(data)
+
+
+GRID_TABLE = {"table": {"header": True, "aligns": ["left", "right"], "rows": [["Item", [{"text": "Qty"}]], ["Tea", "2"], ["Milk", "12"]]}}
+
+
+def spots(document: Document) -> dict[str, tuple[float, float, str]]:
+    """Where each text of the first page stands: its left end, its base line and the name of its font."""
+    return {op.text: (op.x, op.y, op.font.name) for op in document.layout().pages[0] if isinstance(op, TextOp)}
+
+
+def test_a_table_of_the_editor_prints_in_columns_with_its_header_and_alignment(tk_root: tk.Tk) -> None:
+    editor = RichTextEditor(tk_root, [GRID_TABLE, {"runs": [{"text": "after"}]}])
+    found = spots(Document.from_blocks(editor.value))
+    assert not any("\t" in text for text in found)
+    assert found["Item"][0] == found["Tea"][0] == found["Milk"][0] < found["Qty"][0]
+    assert found["Qty"][1] == found["Item"][1] < found["Tea"][1] < found["Milk"][1] < found["after"][1]
+    assert "Bold" in found["Item"][2] and "Bold" not in found["Tea"][2]
+    wide = {op.text: op.x + op.width for op in Document.from_blocks(editor.value).layout().pages[0] if isinstance(op, TextOp)}
+    assert wide["Qty"] == pytest.approx(wide["2"]) == pytest.approx(wide["12"]), "the right column ends in one line"
+
+
+def test_a_table_without_a_header_prints_no_bold_row_and_does_not_repeat_it() -> None:
+    rows = [[str(number), "x"] for number in range(200)]
+    layout = Document.from_blocks([{"table": {"header": False, "rows": rows}}]).layout()
+    texts = [op for page in layout.pages for op in page if isinstance(op, TextOp)]
+    assert len(layout.pages) > 1 and [op.text for op in texts].count("0") == 1
+    assert not any("Bold" in op.font.name for op in texts)
+
+
+def test_a_table_that_is_not_one_is_refused() -> None:
+    with pytest.raises(ValueError):
+        Document.from_blocks([{"table": {"rows": []}}])

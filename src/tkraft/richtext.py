@@ -21,6 +21,12 @@ undo step is a burst of typing or one command. ``undo_manager`` is an ``undo.Und
 
 ``on_change`` gets the whole document, which takes time for a long one; ``watch(callback)`` only says that it changed.
 A picture is a block of its own. A picture on the web is not loaded, and shows its description.
+
+Tables: ``insert_table``, the table button of the bar and "Insert table" of the context menu make one. Inside a table the
+button and the context menu add and take away rows and columns. In a table Tab goes to the next cell, and after the last one it adds a row; Shift+Tab goes back. Enter goes to the
+cell below, and from the last row to a paragraph after the table. Enter at the very start of a table that has no paragraph
+before it makes one. The align button aligns the column. A cell holds one line of text with the usual formats; a cell does not
+wrap, so a wide table scrolls sideways.
 """
 
 from __future__ import annotations
@@ -47,7 +53,7 @@ from . import input as inputs
 from . import theme as theme_api
 from .markdown import HEADING_SCALE
 from .navigation import PopupMenu, Toolbar, _ToolButton
-from .rich_format import LISTS, OBJECTS
+from .rich_format import LISTS, MAX_CELLS, MAX_COLUMNS, OBJECTS
 from .tooltip import Tooltip
 from .undo import UndoManager
 
@@ -82,8 +88,12 @@ class Para(NamedTuple):
     alt: str = ""
     width: int = 0
     more: bool = False
+    table: tuple[bool, tuple[str, ...]] = (False, ())  # of a row: whether there is a header, and the alignment of each column
 
 
+# A table is a line of the text for each row, which starts every cell with a tab: "\tname\tprice". Tab stops of a tag for each
+# table put the cells in columns. So selection, undo, search and the clipboard of the text work in it as anywhere else.
+ROW = "row"
 PLAIN = Para()
 _FIRST_HALF = re.compile("[\udcf0-\udcf4\ud800-\udbff]")  # what Python gets for the first byte or unit of such a character
 _HALF = re.compile("[\udc80-\udcff]")
@@ -127,7 +137,30 @@ def _joined(line: Line) -> Line:
 
 def _base(para: Para) -> str:
     """What decides the font of a line's text besides its formats."""
+    if para.type == ROW:
+        return "th" if para.table[0] and not para.more else ""
     return f"h{para.level}" if para.type == "heading" else "code" if para.type == "code" else ""
+
+
+def _cells(line: Line) -> list[Line]:
+    """The cells of the line of a row."""
+    found: list[Line] = []
+    for text, look_of in line:
+        for number, part in enumerate((text or "").split("\t")):
+            if number:
+                found.append([])
+            if part and found:
+                found[-1].append((part, look_of))
+    return found
+
+
+def _row_line(cells: Sequence[Line]) -> Line:
+    """The line of a row: a tab before every cell. Tabs have no format."""
+    return _joined([piece for cell in cells for piece in (("\t", ()), *cell)])
+
+
+def _bare_tabs(line: Line) -> Line:
+    return _row_line(_cells(line)) if line and (line[0][0] or "").startswith("\t") else line
 
 
 def to_lines(document: Iterable[dict[str, Any]]) -> tuple[list[Line], list[Para]]:
@@ -135,6 +168,12 @@ def to_lines(document: Iterable[dict[str, Any]]) -> tuple[list[Line], list[Para]
     lines: list[Line] = []
     paras: list[Para] = []
     for block in document:
+        if table := block.get("table"):
+            para = Para(ROW, table=(table["header"], tuple(table["aligns"])))
+            for number, row in enumerate(table["rows"]):
+                lines.append(_row_line([[(run["text"], _format(run)) for run in cell] for cell in row]))
+                paras.append(para._replace(more=number > 0))
+            continue
         para = Para(block["type"], block["level"], block["align"], block.get("checked", False), block.get("language", ""),
                     block.get("src", ""), block.get("alt", ""), block.get("width", 0))
         lines.append([(None, ())] if para.type in OBJECTS else [])
@@ -158,14 +197,31 @@ def to_blocks(lines: Iterable[Line], paras: Iterable[Para]) -> Iterator[dict[str
     """The blocks that lines of text stand for."""
     block: dict[str, Any] | None = None
     before: Para | None = None
+
+    def finished(found: dict[str, Any]) -> dict[str, Any]:
+        if "table" in found:
+            return rich_format.clean([found])[0]
+        return {**found, "runs": rich_format.join_runs(found["runs"])}
+
     for line, para in zip(lines, paras):
+        if para.type == ROW:
+            cells = [[{"text": text, **dict(look_of)} for text, look_of in cell] for cell in _cells(line)]
+            if block is not None and _goes_on(before, para):
+                block["table"]["rows"].append(cells)
+            else:
+                if block is not None:
+                    yield finished(block)
+                header = para.table[0] and not para.more
+                block = {"table": {"header": header, "aligns": list(para.table[1]), "rows": [cells]}}
+            before = para
+            continue
         runs = [{"text": text, **dict(look_of)} for text, look_of in line if text is not None]
         if block is not None and _goes_on(before, para):
             last = block["runs"][-1] if block["runs"] else {"text": ""}
             block["runs"] += [{**last, "text": "\n"}, *runs]
         else:
             if block is not None:
-                yield {**block, "runs": rich_format.join_runs(block["runs"])}
+                yield finished(block)
             block = {"type": para.type, "level": para.level, "align": para.align, "runs": runs}
             if para.type == "check":
                 block["checked"] = para.checked
@@ -175,7 +231,7 @@ def to_blocks(lines: Iterable[Line], paras: Iterable[Para]) -> Iterator[dict[str
                 block.update(src=para.src, alt=para.alt, width=para.width)
         before = para
     if block is not None:
-        yield {**block, "runs": rich_format.join_runs(block["runs"])}
+        yield finished(block)
 
 
 # -- the link window ----------------------------------------------------------------------------------------------------
@@ -295,6 +351,9 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         self._broken: dict[str, str] = {}
         self._labels: list[tk.Label] = []
         self._bars: list[tk.Frame] = []
+        self._ruled: list[tk.Frame] = []  # the lines of tables
+        self._grids: dict[str, list[int]] = {}  # by the tag of a table: where its columns start, and where the last ends
+        self._measured: dict[tuple[str, Format, str], int] = {}  # the widths of texts in cells: measuring asks Tk
         self._decor_job = self._bar_job = False
         self._drawn_width = 0
         self._find: finding.FindReplace | None = None
@@ -308,6 +367,10 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
                             padx=look.px(self, 14), pady=look.px(self, 10), insertwidth=look.px(self, 2))
         self.scroll = ttk.Scrollbar(self, orient="vertical", command=self.text.yview)
         self._show_scroll = look.hide_when_not_needed(self.scroll)
+        self.xscroll = ttk.Scrollbar(self, orient="horizontal", command=self.text.xview)  # for wide tables
+        self._show_xscroll = look.hide_when_not_needed(self.xscroll)
+        self.xscroll.grid(row=3, column=0, sticky="ew", padx=inset, pady=(0, inset))
+        self.xscroll.grid_remove()
         self.text.grid(row=2, column=0, sticky="nsew", padx=inset, pady=inset)
         self.scroll.grid(row=2, column=1, sticky="ns", padx=(0, inset), pady=look.px(self, 4))
         self.undo_manager = UndoManager(self, limit=undo_limit, merge_ms=0, bind_keys=False)
@@ -321,7 +384,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         self._real = f"{self.text}_real"
         self._watch_text()
         self._bind_keys()
-        self.text.configure(yscrollcommand=self._viewed)
+        self.text.configure(yscrollcommand=self._viewed, xscrollcommand=self._viewed_across)
         look.follow(self, self.restyle)
         if toolbar:
             self.bar = FormatBar(self, self)
@@ -407,6 +470,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         how to go back. Returns the index after the new text."""
         first, last = self._row(start), self._row(end)
         before = self._paras[first - 1:last]
+        lines = [_bare_tabs(line) if para.type == ROW else line for line, para in zip(lines, paras)]
         column = self._units("".join(text or "\ufffc" for text, _look in lines[-1])) if kind == "text" else 0
         after = f"{first + len(lines) - 1}.{column + (int(start.split('.')[1]) if len(lines) == 1 else 0)}"
         if kind == "text":
@@ -446,6 +510,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             self._paras[first - 1:last] = paras
             del self._counts[first - 1:]
             self._dress(first, first + len(paras) - 1)
+            self._layout(first, first + len(paras) - 1)
         finally:
             self._raw("configure", "-state", state)
         return end
@@ -581,7 +646,12 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         if not text:
             return
         index = self._at(index)
-        para, parts = self._paras[self._row(index) - 1], text.split("\n")
+        if index != (index := self._inside(index)) and self.text.compare("insert", "==", f"{index} linestart"):
+            self.text.mark_set("insert", index)  # typing goes on where its text went
+        para = self._paras[self._row(index) - 1]
+        if para.type == ROW:  # a cell is one line
+            text = text.replace("\n", " ").replace("\t", " ")
+        parts = text.split("\n")
         look_of = self._typing_format(index)
         lines: list[Line] = [[(part, look_of)] if part else [] for part in parts]
         with self._step("Typing", typing=True):
@@ -603,6 +673,9 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             return
         first, last = self._row(start), self._row(end)
         head, tail = self._paras[first - 1], self._paras[last - 1]
+        if any(para.type == ROW for para in self._paras[first - 1:last]):
+            self._erase_rows(start, end)
+            return
         if first == last:
             para = PLAIN if head.type in OBJECTS else head
         else:
@@ -633,6 +706,314 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             self._change(start, end, [[]], [para])
         self._pending = (start, look_of) if behind and look_of else None
 
+    def _erase_rows(self, start: str, end: str) -> None:
+        """Delete where there is a table. A table that is chosen whole goes; of one that is chosen in part only the text of
+        the cells goes, never a cell."""
+        first, last = self._row(start), self._row(end)
+        low = int(start.split(".")[1])
+        look_of = self._format_at(start)
+        inside = first == last and "\t" not in self.text.get(start, end)
+        lines: list[Line] = []
+        paras: list[Para] = []
+        ends: list[str] = []  # "left" for what stays before the start, "right" for what stays after the end
+        if first == last:
+            tabs = self.text.get(start, end).count("\t")
+            lines, paras = [[("\t" * tabs, ())] if tabs else []], [self._paras[first - 1]]
+        else:
+            start_of_change, end_of_change = f"{first}.0", self.text.index(f"{last}.end")
+            for row in range(first, last + 1):
+                para = self._paras[row - 1]
+                left = start if row == first else f"{row}.0"
+                right = end if row == last else self.text.index(f"{row}.end")
+                if para.type == ROW:
+                    top, bottom = self._span(row)
+                    if (first < top or first == top and low <= 1) and (last > bottom or last == bottom and self.text.compare(end, "==", f"{bottom}.end")):
+                        continue  # the whole table
+                    tabs = self.text.get(left, right).count("\t")
+                    kept = [*self._slice(f"{row}.0", left)[0], *([("\t" * tabs, ())] if tabs else []), *self._slice(right, f"{row}.end")[0]]
+                    lines.append(_joined(kept))
+                    paras.append(para)
+                    ends.append("")
+                elif row == first:
+                    lines.append(self._slice(f"{row}.0", start)[0])
+                    paras.append(PLAIN if para.type in OBJECTS and not lines[-1] else para)
+                    ends.append("left")
+                elif row == last:
+                    piece = self._slice(end, f"{row}.end")[0]
+                    kept_para = PLAIN if para.type in OBJECTS and not piece else para._replace(more=False)
+                    if ends and ends[-1] == "left" and kept_para.type not in OBJECTS and paras[-1].type not in OBJECTS:  # they join
+                        lines[-1] = _joined([*lines[-1], *piece])
+                        paras[-1] = paras[-1] if low else kept_para
+                        ends[-1] = ""
+                    else:
+                        lines.append(piece)
+                        paras.append(kept_para)
+                        ends.append("right")
+            if len(lines) > 1 and ends[0] == "left" and not low and not lines[0]:  # all of that line was chosen
+                del lines[0], paras[0]
+            if not lines:
+                lines, paras = [[]], [PLAIN]
+        behind = self.text.compare("insert", "!=", start) or bool(self.text.tag_ranges("sel"))
+        with self._step("Typing", typing=True):
+            if inside or first == last:
+                self._change(start, end, lines, paras)
+            else:
+                self._change(start_of_change, end_of_change, lines, paras)
+        if look.alive(self):
+            self.text.mark_set("insert", self._inside(self._at(start)))
+            self._pending = (self._at(start), look_of) if behind and look_of else None
+
+    # -- tables -------------------------------------------------------------------------------------------------------
+
+    def _in_table(self, row: int) -> bool:
+        return self._paras[row - 1].type == ROW
+
+    def _span(self, row: int) -> tuple[int, int]:
+        """The first and last line of the table of a line."""
+        first = last = row
+        while self._continues(first - 1):
+            first -= 1
+        while last < len(self._paras) and self._continues(last):
+            last += 1
+        return first, last
+
+    def _inside(self, index: str) -> str:
+        """An index, moved into the first cell when it is before it."""
+        row, column = index.split(".")
+        return f"{row}.1" if column == "0" and self._paras[int(row) - 1].type == ROW and self.text.compare(f"{row}.0", "<", f"{row}.end") else index
+
+    def _cell_at(self, index: str) -> int:
+        """The number of the cell of an index in a row, from 0."""
+        row = self._row(index)
+        return max(0, self.text.get(f"{row}.0", index).count("\t") - 1)
+
+    def _cell_range(self, row: int, column: int) -> tuple[str, str]:
+        parts = self.text.get(f"{row}.0", f"{row}.end").split("\t")
+        start = self._units("\t".join(parts[:column + 1])) + 1
+        return f"{row}.{start}", f"{row}.{start + self._units(parts[column + 1])}"
+
+    def _go_to_cell(self, row: int, column: int, select: bool = False) -> None:
+        start, end = self._cell_range(row, column)
+        self.text.tag_remove("sel", "1.0", "end")
+        if select and start != end:
+            self.text.tag_add("sel", start, end)
+        self.text.mark_set("insert", end)
+        self.text.see(start)
+        self.text.see("insert")
+        self._burst = self._pending = None
+
+    def _table(self, row: int) -> tuple[int, int, bool, list[str], list[list[Line]]]:
+        """The table of a line: its first and last line, header, alignments and cells."""
+        first, last = self._span(row)
+        header, aligns = self._paras[first - 1].table
+        return first, last, header, list(aligns), [_cells(line) for line in self._slice(f"{first}.0", f"{last}.end")]
+
+    def _rebuild(self, first: int, last: int, header: bool, aligns: list[str], cells: list[list[Line]], name: str) -> None:
+        """Put a table in the place of another, as one undo step."""
+        para = Para(ROW, table=(header, tuple(aligns)))
+        with self._step(name):
+            self._change(f"{first}.0", self.text.index(f"{last}.end"), [_row_line(row) for row in cells],
+                         [para._replace(more=number > 0) for number in range(len(cells))])
+
+    def _cursor_cell(self) -> tuple[int, int] | None:
+        """The line and the cell of the cursor, when it is in a table and the editor can be edited."""
+        if self.state != "normal":
+            return None
+        index = self._at("insert")
+        return (self._row(index), self._cell_at(index)) if self._in_table(self._row(index)) else None
+
+    def insert_table(self, rows: int = 3, columns: int = 3, header: bool = True) -> bool:
+        """Insert an empty table at the cursor, the first row of which is a header. False inside a table or a code block."""
+        ctl.whole(columns, "columns", 1, MAX_COLUMNS)
+        ctl.whole(rows, "rows", 1, MAX_CELLS // columns)
+        chosen = self._selection()
+        start = chosen[0] if chosen else self._at("insert")
+        row = self._row(start)
+        para = self._paras[row - 1]
+        leaving = False  # whether the selection takes the whole table away, so that the new one is not inside it
+        if chosen is not None and para.type == ROW:
+            top, bottom = self._span(row)
+            leaving = (row == top and int(start.split(".")[1]) <= 1
+                       and self.text.compare(chosen[1], ">=", f"{bottom}.end"))
+        if self.state != "normal" or para.type == "code" or para.type == ROW and not leaving:
+            return False
+        lines, paras = to_lines([{"table": {"header": bool(header), "aligns": ["left"] * columns, "rows": [[[]] * columns] * rows}}])
+        with self._step("Insert table"):
+            self._erase_selection()
+            index = self._at("insert")
+            if self._paras[self._row(index) - 1].type in (ROW, "code"):  # the selection ran into one: go in above it
+                index = f"{self._row(index)}.0"
+                self._change(index, index, [[], []], [PLAIN, self._paras[self._row(index) - 1]])
+            row = self._row(index) + (not index.endswith(".0"))  # text before it keeps its line
+            self._put(index, lines, paras)
+        if look.alive(self):
+            self._go_to_cell(row, 0)
+        return True
+
+    def insert_row(self, below: bool = True) -> bool:
+        """Add a row to the table with the cursor, below or above its row."""
+        place = self._cursor_cell()
+        if place is None:
+            return False
+        first, last, header, aligns, cells = self._table(place[0])
+        if (len(cells) + 1) * len(aligns) > MAX_CELLS:
+            return False
+        number = place[0] - first + bool(below)
+        cells.insert(number, [[] for _ in aligns])
+        self._rebuild(first, last, header, aligns, cells, "Insert row")
+        if look.alive(self):
+            self._go_to_cell(first + number, place[1])
+        return True
+
+    def delete_row(self) -> bool:
+        """Delete the row with the cursor; the table goes with its last row."""
+        place = self._cursor_cell()
+        if place is None:
+            return False
+        first, last, header, aligns, cells = self._table(place[0])
+        if len(cells) == 1:
+            return self.delete_table()
+        number = place[0] - first
+        del cells[number]
+        self._rebuild(first, last, header and number > 0, aligns, cells, "Delete row")
+        if look.alive(self):
+            self._go_to_cell(first + min(number, len(cells) - 1), place[1])
+        return True
+
+    def insert_column(self, after: bool = True) -> bool:
+        """Add a column to the table with the cursor, after or before its cell."""
+        place = self._cursor_cell()
+        if place is None:
+            return False
+        first, last, header, aligns, cells = self._table(place[0])
+        if len(aligns) >= MAX_COLUMNS or (len(aligns) + 1) * len(cells) > MAX_CELLS:
+            return False
+        number = place[1] + bool(after)
+        aligns.insert(number, "left")
+        for row in cells:
+            row.insert(number, [])
+        self._rebuild(first, last, header, aligns, cells, "Insert column")
+        if look.alive(self):
+            self._go_to_cell(place[0], number)
+        return True
+
+    def delete_column(self) -> bool:
+        """Delete the column with the cursor; the table goes with its last column."""
+        place = self._cursor_cell()
+        if place is None:
+            return False
+        first, last, header, aligns, cells = self._table(place[0])
+        if len(aligns) == 1:
+            return self.delete_table()
+        del aligns[place[1]]
+        for row in cells:
+            del row[place[1]]
+        self._rebuild(first, last, header, aligns, cells, "Delete column")
+        if look.alive(self):
+            self._go_to_cell(place[0], min(place[1], len(aligns) - 1))
+        return True
+
+    def delete_table(self) -> bool:
+        """Delete the table with the cursor."""
+        place = self._cursor_cell()
+        if place is None:
+            return False
+        first, last = self._span(place[0])
+        with self._step("Delete table"):
+            if last < len(self._paras):
+                self._change(f"{first}.0", f"{last + 1}.0", [[]], [self._paras[last]])
+                after = f"{first}.0"
+            elif first > 1:
+                after = self.text.index(f"{first - 1}.end")
+                self._change(after, self.text.index(f"{last}.end"), [[]], [self._paras[first - 2]])
+            else:
+                after = "1.0"
+                self._change("1.0", self.text.index(f"{last}.end"), [[]], [PLAIN])
+        self._caret_to(after)
+        return True
+
+    def set_header(self, header: bool) -> bool:
+        """Whether the first row of the table with the cursor is a header."""
+        place = self._cursor_cell()
+        if place is None:
+            return False
+        first, last = self._span(place[0])
+        self._set_paras(first, [para._replace(table=(bool(header), para.table[1])) for para in self._paras[first - 1:last]], "Header row")
+        return True
+
+    def _layout(self, first: int, last: int) -> None:
+        """Set the columns of the tables that the lines ``first`` to ``last`` touch."""
+        first, last = max(1, first - 1), min(len(self._paras), last + 1)
+        rows = [row for row in range(first, last + 1) if self._in_table(row)]
+        if not rows and not self._grids:
+            return
+        for tag in self._grids:
+            self._raw("tag", "remove", tag, f"{first}.0", f"{last + 1}.0")
+        done = 0
+        for row in rows:
+            if row > done:
+                top, done = self._span(row)
+                self._set_columns(top, done)
+        for tag in [tag for tag in self._grids if not self._raw("tag", "ranges", tag)]:
+            self._raw("tag", "delete", tag)
+            del self._grids[tag]
+
+    def _set_columns(self, first: int, last: int) -> None:
+        header, aligns = self._paras[first - 1].table
+        pad = look.px(self, 10)
+        widths = [look.px(self, 40)] * len(aligns)
+        for number, line in enumerate(self._slice(f"{first}.0", f"{last}.end")):
+            base = "th" if header and not number else ""
+            for column, cell in enumerate(_cells(line)[:len(aligns)]):
+                widths[column] = max(widths[column], sum(self._width(text or "", look_of, base) for text, look_of in cell) + 2 * pad)
+        edges, stops = [0], []
+        for wide, align in zip(widths, aligns):
+            left, right = edges[-1], edges[-1] + wide
+            stops.append(f"{left + pad} left" if align == "left" else f"{right - pad} right" if align == "right" else f"{(left + right) // 2} center")
+            edges.append(right)
+        tag = f"cols-{'-'.join(stops).replace(' ', '')}-{edges[-1]}"
+        if tag not in self._grids:
+            self._grids[tag] = edges
+            self.text.tag_configure(tag, tabs=" ".join(stops))
+        self._raw("tag", "remove", tag, f"{first}.0", f"{last + 1}.0")
+        self._raw("tag", "add", tag, f"{first}.0", f"{last + 1}.0")
+
+    def _width(self, text: str, look_of: Format, base: str) -> int:
+        wide = self._measured.get((text, look_of, base))
+        if wide is None:
+            if len(self._measured) >= 4 * MAX_CELLS:
+                self._measured.clear()
+            wide = self._measured[(text, look_of, base)] = self._font(look_of, base).measure(text)
+        return wide
+
+    def _draw_tables(self, found: list[tuple[int, int, int, int, int]]) -> None:
+        """Lines around the cells: ``found`` holds x, y, width, height and whether it is the one under a header."""
+        palette = self._colours()
+        while len(self._ruled) < len(found):
+            self._ruled.append(self._beside(tk.Frame(self.text, borderwidth=0)))
+        for frame, (x, y, wide, high, strong) in zip(self._ruled, found):
+            frame.configure(background=palette["text_muted" if strong else "border"])
+            frame.place(x=x, y=y, width=wide, height=high, bordermode="outside")
+        for frame in self._ruled[len(found):]:
+            frame.place_forget()
+
+    def _grid_lines(self, row: int, info: tuple[int, int, int, int, int]) -> list[tuple[int, int, int, int, int]]:
+        """What to draw around the cells of one row, whose line is ``info``."""
+        edges = next((self._grids[tag] for tag in self.text.tag_names(f"{row}.0") if tag in self._grids), None)
+        if edges is None:
+            return []
+        x, y, _wide, high, _base_line = info
+        line, gap = look.px(self, 1), look.px(self, 8)
+        shown = self._shown[row - 1]
+        top = y + (gap if "table_first" in shown else 0)
+        bottom = y + high - (gap if "table_last" in shown else 0)
+        under = _base(self._paras[row - 2]) == "th" if row > 1 and self._continues(row - 1) else False
+        found = [(x, top, edges[-1] + line, line * 2 if under else line, int(under))]
+        found += [(x + edge, top, line, bottom - top + line, 0) for edge in edges]
+        if "table_last" in shown:
+            found.append((x, bottom, edges[-1] + line, line, 0))
+        return found
+
     # -- what is shown -------------------------------------------------------------------------------------------
 
     def _continues(self, number: int) -> bool:
@@ -644,7 +1025,10 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         found = [self._para_tag(para)]
         after = self._paras[number + 1] if number + 1 < len(self._paras) else None
         above, below = self._continues(number), after is not None and self._continues(number + 1)
-        if para.type == "code":
+        if para.type == ROW:
+            found += [] if above else ["table_first"]
+            found += [] if below else ["table_last"]
+        elif para.type == "code":
             found += [] if above else ["code_first"]
             found += [] if below else ["code_last"]
         else:
@@ -684,7 +1068,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             row = end + 1
 
     def _para_tag(self, para: Para) -> str:
-        name = f"para-{para.type}-{para.level}-{para.align}{'-done' if para.checked else ''}"
+        name = f"para-{para.type}-{para.level}-{para.align}{'-done' if para.checked else ''}{'-th' if para.type == ROW and _base(para) else ''}"
         if name not in self._para_tags:
             self._para_tags[name] = para
             self._style_para(name, para)
@@ -700,6 +1084,10 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
                                   "spacing3": px(4)}
         if para.type == "heading":
             wanted.update(font=self._font((), _base(para)), spacing1=px({1: 14, 2: 12, 3: 10}[para.level]), spacing3=px(5))
+        elif para.type == ROW:
+            wanted.update(wrap="none", spacing1=px(5), spacing3=px(5))
+            if _base(para):
+                wanted.update(font=self._font((), "th"))
         elif para.type in LISTS:
             wanted.update(spacing1=px(2), spacing3=px(2))
         elif para.type == "quote":
@@ -732,7 +1120,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         if "size" in wanted:
             points = abs(int(tkfont.nametofont(name, root=self._root()).actual("size"))) or 10
             factor = wanted["size"] / points
-        weight = "bold" if "bold" in wanted or base.startswith("h") else "normal"
+        weight = "bold" if "bold" in wanted or base.startswith("h") or base == "th" else "normal"
         found = look.font(self, name, factor, weight, "italic" if "italic" in wanted else "roman")
         if "family" not in wanted or fixed:
             return found
@@ -787,18 +1175,22 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
                             selectforeground=palette["accent_text"], cursor="arrow" if self.state == "disabled" else "xterm",
                             takefocus=0 if self.state == "disabled" else 1)
         fieldbox.paint_bar(self.scroll, palette["field"])
+        fieldbox.paint_bar(self.xscroll, palette["field"])
         self._line.configure(background=palette["border"])
         self._hint.configure(background=palette["field"], foreground=palette["text_disabled" if self.state == "disabled" else "text_muted"],
                              font=look.font(self))
         px = lambda value: look.px(self, value)  # noqa: E731
         for name, spaces in {"joined_above": {"spacing1": 0}, "joined_below": {"spacing3": px(2)}, "before_code": {"spacing3": px(12)},
                              "after_code": {"spacing1": px(12)}, "code_first": {"spacing1": px(10)}, "code_last": {"spacing3": px(10)},
-                             "top": {"spacing1": px(4)}, "apart": {"spacing1": px(APART)}}.items():
+                             "top": {"spacing1": px(4)}, "apart": {"spacing1": px(APART)}, "table_first": {"spacing1": px(13)},
+                             "table_last": {"spacing3": px(13)}}.items():
             self.text.tag_configure(name, **spaces)
         for name, para in self._para_tags.items():
             self._style_para(name, para)
         for (look_of, base), name in self._tags.items():
             self._style_text(name, look_of, base)
+        self._measured.clear()  # the fonts may be others now
+        self._layout(1, len(self._paras))
         self._edge()
         self._draw_rule()
         for (source, _width), picture in self._pictures.items():
@@ -851,6 +1243,10 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         self._show_scroll(first, last)
         self._decorate_later()
 
+    def _viewed_across(self, first: str, last: str) -> None:
+        self._show_xscroll(first, last)
+        self._decorate_later()
+
     def _decorate_later(self) -> None:
         if not self._decor_job:
             self._decor_job = True
@@ -872,6 +1268,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         number = self._row(self.text.index("@0,0")) - 1
         labels: list[tuple[int, tuple[Any, ...], int, int]] = []
         bars: list[tuple[int, int]] = []
+        ruled: list[tuple[int, int, int, int, int]] = []
         edge = look.px(self, 14)
         while number < len(self._paras):
             row, para = number + 1, self._paras[number]
@@ -887,6 +1284,8 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             elif info is not None and para.type == "image" and para.src in self._broken:
                 labels.append((number, ("note", f"{para.alt or os.path.basename(para.src)[:80]}: {self._broken[para.src]}"),
                                info[0] + info[2] + look.px(self, 8), info[1] + info[3] // 2))
+            if para.type == ROW and info is not None:
+                ruled += self._grid_lines(row, info)
             if para.type == "code" and number and self._paras[number - 1].type == "code" and not self._continues(number) and info is not None:
                 bars.append((info[1], -look.px(self, 6)))  # a gap between two blocks of code
             if para.type == "quote":
@@ -930,6 +1329,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
                 label.place(x=x, y=y - round(look.font(self).metrics("ascent") * 0.36), anchor="e", bordermode="outside")
         for label in self._labels[len(labels):]:
             label.place_forget()
+        self._draw_tables(ruled)
 
     def _beside(self, widget: Any) -> Any:
         """A decoration lets the wheel through to the text."""
@@ -1119,7 +1519,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             start, end = chosen
             if self._row(end) - self._row(start) > SURVEY_ROWS:
                 end = f"{self._row(start) + SURVEY_ROWS}.0"
-            found = {look_of for line in self._slice(start, end) for text, look_of in line if text is not None}
+            found = {look_of for line in self._slice(start, end) for text, look_of in line if text is not None and text.strip("\t")}
             if found:
                 return list(found)
         return [self._typing_format(self._at("insert"))]
@@ -1168,7 +1568,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         else:
             first = self._row(chosen[0]) - 1
             found = [name in dict(look_of) for number, line in enumerate(self._slice(*chosen)) for text, look_of in line
-                     if text is not None and self._paras[first + number].type != "code"]
+                     if text is not None and text.strip("\t") and self._paras[first + number].type != "code"]
             on = bool(found) and all(found)
         self.set_format(**{name: not on})
 
@@ -1204,6 +1604,10 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
     def block(self) -> dict[str, Any]:
         """``type``, ``level`` and ``align`` of the block with the cursor (the first of a selection)."""
         para = self._paras[self._rows()[0] - 1]
+        if para.type == ROW:
+            chosen = self._selection()
+            column = self._cell_at(self._inside(chosen[0] if chosen else self._at("insert")))
+            return {"type": "table", "level": 0, "align": para.table[1][min(column, len(para.table[1]) - 1)]}
         return {"type": para.type, "level": para.level, "align": para.align}
 
     def set_block(self, kind: str, level: int | None = None, language: str = "") -> None:
@@ -1219,7 +1623,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         paras: list[Para] = []
         for number in range(first - 1, last):
             old = self._paras[number]
-            if old.type in OBJECTS:
+            if old.type in (*OBJECTS, ROW):
                 paras.append(old)
                 continue
             depth = level if level is not None else 1 if kind == "heading" else old.level if kind in LISTS and old.type in LISTS else 0
@@ -1242,7 +1646,21 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             raise ValueError(f"align must be one of {', '.join(rich_format.ALIGNS)}, not {align!r}")
         if self.state == "normal":
             first, last = self._rows()
-            self._set_paras(first, [para if para.type in ("code", "rule") else para._replace(align=align) for para in self._paras[first - 1:last]], "Align")
+            paras, chosen = self._paras[first - 1:last], self._selection()
+            start, end = chosen or (self._at("insert"),) * 2
+            one_table = all(para.type == ROW for para in paras) and (first, last) == self._span(first)
+            columns: set[int] | None = None  # all of them
+            if one_table:
+                low, high = sorted((self._cell_at(self._inside(start)), self._cell_at(self._inside(end))))
+                columns = set(range(low, high + 1))
+
+            def aligned(para: Para) -> Para:
+                if para.type != ROW:
+                    return para if para.type in ("code", "rule") else para._replace(align=align)
+                header, aligns = para.table
+                return para._replace(table=(header, tuple(align if columns is None or number in columns else old for number, old in enumerate(aligns))))
+
+            self._set_paras(first, [aligned(para) for para in paras], "Align")
 
     def indent(self, step: int = 1) -> bool:
         """Move the chosen list items ``step`` levels in, or out when it is negative. In a code block it adds or takes
@@ -1333,7 +1751,7 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         lines = self._slice(start, end)
         paras = self._paras[self._row(start) - 1:self._row(end)]
         kind = "look"
-        if len(lines) > 1 or paras[0].type in OBJECTS:
+        if len(lines) > 1 or paras[0].type in OBJECTS or "\t" in self.text.get(start, end) and paras[0].type == ROW:
             text = None  # the text of several blocks stays
         if text is not None and text != "\n".join("".join(part or "" for part, _look in line) for line in lines):
             text = rich_format.clean_text(text).replace("\n", " ") or address
@@ -1429,6 +1847,8 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         if self.state != "normal" or not document:
             return
         lines, paras = to_lines(document)
+        if self._in_table(self._row(self._at("insert"))) and any(para.type in OBJECTS for para in paras):
+            return  # a cell holds text only
         with self._step(name):
             self._erase_selection()
             after = self._put(self._at("insert"), lines, paras)
@@ -1452,7 +1872,10 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         row, para = self._row(index), self._paras[self._row(index) - 1]
         lines, paras = list(lines), list(paras)
         head, tail = not index.endswith(".0"), self.text.compare(index, "<", f"{row}.end")
+        if para.type == ROW:
+            return self._put_in_table(self._inside(index), lines, paras)
         if para.type == "code":  # code takes the text
+            lines = [_row_line(_cells(line))[1:] if other.type == ROW else line for line, other in zip(lines, paras)]
             lines = [line for line in lines if (None, ()) not in line] or [[]]
             return self._change(index, index, lines, [para, *[para._replace(more=True)] * (len(lines) - 1)])
         if para.type in OBJECTS and not head:
@@ -1462,19 +1885,46 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
             return self._change(index, index, [[], *lines], [para, *paras])
         extra = 0
         single = len(lines) == 1
-        if paras[0].type in OBJECTS:
+        if paras[0].type in (*OBJECTS, ROW):
             if head:
                 lines, paras = [[], *lines], [para, *paras]
         elif head or (single and (tail or para != PLAIN)):
             paras[0] = para
         else:
             paras[0] = paras[0]._replace(more=False)
-        if paras[-1].type in OBJECTS:  # room to go on typing
+        if paras[-1].type in (*OBJECTS, ROW):  # room to go on typing
             lines, paras, extra = [*lines, []], [*paras, para._replace(more=False) if tail else PLAIN], 1
         elif len(lines) > 1 and not lines[-1] and (tail or paras[-1] == PLAIN):
             paras[-1] = para._replace(more=False)
         after = self._change(index, index, lines, paras)
         return f"{self._row(after)}.0" if extra else after
+
+    def _put_in_table(self, index: str, lines: list[Line], paras: list[Para]) -> str:
+        """Paste at a cell. A table goes into the cells from there on, and the table grows to hold it; other text goes
+        into the one cell, on one line."""
+        row, column = self._row(index), self._cell_at(index)
+        if not all(para.type == ROW for para in paras):
+            pieces: Line = []
+            for number, (line, other) in enumerate(zip(lines, paras)):
+                found = [piece for cell in _cells(line) for piece in (*cell, (" ", ()))][:-1] if other.type == ROW else line
+                found = [piece for piece in found if piece[0] is not None]
+                pieces += [(" ", ()), *found] if number and found else found
+            pieces = _joined([((text or "").replace("\t", " "), look_of) for text, look_of in pieces])
+            return self._change(index, index, [pieces], [self._paras[row - 1]])
+        first, last, header, aligns, cells = self._table(row)
+        given = [_cells(line) for line in lines]
+        top = row - first
+        wide = min(MAX_COLUMNS, max(len(aligns), column + max(len(found) for found in given)))
+        if wide * len(cells) > MAX_CELLS:
+            wide = len(aligns)  # no room for more columns
+        high = max(len(cells), min(MAX_CELLS // wide, top + len(given)))
+        aligns += ["left"] * (wide - len(aligns))
+        cells = [[*found, *([] for _ in range(wide - len(found)))] for found in [*cells, *([] for _ in range(high - len(cells)))]]
+        for number, found in enumerate(given[: high - top]):
+            cells[top + number][column : column + len(found)] = found[: wide - column]
+        self._rebuild(first, last, header, aligns, cells, "Paste")
+        end_row = first + min(high, top + len(given)) - 1
+        return self._cell_range(end_row, min(wide, column + len(given[-1])) - 1)[1]
 
     # -- the clipboard -------------------------------------------------------------------------------------------------------------
 
@@ -1488,6 +1938,19 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         paras = self._paras[first - 1:last]
         if last > first and chosen[1].endswith(".0") and not self._continues(last - 1) and self.text.compare(chosen[1], "<", f"{last}.end"):
             paras[-1] = PLAIN  # only the line end before it was chosen
+        if first == last and paras[0].type == ROW and "\t" not in self.text.get(*chosen):
+            paras = [PLAIN]  # text of one cell
+        elif any(para.type == ROW for para in paras):  # rows of a table are copied cell by cell
+            low, high = 0, MAX_COLUMNS
+            if first == last:  # some cells of one row
+                low, high = self._cell_at(self._inside(chosen[0])), self._cell_at(chosen[1])
+            middle = paras[0].type == ROW and self._continues(first - 1)  # the header of its table is not copied
+            for number, para in enumerate(paras):
+                middle = middle and para.type == ROW and (not number or para.more)
+                if para.type == ROW:
+                    row = first + number
+                    lines[number] = _row_line(_cells(self._slice(f"{row}.0", f"{row}.end")[0])[low : high + 1])
+                    paras[number] = para._replace(table=(para.table[0] and not middle, para.table[1][low : high + 1]), more=para.more and number > 0)
         paras = [PLAIN if para.type in OBJECTS and not line else para for line, para in zip(lines, paras)]
         document = list(to_blocks(lines, [paras[0]._replace(more=False), *paras[1:]]))
         self.clipboard_clear()
@@ -1574,7 +2037,9 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         bind("<Tab>", self._tab)
         for sequence in ("<Shift-Tab>", "<ISO_Left_Tab>"):
             with contextlib.suppress(tk.TclError):  # the second name exists on X11 only
-                bind(sequence, lambda: None if self.indent(-1) else NotImplemented)
+                bind(sequence, self._back_tab)
+        for sequence, step in (("<Left>", -1), ("<Right>", 1), ("<Home>", 0)):
+            bind(sequence, lambda step=step: self._arrow(step), True)
         bind("<BackSpace>", self._backspace)
         bind("<Delete>", self._delete)
         bind("<<Copy>>", self.copy, True)
@@ -1601,12 +2066,63 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         """Put the keyboard in the text."""
         self.text.focus_set()
 
+    def _arrow(self, step: int) -> Any:
+        """Step over the place before the first cell of a row, where there is nothing."""
+        index = self._at("insert")
+        row, column = (int(part) for part in index.split("."))
+        if step == 0 and self._in_table(row):
+            wanted = self._inside(f"{row}.0")
+        elif step < 0 and column == 1 and self._in_table(row):
+            wanted = self.text.index(f"{row - 1}.end") if row > 1 else index
+        elif step > 0 and row < len(self._paras) and self._in_table(row + 1) and index == self.text.index(f"{row}.end"):
+            wanted = self._inside(f"{row + 1}.0")
+        else:
+            return NotImplemented
+        self.text.tag_remove("sel", "1.0", "end")
+        self.text.mark_set("insert", wanted)
+        self.text.see("insert")
+        return None
+
+    def _enter_cell(self) -> None:
+        """Down a row, or out of the table."""
+        index = self._inside(self._at("insert"))
+        row, column = self._row(index), self._cell_at(index)
+        first, last = self._span(row)
+        if row == first and column == 0 and index == f"{row}.1" and (row == 1 or self._paras[row - 2].type in (ROW, *OBJECTS)):
+            with self._step("Typing", typing=True):
+                self._change(f"{row}.0", f"{row}.0", [[], []], [PLAIN, self._paras[row - 1]])
+            self._caret_to(f"{row}.0")
+        elif row < last:
+            self._go_to_cell(row + 1, column)
+        else:
+            if not (row < len(self._paras) and self._paras[row] == PLAIN and self.text.index(f"{row + 1}.end") == f"{row + 1}.0"):
+                with self._step("Typing", typing=True):
+                    end = self.text.index(f"{row}.end")
+                    self._change(end, end, [[], []], [self._paras[row - 1], PLAIN])
+            self._caret_to(f"{row + 1}.0")
+
+    def _back_tab(self) -> Any:
+        place = self._cursor_cell()
+        if place is None:
+            return None if self.indent(-1) else NotImplemented
+        row, column = place
+        if column:
+            self._go_to_cell(row, column - 1, select=True)
+        elif row > self._span(row)[0]:
+            self._go_to_cell(row - 1, len(self._paras[row - 1].table[1]) - 1, select=True)
+        return None
+
     def _enter(self) -> None:
+        if self._in_table(self._row(self._at("insert"))):
+            self._enter_cell()
+            return
         with self._step("Typing", typing=True):
             self._erase_selection()
             index = self._at("insert")
             row = self._row(index)
             para = self._paras[row - 1]
+            if para.type == ROW:  # the selection ran into a table, whose rows are not split
+                return
             start, end = index.endswith(".0"), index == self.text.index(f"{row}.end")
             alone = start and end and not self._continues(row - 1) and not (row < len(self._paras) and self._continues(row))
             look_of = tuple(item for item in self._typing_format(index) if item[0] != "link")
@@ -1645,10 +2161,15 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
 
     def _break_line(self) -> None:
         """A new line of the same block."""
+        if self._in_table(self._row(self._at("insert"))):
+            self._enter_cell()  # a cell is one line
+            return
         with self._step("Typing", typing=True):
             self._erase_selection()
             index = self._at("insert")
             para = self._paras[self._row(index) - 1]
+            if para.type == ROW:
+                return
             if para.type in OBJECTS:
                 self._enter()
                 return
@@ -1659,6 +2180,16 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         self._pending = (after, look_of) if look_of else None
 
     def _tab(self) -> None:
+        place = self._cursor_cell()
+        if place is not None:
+            row, column = place
+            if column + 1 < len(self._paras[row - 1].table[1]):
+                self._go_to_cell(row, column + 1, select=True)
+            elif row < self._span(row)[1]:
+                self._go_to_cell(row + 1, 0, select=True)
+            elif self.insert_row() and look.alive(self):
+                self._go_to_cell(row + 1, 0)
+            return
         if self._selection() is None and self.block["type"] == "code":
             self._type("insert", CODE_INDENT)
             if look.alive(self):
@@ -1680,16 +2211,38 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
 
     def _backspace(self) -> Any:
         index = self._at("insert")
-        if self._selection() is not None or not index.endswith(".0"):
+        if self._selection() is not None:
             return NotImplemented
         row = self._row(index)
         para, above = self._paras[row - 1], self._paras[row - 2] if row > 1 else None
+        if para.type == ROW:
+            column = self._cell_at(self._inside(index))
+            if not index.endswith(".0") and index != self._cell_range(row, column)[0]:
+                return NotImplemented
+            first, last = self._span(row)
+            if (row, column) == (first, 0) and not self.text.get(f"{first}.0", f"{last}.end").strip("\t\n"):
+                self.delete_table()
+            elif column:
+                self._go_to_cell(row, column - 1)
+            elif row > first:
+                self._go_to_cell(row - 1, len(para.table[1]) - 1)
+            elif row > 1:
+                self._caret_to(self.text.index(f"{row - 1}.end"))
+            return None
+        if not index.endswith(".0"):
+            return NotImplemented
         if para.type not in ("paragraph", *OBJECTS) and not self._continues(row - 1):
             empty = self.text.index(f"{row}.end") == index and not (row < len(self._paras) and self._continues(row))
             if para.type != "code" or empty:
                 with self._step("Typing", typing=True):
                     self._lower(row)
                 return None
+        if above is not None and above.type == ROW:
+            end = self.text.index(f"{row - 1}.end")
+            if self.text.index(f"{row}.end") == index:  # an empty line under a table goes
+                self._remove_line(row)
+            self._caret_to(end)
+            return None
         if above is not None and (above.type in OBJECTS or para.type in OBJECTS):
             if above.type in OBJECTS and self.text.index(f"{row}.end") != index:
                 self._remove_line(row - 1)
@@ -1706,9 +2259,18 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
     def _delete(self) -> Any:
         index = self._at("insert")
         row = self._row(index)
-        if self._selection() is not None or index != self.text.index(f"{row}.end") or row == len(self._paras):
+        if self._selection() is not None:
+            return NotImplemented
+        if self._in_table(row) and self.text.get(index) in ("\t", "\n") and not index.endswith(".0"):
+            return None  # the end of a cell
+        if index != self.text.index(f"{row}.end") or row == len(self._paras):
             return NotImplemented
         para, below = self._paras[row - 1], self._paras[row]
+        if below.type == ROW:
+            if index.endswith(".0") and para.type != ROW:  # an empty line above a table goes
+                self._remove_line(row)
+                self._caret_to(self._inside(f"{row}.0"))
+            return None
         if below.type in OBJECTS and index.endswith(".0"):
             self._remove_line(row)
             self._caret_to(f"{row}.0")
@@ -1726,6 +2288,10 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         return None
 
     def _released(self, event: tk.Event) -> None:
+        if self._selection() is None:
+            index = self._at("insert")
+            if index != self._inside(index):
+                self.text.mark_set("insert", self._inside(index))
         if self.state == "readonly" and self._selection() is None and self._on_link(event):
             self.open_link(f"@{event.x},{event.y}")
 
@@ -1746,6 +2312,20 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
         wanted = "hand2" if (held or self.state == "readonly") and self._on_link(event) else "xterm"
         if str(self.text.cget("cursor")) != wanted:
             self.text.configure(cursor=wanted)
+
+    def _table_items(self) -> list[Any]:
+        """What a menu offers for the table with the cursor."""
+        place = self._cursor_cell()
+        if place is None:
+            return []
+        header = self._paras[self._span(place[0])[0] - 1].table[0]
+        return [{"text": "Insert row above", "command": lambda: self.insert_row(False)},
+                {"text": "Insert row below", "command": self.insert_row},
+                {"text": "Insert column left", "command": lambda: self.insert_column(False)},
+                {"text": "Insert column right", "command": self.insert_column},
+                {"text": "Delete row", "command": self.delete_row}, {"text": "Delete column", "command": self.delete_column},
+                {"text": "Delete table", "command": self.delete_table},
+                {"text": "Header row", "checked": header, "command": lambda: self.set_header(not header)}]
 
     def _context(self, event: tk.Event) -> str:
         if self.state == "disabled":
@@ -1769,6 +2349,11 @@ class RichTextEditor(look.StateOption, look.Watchable, tk.Frame):
                       {"text": "Remove link", "icon": "close", "command": self.remove_link, "enabled": able}]
         else:
             items.append({"text": "Insert link", "icon": "link", "command": self.edit_link, "shortcut": "Ctrl+K", "enabled": able})
+        if self._cursor_cell() is not None:
+            items += ["-", *self._table_items()]
+        elif able:
+            items += ["-", {"text": "Insert table", "command": self.insert_table,
+                            "enabled": self._paras[self._row(self._at("insert")) - 1].type != "code"}]
         self.menu.items = items
         box = self.text.bbox("insert") if by_key else None
         x, y = (self.text.winfo_rootx() + box[0], self.text.winfo_rooty() + box[1] + box[3]) if box else (event.x_root, event.y_root)
@@ -1916,7 +2501,7 @@ class _ColourButton(_BarButton):
 
 
 BAR_ITEMS = ("undo", "redo", "-", "style", "size", "-", "bold", "italic", "underline", "strike", "color", "highlight", "-", "bullet",
-             "number", "check", "outdent", "indent", "-", "link", "image", "align", "-", "code", "quote", "rule", "family", "clear")
+             "number", "check", "outdent", "indent", "-", "link", "image", "table", "align", "-", "code", "quote", "rule", "family", "clear")
 SIZES = (8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48)
 FAMILIES = ("Arial", "Courier New", "DejaVu Sans", "DejaVu Serif", "Georgia", "Helvetica", "Liberation Sans", "Liberation Serif", "Noto Sans",
             "Noto Serif", "Segoe UI", "Times New Roman", "Ubuntu", "Verdana")
@@ -2011,6 +2596,9 @@ class FormatBar(Toolbar):
         elif item in toggles:
             icon, hint, action = toggles[item]
             made = self.add_toggle(icon, command=run(action), tooltip=hint)
+        elif item == "table":
+            made = self.add_button("table", command=run(self._table_clicked), tooltip="Insert a table, or change its rows and columns")
+            self.table_menu = PopupMenu(made)
         elif item == "style":
             made = _ChoiceButton(self, "Style of the paragraph", 122, self._style_items)
         elif item == "size":
@@ -2024,6 +2612,22 @@ class FormatBar(Toolbar):
         else:
             made = _ColourButton(self, "Highlight", "highlight", HIGHLIGHTS, lambda colour: run(lambda editor: self._colour(editor, highlight=colour))())
         self.buttons[item] = made
+
+    def _table_clicked(self, editor: RichTextEditor) -> None:
+        """Outside a table, insert one; inside, open the menu of its rows and columns."""
+        if editor._cursor_cell() is None:
+            if editor.insert_table() and look.alive(editor):
+                editor.text.focus_set()
+            return
+        if self.table_menu.is_open:
+            self.table_menu.close()
+            return
+        self.table_menu.items = editor._table_items()
+        button = self.buttons["table"]
+        if button.winfo_ismapped():
+            self.table_menu.open()
+        else:  # the bar has no room for it: below the three dots
+            self.table_menu.open_at(self.more.winfo_rootx(), self.more.winfo_rooty() + self.more.winfo_height())
 
     @staticmethod
     def _colour(editor: RichTextEditor, **formats: str) -> None:
@@ -2075,12 +2679,16 @@ class FormatBar(Toolbar):
                 usable = able and (kind == "code" or (kind in LISTS and (level > 0 if item == "outdent" else level < rich_format.MAX_LEVEL)))
             elif item in (*rich_format.FLAGS, "color", "highlight", "size", "family", "link", "clear"):
                 usable = able and kind != "code"
+            elif item == "table":
+                usable = able and kind != "code"
+            elif item in ("style", "bullet", "number", "check", "quote", "image", "rule"):
+                usable = able and kind != "table"
             if usable != button.enabled:
                 button.set_enabled(usable)
             if isinstance(button, _ColourButton):
                 button.show_colour(look_of.get(item, ""))
             elif item == "style":
-                button.show_text(f"Heading {level}" if kind == "heading" else KIND_NAMES.get(kind, "Paragraph"))
+                button.show_text(f"Heading {level}" if kind == "heading" else "Table" if kind == "table" else KIND_NAMES.get(kind, "Paragraph"))
             elif item == "size":
                 button.show_text(str(look_of.get("size") or self._normal_size()))
             elif item == "family":

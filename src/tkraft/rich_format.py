@@ -27,6 +27,15 @@ Three types have more keys. "check" has ``checked`` (a bool). "code" has ``langu
 
 A line break has no format of its own: it gets those of the text before it in its block.
 
+A table is a "paragraph" block with one more key, ``table``::
+
+    {"header": True, "aligns": ["left", "right"], "rows": [[runs, runs], [runs, runs]]}
+
+``header`` says whether the first row is a header, ``aligns`` has the alignment of each column and every cell is a list of
+runs on one line. Its ``runs`` are made from the rows, with tabs between the cells and a line break between the rows, so that
+what does not know tables still shows the text; they are not read back. A table has at most ``MAX_COLUMNS`` columns and
+``MAX_CELLS`` cells.
+
 A numbered item does not hold its number: ``numbers(document)`` works them out. The empty document is ``[]``, and one empty
 plain paragraph is the same document.
 
@@ -36,8 +45,12 @@ document.
 Markdown keeps the block types, list levels (an item is at most one level below the one before it), line breaks, bold, italic, strikethrough, inline code and links; underline is
 written as ``<u>``. It has no alignment, colours, sizes, font families or image widths, and no bold spaces: a space at the
 end of a bold word is written after the closing stars. HTML keeps everything. Both leave out an address that could run a
-program (``javascript:`` and the like) and keep its text. A heading of level 4 to 6 is read as level 3, and a Markdown
-table as a code block. Text of unknown HTML elements is kept, the contents of ``script`` and ``style`` are not.
+program (``javascript:`` and the like) and keep its text. A heading of level 4 to 6 is read as level 3. Text of unknown
+HTML elements is kept, the contents of ``script`` and ``style`` are not.
+
+Both read and write tables. Markdown always has a header row: a table without one is written with an empty header, which is
+read back as no header, and so is a header whose cells are all empty. An HTML table is read as a table when its cells hold text; one that is used to lay out a page, with
+headings, lists, several paragraphs or other tables in its cells, or with one column and no header, is read as its text.
 """
 
 from __future__ import annotations
@@ -63,6 +76,8 @@ FLAGS = ("bold", "italic", "underline", "strike", "code")
 FORMATS = (*FLAGS, "color", "highlight", "size", "family", "link")
 MAX_LEVEL = 8
 MAX_SIZE = 400
+MAX_COLUMNS = 50  # of a table
+MAX_CELLS = 5000  # of a table
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]")
 _SCHEME = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:")
@@ -167,9 +182,58 @@ def _one_line(value: Any, name: str) -> str:
     return clean_text(value).replace("\n", " ").strip()
 
 
+def _cell_runs(cell: Any) -> list[Run]:
+    """The runs of a cell of a table: one line without tabs."""
+    if cell is None:
+        return []
+    if isinstance(cell, str):
+        cell = [{"text": cell}]
+    if not isinstance(cell, (list, tuple)):
+        raise ValueError(f"a cell of a table is a list of runs, not {cell!r:.80}")
+    runs = [_clean_run(run) for run in cell]
+    return join_runs({**run, "text": run["text"].replace("\n", " ").replace("\t", " ")} for run in runs)
+
+
+def table_runs(rows: list[list[list[Run]]], header: bool) -> list[Run]:
+    """The text of a table for what does not know tables: a line for each row, tabs between the cells."""
+    found: list[Run] = []
+    for number, row in enumerate(rows):
+        for column, cell in enumerate(row):
+            if number or column:
+                found.append({"text": "\t" if column else "\n"})
+            found += [{**run, "bold": True} if header and not number else run for run in cell]
+    return _breaks_joined(join_runs(found))
+
+
+def _clean_table(block: Block) -> Block:
+    table = block["table"]
+    if block.get("type", "paragraph") != "paragraph":
+        raise ValueError(f"a table is a block of type paragraph, not {block.get('type')!r}")
+    if not isinstance(table, dict) or not isinstance(table.get("rows"), (list, tuple)) or not table["rows"]:
+        raise ValueError("a table is a dictionary with rows, and at least one")
+    header, aligns = table.get("header", True), table.get("aligns") or []
+    if not isinstance(header, bool):
+        raise ValueError(f"header of a table must be True or False, not {header!r}")
+    if not isinstance(aligns, (list, tuple)) or any(align not in ALIGNS for align in aligns):
+        raise ValueError(f"aligns of a table must be a list of {', '.join(ALIGNS)}, not {aligns!r:.80}")
+    if not all(isinstance(row, (list, tuple)) for row in table["rows"]):
+        raise ValueError("a row of a table is a list of cells")
+    width = max(len(aligns), *(len(row) for row in table["rows"]))
+    if not width:
+        raise ValueError("a table needs a column")
+    if width > MAX_COLUMNS or width * len(table["rows"]) > MAX_CELLS:
+        raise ValueError(f"a table has at most {MAX_COLUMNS} columns and {MAX_CELLS} cells, not {width} columns and {len(table['rows'])} rows")
+    rows = [[_cell_runs(row[column] if column < len(row) else None) for column in range(width)] for row in table["rows"]]
+    aligns = [*aligns, *["left"] * (width - len(aligns))]
+    return {"type": "paragraph", "level": 0, "align": "left", "runs": table_runs(rows, header),
+            "table": {"header": header, "aligns": aligns, "rows": rows}}
+
+
 def _clean_block(block: Any) -> Block:
     if not isinstance(block, dict):
         raise ValueError(f"document must hold dictionaries, not {block!r}")
+    if block.get("table") is not None:
+        return _clean_table(block)
     kind, align = block.get("type", "paragraph"), block.get("align", "left")
     if kind not in TYPES:
         raise ValueError(f"type must be one of {', '.join(TYPES)}, not {kind!r}")
@@ -448,6 +512,21 @@ def _markdown_lines(runs: list[Run]) -> list[str]:
     return joined.split("\n")
 
 
+def _markdown_cell(runs: list[Run]) -> str:
+    source = _markdown_inline(runs)
+    body = source.strip(" ")
+    start, end = source[: len(source) - len(source.lstrip(" "))], source[len(source.rstrip(" ")):] if body else ""
+    return ("&#32;" * len(start) + body + "&#32;" * len(end)).replace("|", "\\|")
+
+
+def _markdown_table(table: dict[str, Any]) -> str:
+    rows = table["rows"] if table["header"] else [[[]] * len(table["aligns"]), *table["rows"]]
+    lines = ["| " + " | ".join(_markdown_cell(cell) for cell in row) + " |" for row in rows]
+    marks = {"left": "---", "center": ":---:", "right": "---:"}
+    lines.insert(1, "| " + " | ".join(marks[align] for align in table["aligns"]) + " |")
+    return "\n".join(lines)
+
+
 def to_markdown(document: Any) -> str:
     """The document as Markdown (CommonMark, with check lists and strikethrough as GitHub writes them)."""
     whole = list(blocks(document))
@@ -457,7 +536,9 @@ def to_markdown(document: Any) -> str:
         kind = block["type"]
         if kind not in LISTS:
             open_items = []
-        if kind == "rule":
+        if "table" in block:
+            kind, source = "table", _markdown_table(block["table"])
+        elif kind == "rule":
             source = "---"
         elif kind == "image":
             alt = _escaped(block["alt"])
@@ -831,7 +912,7 @@ def _read_markdown(lines: list[str], depth: int = 0) -> list[Block]:
                 index += 1
             inner = [row[2:] if row[1:2] == " " else row[1:] for row in quoted]
             if depth < 20:
-                found.extend({**block, "type": "quote"} if block["type"] == "paragraph" else block for block in _read_markdown(inner, depth + 1))
+                found.extend({**block, "type": "quote"} if block["type"] == "paragraph" and "table" not in block else block for block in _read_markdown(inner, depth + 1))
             else:  # a wall of > characters is text, not a tree to climb
                 found.append({"type": "quote", "runs": [{"text": "\n".join(inner)}]})
         elif match := _ITEM.match(line):
@@ -848,7 +929,7 @@ def _read_markdown(lines: list[str], depth: int = 0) -> list[Block]:
             if rest:
                 text.append(rest)
         elif not text and target["type"] == "paragraph" and (rows := _table_rows(lines, index - 1)):
-            found.append({"type": "code", "runs": [{"text": "\n".join(rows)}]})
+            found.append(_read_table(rows))
             index += len(rows) - 1
         else:
             if blank and not text:
@@ -871,6 +952,24 @@ def _table_rows(lines: list[str], index: int) -> list[str]:
     while end < len(lines) and "|" in lines[end]:
         end += 1
     return [line.strip() for line in lines[index:end]]
+
+
+def _read_table(lines: list[str]) -> Block:
+    """A table of Markdown: its header, the line under it and its rows. One that is too large is shown as it is written."""
+    marks = markdown.table_cells(lines[1])
+    width = len(marks)
+    if width > MAX_COLUMNS or width * (len(lines) - 1) > MAX_CELLS:
+        return {"type": "code", "runs": [{"text": "\n".join(lines)}]}
+    aligns = ["center" if mark.startswith(":") and mark.endswith(":") else "right" if mark.endswith(":") else "left" for mark in marks]
+    rows = []
+    for line in (lines[0], *lines[2:]):
+        cells = markdown.table_cells(line)[:width]
+        rows.append([[piece if isinstance(piece, dict) else {"text": piece[2]} for piece in _Inline(cell).runs()]
+                     for cell in [*cells, *[""] * (width - len(cells))]])
+    header = any(run["text"] for cell in rows[0] for run in cell)
+    if not header and len(rows) > 1:
+        del rows[0]
+    return {"type": "paragraph", "table": {"header": header, "aligns": aligns, "rows": rows}}
 
 
 def from_markdown(text: str) -> list[Block]:
@@ -905,6 +1004,20 @@ def _html_runs(runs: list[Run]) -> str:
     return f'<span style="white-space: pre-wrap">{inner}</span>' if _SPACES.search(text) else inner
 
 
+def _html_table(table: dict[str, Any]) -> str:
+    def row(cells: list[list[Run]], tag: str) -> str:
+        parts = []
+        for cell, align in zip(cells, table["aligns"]):
+            style = f' style="text-align: {align}"' if align != "left" or tag == "th" else ""
+            parts.append(f"<{tag}{style}>{_html_runs(cell) if cell else ''}</{tag}>")
+        return f"<tr>{''.join(parts)}</tr>"
+
+    rows = table["rows"]
+    head = f"<thead>\n{row(rows[0], 'th')}\n</thead>\n" if table["header"] else ""
+    body = "".join(f"{row(cells, 'td')}\n" for cells in rows[1 if table["header"] else 0:])
+    return f"<table>\n{head}" + (f"<tbody>\n{body}</tbody>\n" if body else "") + "</table>"
+
+
 def to_html(document: Any) -> str:
     """The document as a piece of HTML to put in the body of a page. Every text and address is escaped."""
     out: list[str] = []
@@ -937,7 +1050,9 @@ def to_html(document: Any) -> str:
         close(0)
         if out:
             out.append("\n")
-        if kind == "rule":
+        if "table" in block:
+            out.append(_html_table(block["table"]))
+        elif kind == "rule":
             out.append(f"<hr{style}>")
         elif kind == "image":
             source = safe_picture(block["src"])
@@ -975,6 +1090,7 @@ _NAMED = {
     "darkgray": "#a9a9a9", "darkgrey": "#a9a9a9", "lightgray": "#d3d3d3", "lightgrey": "#d3d3d3", "darkred": "#8b0000",
     "darkgreen": "#006400", "darkblue": "#00008b", "lightblue": "#add8e6", "lightgreen": "#90ee90", "lightyellow": "#ffffe0",
 }
+_PAGE_LAYOUT = ("ul", "ol", "menu", "blockquote", "pre", "hr", "table", *_HEADINGS)  # in a cell: the table lays out a page
 _DEEPEST = 400  # elements inside each other; what is deeper is read as if it stood here
 _MARK = "#ffff00"  # what browsers show for <mark>
 
@@ -1040,9 +1156,73 @@ class _Element:
         self.item: Block | None = None  # for li: the block, once it has begun
 
 
-class _HtmlReader(HTMLParser):
+class _Grid:
+    """A table as it is read."""
+
+    def __init__(self, depth: int) -> None:
+        self.depth = depth  # of the element of the table in the stack
+        self.rows: list[list[list[Run]]] = []
+        self.heads: list[bool] = []  # of each row: whether all its cells are headers
+        self.aligns: dict[int, str] = {}
+        self.spans: dict[int, int] = {}  # by column: how many rows a cell from above still covers
+        self.cell: tuple[int, int, str] | None = None  # the columns and rows that the open cell spans, and its alignment
+
+    def row(self) -> None:
+        self.rows.append([])
+        self.heads.append(True)
+
+    def skip(self) -> None:
+        """Leave empty the cells that one from a row above covers."""
+        row = self.rows[-1]
+        while self.spans.get(len(row), 0) and len(row) < MAX_COLUMNS:
+            self.spans[len(row)] -= 1
+            row.append([])
+
+
+class _Layouts(HTMLParser):
+    """Which tables of a page hold data, by the order in which they start."""
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
+        self.data: list[bool] = []
+        self.open: list[list[Any]] = []  # [number, cells in this row, most cells, has a header, paragraphs in this cell]
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self.open:
+            table = self.open[-1]
+            if tag in _PAGE_LAYOUT:
+                self.data[table[0]] = False
+            if tag == "tr":
+                table[1] = 0
+            elif tag in ("td", "th"):
+                table[1] += 1
+                table[2], table[3], table[4] = max(table[2], table[1]), table[3] or tag == "th", 0
+            elif tag in ("p", "div", "li"):
+                table[4] += 1
+                if table[4] > 1:
+                    self.data[table[0]] = False
+        if tag == "table" and len(self.open) < _DEEPEST:
+            self.open.append([len(self.data), 0, 0, False, 0])
+            self.data.append(True)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "table" and self.open:
+            number, _now, most, head, _paragraphs = self.open.pop()
+            if not most or (most < 2 and not head):
+                self.data[number] = False
+
+    def finish(self) -> list[bool]:
+        while self.open:
+            self.handle_endtag("table")
+        return self.data
+
+
+class _HtmlReader(HTMLParser):
+    def __init__(self, data: list[bool] | None = None) -> None:
+        super().__init__(convert_charrefs=True)
+        self.data = data or []  # of each table, whether it is to be read as one
+        self.tables = 0
+        self.grid: _Grid | None = None
         self.found: list[Block] = []
         self.stack = [_Element("", {}, "left", False)]
         self.lists: list[str] = []
@@ -1129,6 +1309,79 @@ class _HtmlReader(HTMLParser):
         assert self.runs is not None
         self.runs.append((text, self.stack[-1].look, pre))
 
+    # -- tables ----------------------------------------------------------------------------------------------------
+
+    def _end_cell(self) -> None:
+        grid = self.grid
+        if grid is None or grid.cell is None:
+            return
+        columns, rows, align = grid.cell
+        grid.cell = None
+        pieces, self.runs = self.runs or [], None
+        block = self.finished({"type": "paragraph", "pieces": pieces})
+        row = grid.rows[-1]
+        if align != "left":
+            grid.aligns.setdefault(len(row), align)
+        for number in range(columns):
+            if len(row) >= MAX_COLUMNS:
+                break
+            if rows > 1:
+                grid.spans[len(row)] = rows - 1
+            row.append(block["runs"] if not number else [])
+
+    def _end_table(self) -> None:
+        self._end_cell()
+        grid, self.grid = self.grid, None
+        assert grid is not None
+        self._end()
+        rows = [(row, head) for row, head in zip(grid.rows, grid.heads) if row]
+        if not rows:
+            return
+        width = max(len(row) for row, _head in rows)
+        rows = rows[: max(1, MAX_CELLS // width)]
+        aligns = [grid.aligns.get(column, "left") for column in range(width)]
+        self.found.append({"table": {"header": rows[0][1], "aligns": aligns, "rows": [row for row, _head in rows]}})
+
+    def _table_start(self, tag: str, given: dict[str, str]) -> bool:
+        """A tag inside a table that is read as one. False for one that is read as anywhere else."""
+        grid = self.grid
+        assert grid is not None
+        if tag == "tr":
+            self._end_cell()
+            self._end()  # a caption
+            del self.stack[grid.depth + 1 :]
+            grid.row()
+        elif tag in ("td", "th"):
+            self._end_cell()
+            self._end()
+            del self.stack[grid.depth + 1 :]
+            if not grid.rows:
+                grid.row()
+            grid.skip()
+            grid.heads[-1] = grid.heads[-1] and tag == "th"
+            spans = [int(value) if value.isascii() and value.isdigit() and len(value) < 6 else 1
+                     for value in (given.get("colspan", "1"), given.get("rowspan", "1"))]
+            above = self.stack[-1]
+            look = dict(above.look)
+            _style_formats(_css(given.get("style", "")), look)
+            look.pop("highlight", None)
+            look.pop("bold", None) if tag == "th" else None  # the header row says it
+            self.stack.append(_Element(tag, look, self._align(given, "left"), False))
+            grid.cell = max(1, min(spans[0], MAX_COLUMNS)), max(1, spans[1]), self.stack[-1].align
+            self.runs, self.block = [], {"type": "paragraph"}
+        elif grid.cell is None:
+            return False
+        elif tag in ("p", "div", "li"):
+            columns, rows, align = grid.cell
+            grid.cell = columns, rows, self._align(given, align)
+            if self.runs and any(text.strip() for text, _look, _pre in self.runs):
+                self._add(" ", False)
+        elif tag == "br":
+            self._add(" ", False)
+        else:
+            return False
+        return True
+
     # -- what the parser reports ----------------------------------------------------------------------------------
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -1138,6 +1391,16 @@ class _HtmlReader(HTMLParser):
             self.dropped = tag
             return
         given = {name: value or "" for name, value in reversed(attrs)}  # of two with one name the first counts
+        if tag == "table":
+            number, self.tables = self.tables, self.tables + 1
+            if self.grid is None and number < len(self.data) and self.data[number]:
+                self._close_open(tag)
+                self._end()
+                self.grid = _Grid(len(self.stack))
+                self.stack.append(_Element(tag, dict(self.stack[-1].look), "left", False))
+                return
+        if self.grid is not None and self._table_start(tag, given):
+            return
         if tag == "br":
             self._add("\n", True)
             return
@@ -1247,6 +1510,17 @@ class _HtmlReader(HTMLParser):
         if self.dropped:
             self.dropped = "" if tag == self.dropped else self.dropped
             return
+        if self.grid is not None:
+            if tag == "table":
+                depth = self.grid.depth
+                self._end_table()
+                del self.stack[depth:]
+                return
+            if tag in ("td", "th", "tr"):
+                self._end_cell()
+                return
+            if self.grid.cell is not None and tag in ("p", "div", "li", "br"):
+                return
         if tag == "br":
             self._add("\n", True)
             return
@@ -1276,14 +1550,20 @@ def from_html(text: str) -> list[Block]:
     """The document of a page or a piece of HTML. It never fails: what it does not know is read as text."""
     if not isinstance(text, str):
         raise ValueError(f"text must be a string, not {text!r:.80}")
-    reader = _HtmlReader()
-    reader.feed(clean_text(text))
+    text = clean_text(text)
+    layouts = _Layouts()
+    layouts.feed(text)
+    layouts.close()
+    reader = _HtmlReader(layouts.finish())
+    reader.feed(text)
     reader.close()
+    if reader.grid is not None:  # the page ends inside a table
+        reader._end_table()
     reader._end()
     return clean(reader.finished(block) for block in reader.found)
 
 
 __all__ = [
-    "ALIGNS", "FLAGS", "FORMATS", "LISTS", "MAX_LEVEL", "OBJECTS", "TYPES", "blocks", "check_format", "clean", "clean_text", "css_colour",
-    "from_html", "from_markdown", "join_runs", "next_counts", "numbers", "plain_text", "safe_link", "safe_picture", "to_html", "to_markdown",
+    "ALIGNS", "FLAGS", "FORMATS", "LISTS", "MAX_CELLS", "MAX_COLUMNS", "MAX_LEVEL", "OBJECTS", "TYPES", "blocks", "check_format", "clean", "clean_text", "css_colour",
+    "from_html", "from_markdown", "join_runs", "next_counts", "numbers", "plain_text", "safe_link", "safe_picture", "table_runs", "to_html", "to_markdown",
 ]

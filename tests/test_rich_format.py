@@ -9,6 +9,7 @@ import sys
 
 import pytest
 
+from tkraft import markdown
 from tkraft import rich_format as rf
 
 PARTS = ["a", "word", " ", "  ", "\n", "\t", "*", "**", "_", "~~", "`", "``", "[", "]", "(", ")", "<b>", "</p>", "&", "&amp;", "&nbsp;", "\u00a0",
@@ -146,10 +147,10 @@ def test_markdown_that_is_written_is_plain_to_read() -> None:
 def test_reading_markdown_of_others() -> None:
     found = rf.from_markdown("Title\n===\n\nOne\ntwo  \nthree\n\n* a\n* b\n    1. c\n\n***x*** a_b_c `` y`z ``\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n#### deep\n\n[bad](javascript:x) &copy;")
     assert [(block["type"], block["level"]) for block in found] == [
-        ("heading", 1), ("paragraph", 0), ("bullet", 0), ("bullet", 0), ("number", 1), ("paragraph", 0), ("code", 0), ("heading", 3), ("paragraph", 0)]
+        ("heading", 1), ("paragraph", 0), ("bullet", 0), ("bullet", 0), ("number", 1), ("paragraph", 0), ("paragraph", 0), ("heading", 3), ("paragraph", 0)]
     assert found[1]["runs"] == [{"text": "One two\nthree"}]
     assert found[5]["runs"] == [{"text": "x", "bold": True, "italic": True}, {"text": " a_b_c "}, {"text": "y`z", "code": True}]
-    assert found[6]["runs"][0]["text"].startswith("| a | b |\n|---")
+    assert found[6]["table"]["rows"] == [[[{"text": "a"}], [{"text": "b"}]], [[{"text": "1"}], [{"text": "2"}]]]
     assert found[8]["runs"] == [{"text": "bad \u00a9"}]
 
 
@@ -175,7 +176,7 @@ def test_reading_html_of_others() -> None:
     assert read("<ul><li>a<li>b<ol><li>c</ol></ul>d") == [("bullet", 0, "a"), ("bullet", 0, "b"), ("number", 1, "c"), ("paragraph", 0, "d")]
     assert read("<ul>\n <li><p>a</p>\n <p>b</p></li></ul>") == [("bullet", 0, "a\nb")]
     assert read("<p>\n  a\n  b </p>\n\n<div>c<div>d</div></div>") == [("paragraph", 0, "a b"), ("paragraph", 0, "c"), ("paragraph", 0, "d")]
-    assert read("<table><tr><td>a<td>b<tr><td>c</table>") == [("paragraph", 0, "a\tb"), ("paragraph", 0, "c")]
+    assert read("<table><tr><td>a<td>b<tr><td>c</table>") == [("paragraph", 0, "a\tb\nc\t")]
     assert read("<p><br></p><p></p>") == [("paragraph", 0, "")] * 2
     assert read("</b></div>x<b") == [("paragraph", 0, "x")]
     assert read("<h5>x</h5><pre>\na\n  b</pre>") == [("heading", 3, "x"), ("code", 0, "a\n  b")]
@@ -197,3 +198,94 @@ def test_deep_and_broken_input_ends() -> None:
     assert rf.from_html("") == rf.from_markdown(" \n\n") == []
     with pytest.raises(ValueError, match="text"):
         rf.from_html(None)  # type: ignore[arg-type]
+
+
+def cells(block: dict) -> list[list[str]]:
+    return [["".join(run["text"] for run in cell) for cell in row] for row in block["table"]["rows"]]
+
+
+def table(rows: list, header: bool = True, aligns: list | None = None) -> dict:
+    return rf.clean([{"table": {"header": header, "aligns": aligns or [], "rows": rows}}])[0]
+
+
+def test_a_table_is_completed_and_has_text_for_what_does_not_know_tables() -> None:
+    block = table([["Item", "Price"], [[{"text": "Tea", "italic": True}]], ["a\nb\tc", None, "x"]], aligns=["center"])
+    assert block["type"] == "paragraph" and block["table"]["aligns"] == ["center", "left", "left"]
+    assert cells(block) == [["Item", "Price", ""], ["Tea", "", ""], ["a b c", "", "x"]]
+    assert "".join(run["text"] for run in block["runs"]) == "Item\tPrice\t\nTea\t\t\na b c\t\tx"
+    assert block["runs"][0]["bold"] is True
+    assert rf.clean([block]) == [block], "cleaning twice changes nothing"
+    assert rf.plain_text([block]).startswith("Item\tPrice")
+
+
+@pytest.mark.parametrize(("bad", "words"), [
+    ({"rows": []}, "at least one"), ({"rows": [[]]}, "needs a column"), ({"rows": "ab"}, "rows"), ({"rows": [5]}, "row"),
+    ({"rows": [[5]]}, "cell"), ({"rows": [["a"]], "header": 1}, "header"), ({"rows": [["a"]], "aligns": ["middle"]}, "aligns"),
+    ({"rows": [["a"] * 51]}, "at most"), ({"rows": [["a"] * 50] * 101}, "at most"), ([1], "dictionary"),
+])
+def test_a_bad_table_is_refused(bad: object, words: str) -> None:
+    with pytest.raises(ValueError, match=words):
+        rf.clean([{"table": bad}])
+
+
+def test_a_table_goes_to_markdown_and_back() -> None:
+    block = table([["Item", "Price | net"], [[{"text": "Tea", "bold": True}, {"text": " a|b", "code": True}], "  2 "], ["\\|", "_x_"]],
+                  aligns=["left", "right"])
+    written = rf.to_markdown([block])
+    assert written.splitlines()[1] == "| --- | ---: |"
+    assert rf.from_markdown(written) == [block], written
+    assert markdown.parse_blocks(written)[0][0] == "table", "the Markdown view shows it as a table"
+
+
+def test_a_table_without_a_header_goes_to_markdown_and_back() -> None:
+    block = table([["a", "b"], ["c", "d"]], header=False, aligns=["center", "left"])
+    written = rf.to_markdown([block])
+    assert written.splitlines()[:2] == ["|  |  |", "| :---: | --- |"]
+    assert rf.from_markdown(written) == [block]
+
+
+def test_markdown_tables_of_others_are_read_and_too_large_ones_stay_text() -> None:
+    found = rf.from_markdown("before\n\na | b\n:-|:-:\n1 | **2** | 3\n4\nafter")
+    assert [block.get("table", {}).get("aligns") for block in found] == [None, ["left", "center"], None]
+    assert cells(found[1]) == [["a", "b"], ["1", "2"]]
+    assert found[2]["runs"] == [{"text": "4 after"}]
+    wide = "|" + "a|" * 60 + "\n|" + "-|" * 60
+    assert rf.from_markdown(wide)[0]["type"] == "code"
+
+
+def test_a_table_goes_to_html_and_back() -> None:
+    block = table([["Item", "Price"], [[{"text": "Tea <&>", "bold": True, "color": "#ff0000"}], ""], ["x", "  3"]], aligns=["center", "right"])
+    written = rf.to_html([block])
+    assert "<th" in written and "<thead>" in written and "&lt;&amp;&gt;" in written
+    assert rf.from_html(written) == [block], written
+    plain = table([["a", "b"]], header=False)
+    assert rf.from_html(rf.to_html([plain])) == [plain]
+
+
+def test_tables_of_other_programs() -> None:
+    found = rf.from_html('<table><caption>Sales</caption><tr><th colspan="2">Head</th></tr>\n <tr><td rowspan="2"><p>a</p></td><td align="right">b<br>c</td></tr>'
+                         "<tr><td>d</td></tr></table><p>after</p>")
+    assert found[0]["runs"] == [{"text": "Sales"}]
+    assert cells(found[1]) == [["Head", ""], ["a", "b c"], ["", "d"]]
+    assert found[1]["table"]["header"] is True and found[1]["table"]["aligns"] == ["left", "right"]
+    assert found[2]["runs"] == [{"text": "after"}]
+
+
+def test_tables_that_lay_out_a_page_are_read_as_text() -> None:
+    for page in ("<table><tr><td><h1>News</h1><p>text</p></td><td>side</td></tr></table>", "<table><tr><td>only</td></tr></table>",
+                 "<table><tr><td><p>a</p><p>b</p></td><td>c</td></tr></table>"):
+        assert all("table" not in block for block in rf.from_html(page)), page
+    nested = rf.from_html("<table><tr><td><table><tr><td>a</td><td>b</td></tr></table></td><td>c</td></tr></table>")
+    assert [cells(block) for block in nested if "table" in block] == [[["a", "b"]]]
+
+
+def test_broken_and_huge_tables_end() -> None:
+    for page in ("<table>" * 3000 + "a", "<table><tr><td>a<td>b", "<table><tr>" + "<td colspan=99999>a" * 100, "<table><tr><td>a<td rowspan=99999>b" + "<tr><td>c" * 9000,
+                 "</table></td></tr>", "<table></table>"):
+        rf.from_html(page)
+
+
+@pytest.mark.parametrize("source", ["> |a|b|\n> |-|-|", "> > |a|b|\n> > |-|-|\n> > |1|2|", "> x\n>\n> |a|b|\n> |-|-|"])
+def test_a_markdown_table_in_a_quote_is_read(source: str) -> None:
+    found = rf.from_markdown(source)
+    assert found[-1]["table"]["rows"][0] == [[{"text": "a"}], [{"text": "b"}]]
