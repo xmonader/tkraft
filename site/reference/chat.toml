@@ -1,0 +1,58 @@
+[ChatView]
+parts = ["chat.Message"]
+guide = """
+Use a chat view for a conversation between people, or with a program that answers in words. For a record of events without replies, `logging` or `listview.ListView` fits better.
+
+The view shows what the program gives it. `on_send` gets the text the user sends: add it with `own=True`, send it, and tell the view how far it got with `set_status`. Call `add` for what arrives. All calls belong to the Tk thread; hand work from other threads over with `thread.Dispatcher`.
+
+The view follows new messages only while the reader is at the end. `on_load_older` is called when the reader reaches the top: fetch what is older and `prepend` it, with `more=False` when that was the last.
+
+Messages are drawn, so their text is plain: web and mail addresses become links, and text is selected with the mouse and copied with Ctrl+C. Only the messages near the view are drawn, and a message longer than 10 000 characters is cut on screen but copied whole. Text runs from left to right.
+"""
+sample = """
+from tkraft.chat import ChatView
+
+def send(text):
+    number = view.add(text, own=True, status="sending")
+    view.set_status(number, "sent")
+
+view = ChatView(root, on_send=send)
+view.pack(fill="both", expand=True)
+view.add("Did the files arrive? The list is at https://example.org/files", author="Ada Lovelace")
+view.typing = "Ada Lovelace"
+"""
+
+[ChatView.options]
+messages = "The messages to start with, the oldest first: `Message` objects, dictionaries of their values, or texts."
+on_send = "A function `on_send(text)` for what the user sends. Return False to leave the text in the box."
+on_load_older = "A function without arguments that is called when the reader reaches the top."
+on_link = "A function `on_link(url)` for a link that is clicked. None opens it in the web browser."
+composer = "Whether there is a box to write in."
+placeholder = "The grey text of the empty box."
+clock = "A function that returns the current `datetime`. None uses the clock of the computer."
+state = "`normal` or `disabled`. A disabled view ignores the user and still shows what is added."
+options = "Other options of a Tk frame."
+
+[ChatView.members]
+focus_set = "Gives the keyboard to the box, or to the messages without one."
+
+[Message]
+about = "One message of a `ChatView`."
+guide = """
+The view makes these from what is added. They cannot be changed: `set_status` makes a new one.
+"""
+sample = """
+from tkraft.chat import ChatView, Message
+
+view = ChatView(root, [{"text": "Hello", "author": "Ada"}])
+first: Message = view.messages[0]
+"""
+
+[Message.options]
+id = "The number of the message in its view."
+text = "What it says."
+time = "When it was written, in local time."
+author = "The name of who wrote it."
+own = "True for what the reader wrote."
+status = "Empty, `sending`, `sent`, `delivered`, `read` or `failed`. Shown on own messages."
+picture = "A picture file for the avatar. Without one the initials of the name are shown."
