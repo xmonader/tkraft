@@ -1,0 +1,70 @@
+[Repeater]
+guide = """
+Use a repeater when each row of a list needs real widgets: an entry, a check box, buttons, a progress bar or a small form. When rows are only text and pictures, the list view or the data grid are faster and do more.
+
+Give two functions. `make(frame)` builds the widgets of one row and returns what `fill` needs. `fill(parts, record)` shows one record in them. Only the rows near the view exist, and they are used again while the list scrolls, so `fill` must set everything that the row shows: a value that it skips is left over from another record.
+
+`record` is `model.record(index)`. Read the values with `record["name"]` and write changes through the model, such as `model.update(record.index, qty=3)`. A command of a button in a row does not know its record when `make` builds it: ask `index_of(button)` when it runs.
+
+A row that holds the keyboard focus is not given to another record. It stays, out of view if need be, until the focus leaves it, so a half typed entry keeps its text, and typing scrolls it back into view. When the model changes the record of that row, the row is filled again, and an entry whose value in the model stayed the same keeps what was typed. When the record is removed, the row is destroyed and the list takes the keyboard. A row with a mouse button down in it, or with an open menu or list, stays with its record in the same way.
+
+Only entries, spin boxes, choice boxes and texts keep what was entered and not saved. A check box, a radio button or a slider shows what `fill` sets whenever its row is filled again, and that happens when the record changes in another value and when the row scrolls away and back. Save it in its command, as in `check.configure(command=lambda: model.update(shelf.index_of(check), done=done.get()))`. A click does not give such a widget the keyboard, so do not wait for `<FocusOut>`.
+
+Without `row_height`, each row is as high as its widgets ask for and is measured when it is first shown; use `pack` or `grid` in `make`. The average of the first rows stands for those not yet seen, so the scroll bar stays still. With `row_height` all rows are alike and nothing is measured. `columns` puts records side by side as cards.
+
+On the list, the arrows, Home, End and the Page keys move, Space toggles, Ctrl+A chooses all, Enter activates and Tab goes into the row. In a row, Tab goes through its widgets and on to the next record, and Escape goes back to the list. A click on a widget of a row does not replace a larger choice that holds that row.
+
+The wheel scrolls the list over any part of a row, also over a choice box, whose value it would otherwise change. A Text, Listbox, tree or canvas that can scroll itself keeps the wheel.
+
+An error in `make` or `fill` is reported once through the application and the row says that it could not be shown. Its widgets are disabled until the row can be shown, because they may still hold another record.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.model import TableModel
+from tkraft.repeater import Repeater
+
+stock = TableModel(["name", "qty"], [{"name": f"Article {n}", "qty": n % 20} for n in range(1, 10001)])
+
+def make(frame):
+    name = ttk.Label(frame)
+    name.pack(side="left", padx=8, pady=6)
+    button = ttk.Button(frame, text="Add one")
+    button.pack(side="right", padx=8)
+    count = ttk.Label(frame, width=4, anchor="e")
+    count.pack(side="right")
+
+    def add():
+        index = shelf.index_of(button)
+        stock.update(index, qty=stock.value(index, "qty") + 1)
+
+    button.configure(command=add)
+    return name, count
+
+def fill(parts, record):
+    name, count = parts
+    name.configure(text=record["name"])
+    count.configure(text=record["qty"])
+
+shelf = Repeater(root, stock, make, fill)
+shelf.pack(fill="both", expand=True, padx=20, pady=20)
+"""
+
+[Repeater.options]
+model = "A `model.Model` or a list. None is an empty list."
+make = "A function `make(frame)` that builds the widgets of one row in `frame`. What it returns is given to `fill`; None stands for the frame."
+fill = "A function `fill(parts, record)` that shows a record in a row that was built before."
+row_height = "The height of every row in design pixels, from 8 to 2000, or None to measure each row."
+columns = "How many records stand side by side, from 1 to 64."
+selectmode = "`browse` chooses one record, `extended` any number, `none` none."
+empty_text = "What the list says while it has no records."
+state = "`normal` or `disabled`. A disabled list ignores clicks and keys and disables the widgets of its rows."
+outlined = "Whether the list has an outline of its own. Turn it off inside a panel that has one."
+options = "No other option is taken."
+
+[Repeater.members]
+value = "The chosen indexes in order. Setting it chooses them; an index that is not there raises ValueError."
+select_all = "Chooses every record, when `selectmode` is `extended`."
+clear_selection = "Chooses nothing."
+on_activate = "A function that is called with the index after a double click on a row, or after Enter on the list."
+"<<Activated>>" = "Sent on a double click or Enter."
+"<<Changed>>" = "Sent when the chosen records change."

@@ -1,0 +1,23 @@
+[AspectFrame]
+guide = """
+Use an aspect frame for content that must keep its shape while the window changes size, such as a video picture, a map, a page of a document, a game board or a square chart. For a picture from a file, the image viewer already keeps the shape.
+
+Put the content in `body`, not in the frame itself. The body is the largest box of the ratio that fits, and the room left over shows the colour of what the frame stands on. `anchor` says where the box stands in that room.
+
+The frame asks for the size you give with `width` and `height`, and without them for 320 design pixels wide at the ratio. It never takes its size from what is in the body, so a child that changes its wish when it is resized cannot start a loop. Content that is larger than the body is cut off.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.aspectframe import AspectFrame
+
+screen = AspectFrame(root, ratio=16 / 9, width=480)
+screen.pack(fill="both", expand=True, padx=20, pady=20)
+card = ttk.Frame(screen.body, style="Card.TFrame", padding=16)
+card.pack(fill="both", expand=True)
+ttk.Label(card, text="Always 16 to 9", style="Title.TLabel").pack(expand=True)
+"""
+
+[AspectFrame.options]
+ratio = "Width divided by height, from 1/1000 to 1000, such as `16 / 9`."
+anchor = "Where the body stands in the room left over: `center`, a side (`n`, `s`, `e`, `w`) or a corner (`nw`, `ne`, `sw`, `se`)."
+options = "Other options of a Tk frame, such as `width`, `height` (screen pixels) and `background`."

@@ -1,0 +1,48 @@
+[ColumnBrowser]
+guide = """
+Use a column browser to walk through folders or any other hierarchy where the way to a thing matters as much as the thing: files, categories, the parts of a product. Every level stays in sight. For a hierarchy with many columns of values per node, use a tree or a tree table.
+
+A node is a dict with `text` and, if wanted, `id`, `icon` and anything the program keeps there. It is a folder when it has `children` or `folder=True`. Give the whole hierarchy as `items`, or a function `children(node)` that lists one folder at a time. `children(None)` lists the first column when there are no `items`.
+
+The function runs in a worker thread and must not touch widgets. A column says that it is loading when the answer takes a moment, and an answer that comes after the user has chosen something else is dropped. A function that raises, or returns something that is no list of nodes, shows its message in the column; choosing the folder again asks again. At most four calls run at once, and a running call cannot be stopped: while four of them hang, further folders say that they are loading until one returns, so give a slow source its own time limit. Nothing is remembered: going back into a folder asks again.
+
+`preview(frame, node)` builds what stands beside a chosen leaf. It gets a new frame each time.
+
+Up and Down choose in the active column, Right goes into a folder and Left back, typing jumps to a name, Enter goes into a folder or activates a leaf. The line beside a column can be dragged to change its width, and Ctrl+Shift+Left or Right does the same from the keyboard. When the columns do not fit, the browser scrolls so that the active column stays in view; Shift and the wheel scroll by hand.
+
+At most 256 folders can be open one inside the other.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.columnbrowser import ColumnBrowser
+
+shelves = [
+    {"text": "Fiction", "children": [{"text": "Novels", "children": [{"text": "Emma", "id": "p. 474"}]}]},
+    {"text": "Science", "children": [{"text": "On the Origin of Species", "id": "p. 502"}]},
+]
+
+def preview(frame, node):
+    ttk.Label(frame, text=node["text"], style="Title.TLabel").pack(anchor="w")
+    ttk.Label(frame, text=node.get("id", "")).pack(anchor="w")
+
+browser = ColumnBrowser(root, shelves, preview=preview, column_width=180)
+browser.pack(fill="both", expand=True, padx=20, pady=20)
+browser.value = ["Fiction", "Novels"]
+"""
+
+[ColumnBrowser.options]
+items = "The nodes of the first column, nested with `children` or flat with a `parent` id in each, as `DataTree` takes them. None when `children` lists them."
+children = "A function `children(node)` that returns the nodes of a folder, run in a worker thread. It gets None for the first column."
+preview = "A function `preview(frame, node)` that builds what is shown beside a chosen leaf, or None."
+column_width = "The width of a column in design pixels, from 80 to 2000."
+state = "`normal` or `disabled`. A disabled browser ignores clicks and keys and disables the widgets of the preview."
+outlined = "Whether the browser has an outline of its own."
+options = "No other option is taken."
+
+[ColumnBrowser.members]
+value = "The keys (`id`, else `text`) of the chosen nodes from the first column on. Setting it opens that path, loading as it goes, as far as the keys are found."
+loading = "Whether a column waits for `children`."
+column_widget = "The canvas of column `depth`, for bindings and for places found with `row_area`."
+on_activate = "A function that is called with the node after a double click on a leaf, or Enter on it."
+"<<Activated>>" = "Sent when a leaf is activated."
+"<<Changed>>" = "Sent when the chosen path changes."
