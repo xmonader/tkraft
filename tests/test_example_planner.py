@@ -146,9 +146,11 @@ def test_the_views_show_the_same_events(tk_root: tk.Tk, tmp_path: Path, errors: 
         switch.choose(index)
         tk_root.update()
         assert app.calendar.view == view
-    app.calendar.go_to(MONDAY)  # the list starts at the shown day, so later in the week it lacks the first events
-    tk_root.update()
-    assert len(app.calendar.visible_items()) == 7
+        if view == "week":
+            assert len(app.calendar.visible_items()) == 7
+    today = datetime.date.today()  # the list shows one month, and the week may run into the next or the last one
+    in_month = [event for event in app.calendar.events if (today.year, today.month) in {(day.year, day.month) for day in (event.start, event.end)}]
+    assert len(app.calendar.visible_items()) == len(in_month)
     button(tk_root, "Today").invoke()
     assert app.calendar.date == datetime.date.today()
     assert errors == []

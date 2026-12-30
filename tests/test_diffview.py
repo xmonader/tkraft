@@ -603,15 +603,19 @@ def wait_for_marks(root: tk.Tk, viewer: DiffViewer, count: int) -> None:
         time.sleep(0.002)
 
 
-def test_scrolling_long_repetitive_lines_does_not_wait_for_every_character_mark(tk_root: tk.Tk) -> None:
+def test_scrolling_long_repetitive_lines_does_not_wait_for_every_character_mark(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:
     pick = random.Random(1)
     left, right = ("".join("".join(pick.choice("ab") for _ in range(1000)) + "\n" for _ in range(90)) for _ in range(2))
     viewer = make(tk_root, left, right)
     key(viewer, "<Home>")
-    began = time.process_time()  # the work of this process: other programs on a busy machine do not count
-    key(viewer, "<Next>")
-    blocked = time.process_time() - began
-    assert blocked < 0.6, f"Page Down blocked for {blocked:.2f} s"
+    compared: list[int] = []  # a comparison takes the whole time a redraw may spend, by a clock that only comparisons move
+    spans = diffview.changed_spans
+    monkeypatch.setattr(diffview, "changed_spans", lambda *given: compared.append(1) or spans(*given))
+    monkeypatch.setattr(diffview.time, "monotonic", lambda: len(compared) * 2 * diffview.MARK_TIME)
+    viewer.view.event_generate("<Next>")
+    viewer.update_idletasks()  # the redraw, without the delayed comparisons that follow it
+    assert len(compared) == 1, f"Page Down compared {len(compared)} lines before it was shown"
+    monkeypatch.undo()
     shown = len(texts(viewer, "number", "left"))
     wait_for_marks(tk_root, viewer, 2 * (shown - 1))  # the last row may be cut off, both panes of the others are marked
 
