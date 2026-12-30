@@ -1,0 +1,67 @@
+[MapView]
+guide = """
+Use a map view to show where things are: shops, a delivery route, the places of a trip, the sensors of a site. It draws tiles in the Web Mercator projection, the one most tile servers use. It is not a full mapping library: it has no search for addresses, no routes and no vector tiles.
+
+There is no default server. Give `source` as a URL template with `{z}`, `{x}` and `{y}`, or as a function `source(z, x, y)` that returns the bytes of a 256 by 256 PNG, or None where there is no tile. A function is called on worker threads, so it must not touch widgets.
+
+A public server is not free to use as you like. OpenStreetMap, for one, has a tile usage policy: show the attribution, send a User-Agent that names your program and a way to reach you, keep tiles cached, make few requests at a time and do not download areas in bulk. It may block programs that do not. Read the policy of the server you use, pass `user_agent` and `attribution`, and use your own server or a paid one for heavy use.
+
+Only http and https addresses are fetched, also after a redirect. A tile has a time limit and a size limit, and a picture of another size or format is refused. Failures that may pass (no answer, HTTP 429 or 5xx) are tried twice more with growing pauses. A tile that fails is a plain square and is asked for again when it comes back into view. `tile_errors` and `on_tile_error` say why.
+
+With `cache_dir`, tiles from an address are also kept on disk and fetched again after 30 days; the old one serves while the server cannot be reached. The folder has no size limit.
+
+Drag to pan, turn the wheel to zoom at the pointer, or double click (with Shift to zoom out). With the keyboard, the arrows pan, the plus and minus keys zoom, Home shows everything that was added, Page Up and Page Down go from marker to marker, Enter opens the chosen one and Escape chooses none.
+
+The levels of zoom are whole numbers. Tiles are drawn pixel for pixel, so on a display with a high scale the letters on the map are small.
+"""
+sample = """
+from tkraft import paint
+from tkraft.mapview import MapView
+
+def tile(z, x, y):  # plain tiles drawn here, so that the sample asks no server
+    colour = (206, 222, 198, 255) if (x + y) % 2 else (196, 214, 230, 255)
+    return paint.png(256, 256, [bytes(colour) * 255 + bytes((255, 255, 255, 255))] * 256)
+
+world = MapView(root, tile, attribution="Tiles drawn by this program")
+world.pack(fill="both", expand=True, padx=20, pady=20)
+world.add_marker(48.8584, 2.2945, "Eiffel Tower", tip="Open 9:30 to 23:45")
+world.add_marker(48.8606, 2.3376, "Louvre")
+world.add_line([(48.8584, 2.2945), (48.868, 2.31), (48.8606, 2.3376)])
+world.fit()
+"""
+
+[MapView.options]
+source = "A URL template such as `https://your-server/{z}/{x}/{y}.png`, or a function `source(z, x, y)` that returns PNG bytes or None."
+center = "The latitude and longitude in the middle at first."
+zoom = "The level at first: 0 shows the whole world in one tile, each level doubles the size."
+min_zoom = "The lowest level."
+max_zoom = "The highest level the server has, at most 22."
+attribution = "The text that names where the map comes from, always on top in the lower right corner."
+user_agent = "The User-Agent of the requests. A URL template needs one that names your program."
+cache_dir = "A folder to keep tiles of a URL template in, or None."
+parallel = "The most requests at one time, from 1 to 16."
+timeout = "The most seconds one request may take."
+state = "`normal` or `disabled`. A disabled map is pale and does not move."
+options = "Other options of a Tk canvas, such as `width` and `height` in screen pixels."
+
+[MapView.members]
+value = "The latitude and longitude in the middle. Setting it moves the map."
+zoom = "The level of zoom."
+chosen = "The chosen marker, or None."
+loading = "Whether tiles in view are still on the way."
+tile_errors = "A dictionary from `(z, x, y)` to why that tile failed."
+on_activate = "A function `on_activate(marker)` for a click on a marker, or Enter on the chosen one."
+on_tile_error = "A function `on_tile_error(z, x, y, why)` called when a tile fails."
+set_view = "Shows the place `center` at the level `zoom`; what is not given stays."
+pan = "Moves the view by screen pixels, east and south being positive."
+zoom_at = "Changes the level and keeps the place under the widget point `x`, `y` where it is."
+fit = "Shows all of `points`, or without them everything that was added, as large as it fits."
+reload = "Forgets the tiles and asks for them again."
+to_pixels = "Where a latitude and longitude are on the widget."
+to_coordinates = "The latitude and longitude of a point of the widget."
+add_marker = "Adds a marker with a `label` beside it, a `tip`, a `colour` and any `data` of yours, and returns it."
+add_line = "Adds a line through the `points`, each a latitude and longitude. It takes the short way round the world."
+add_polygon = "Adds an area with at least three corners."
+remove = "Takes away a marker, line or area."
+clear = "Takes away all markers, lines and areas."
+marker_at = "The topmost marker at a point of the widget, or None."

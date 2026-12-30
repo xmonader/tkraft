@@ -1,0 +1,66 @@
+[ImageEditor]
+guide = """
+Use an image editor to mark up a picture before it leaves the program: a screenshot for a bug report, a photo for a listing, a scan with a line to hide. It is not a paint program: it has no layers, no filling and no resizing of the picture.
+
+A strip of tools stands over the picture: select, crop, arrow, rectangle, ellipse, pen, highlighter, text, blur and block out. Drag to draw. With the select tool, a click chooses a mark, a drag moves it, its handles resize it, a colour recolours it and a double click edits a text. Every change can be undone.
+
+`save` writes a PNG. The marks become part of its pixels. A blocked out area holds black and nothing of what was there, the cropped edges are not in the file, and no metadata of the source is written. Blur draws large squares of the average colour. Do not use it for secrets, because blurred text can sometimes be guessed: use block out.
+
+The points of a mark are pixels of the picture as it was opened, also after it was cropped or turned. Text is turned together with the picture.
+
+Without Pillow, only PNG and GIF files and `tk.PhotoImage` objects open, the text tool is off, transparent parts turn white and a large picture is shown at a whole fraction of its size. Drawing, blur, block out, cropping, turning and saving work the same. With Pillow (the `images` extra) JPEG, WebP and other formats open, photos stand as the camera held them and text can be written.
+
+With the keyboard, the arrows in the strips choose a tool or colour. On the picture, Enter adds a mark in the middle, the arrows move it by one pixel (with Shift by ten), Ctrl with the arrows resizes it, Page Up and Page Down go from mark to mark, Delete removes, Ctrl+Z undoes and Ctrl+Y redoes. In the crop tool the arrows move the box, Ctrl with them resizes it, Enter applies and Escape cancels.
+
+A picture may have at most 40 million pixels and 1,000 marks. A large picture takes a second or so to open and to save.
+"""
+sample = """
+from tkinter import ttk
+from tkraft import paint
+from tkraft.imageeditor import ImageEditor
+
+rows = [bytes((235, 238, 245, 255)) * 480] * 80 + [bytes((200, 214, 240, 255)) * 480] * 200
+with open("page.png", "wb") as out:
+    out.write(paint.png(480, 280, rows))
+
+editor = ImageEditor(root, "page.png")
+editor.pack(fill="both", expand=True, padx=20, pady=(20, 10))
+editor.add("blackout", [(40, 30), (220, 60)])
+editor.add("arrow", [(360, 220), (250, 70)])
+ttk.Button(root, text="Save as marked.png", command=lambda: editor.save("marked.png")).pack(pady=(0, 20))
+"""
+
+[ImageEditor.options]
+source = "A path, a `tk.PhotoImage`, a Pillow image or None."
+state = "`normal` or `disabled`. A disabled editor is pale and ignores the mouse and the keys."
+options = "Other options of a `ttk.Frame`, such as `padding`."
+
+[ImageEditor.members]
+load = "Opens another picture and forgets the history. A file that cannot be read raises `ImagingError` and changes nothing."
+source = "What was opened."
+size = "The width and height the saved picture will have."
+modified = "Whether there are changes since the picture was opened or saved."
+value = "The marks, as a tuple in the order they are drawn."
+annotations = "The same as `value`."
+render = "The width, height and RGBA bytes of the picture as it will be saved."
+save = "Writes the picture to `path` as a PNG, replacing a file that is there once the new one is complete."
+add = "Adds a mark of `kind` with `points`, and returns it."
+change = "Gives a mark other points, colour, width or text, and returns the mark that replaces it."
+remove = "Takes a mark away."
+selected = "The chosen mark, or None."
+mark_at = "The topmost mark at a pixel of the picture, or None."
+undo = "Takes the last change back. False when there is none."
+redo = "Makes it again."
+rotate = "Turns the picture to the right by quarter turns, or left with -1."
+flip = "Exchanges left and right, or with `vertical` top and bottom."
+tool = "The tool in use: `select`, `crop` or a kind of mark."
+colour = "The colour of the next marks, as `#rrggbb`."
+ratio = "The ratio of the crop box: `Free`, `Original`, `1:1`, `4:3`, `3:4`, `3:2`, `2:3`, `16:9` or `9:16`."
+cropping = "The box being chosen, or None outside the crop tool."
+begin_crop = "Takes the crop tool."
+apply_crop = "Keeps the part in the box."
+cancel_crop = "Leaves the crop tool and keeps the picture as it was."
+to_view = "Where a pixel of the picture is on the drawing area."
+from_view = "The pixel of the picture under a point of the drawing area."
+entry = "The field in which a text is being typed, or None."
+focus_set = "Gives the picture the keyboard."

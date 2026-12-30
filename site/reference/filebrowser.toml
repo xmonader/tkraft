@@ -1,0 +1,66 @@
+[FileBrowser]
+guide = """
+Use a file browser where finding and arranging files is part of the program: the files of a project, the pictures of an album, the documents of a customer. To ask once for a file to open or save, a dialog is smaller.
+
+Folders are read on a worker thread, so the window keeps answering. The Stop button, the Escape key or `cancel()` ends a reading. A folder with 50,000 entries takes a few seconds to read and about a second to put in the list; only the rows in view are drawn.
+
+The widget renames files and makes folders, and it never deletes. Set `on_delete` to be asked: you then decide whether to confirm, move to a waste basket or remove, and call `refresh()` afterwards. A rename never replaces a file or folder that exists.
+
+With `root` the browser stays inside one folder. Every path is checked after its links are resolved, so a link that leads out is shown but not followed or opened. This protects against mistakes and stray links. It is not a sandbox against another program that changes the disk at the same time.
+
+A folder that may not be read or has gone is said in the line under the list. Broken links, links that go round in a circle and special files are marked and cannot be opened. A name that is not valid text shows with question marks, and its path still opens the right file. Such a file keeps its name unless you type another, and a new name that still has question marks is refused.
+
+The tree starts at the places (home, desktop and mounted drives) and reads a folder when you open it. It shows at most 2,000 folders of one folder; the list shows all of them.
+
+Keys in the list: the arrows move, Shift and Control choose several, typing jumps to a name, Enter opens, F2 renames, Delete asks to delete. Alt+Left, Alt+Right and Alt+Up go back, forward and up, and so does Backspace for up. F5 reads again, Ctrl+H shows hidden files, Ctrl+L types a path, Ctrl+Shift+N makes a folder, and the Menu key or Shift+F10 opens the context menu.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.filebrowser import FileBrowser
+
+files = FileBrowser(root, pattern="*.txt *.md")
+files.pack(fill="both", expand=True, padx=20, pady=(20, 10))
+note = ttk.Label(root, text="Choose a file")
+note.pack(padx=20, pady=(0, 20))
+
+files.on_open = lambda path: note.configure(text=f"Open {path.name}")
+files.on_delete = lambda paths: note.configure(text=f"Asked to delete {len(paths)}; this sample keeps them")
+"""
+
+[FileBrowser.options]
+path = "The folder shown first. Without one it is `root`, or else the home folder."
+root = "A folder the browser may not leave, or None."
+view = "`details` for a table or `large` for tiles."
+selectmode = "`extended` to choose several, `browse` to choose one."
+pattern = "Show only files that match, such as `*.txt *.md`. A part without `*`, `?` or `[` matches anywhere in a name. Folders always show."
+hidden = "Whether hidden files are shown."
+tree = "Whether the tree of places and folders stands at the left."
+state = "`normal` or `disabled`."
+options = "Other options of a `ttk.Frame`, such as `padding`."
+
+[FileBrowser.members]
+path = "The folder shown or being read, as a `Path`. Setting it is the same as `navigate`."
+root = "The folder the browser may not leave, with its links resolved, or None."
+loading = "Whether a folder is being read."
+names = "The names in view, in the order shown."
+value = "The chosen files and folders as a list of paths. Set it with paths or names of the folder shown."
+view = "The same as the `view` option."
+pattern = "The same as the `pattern` option."
+hidden = "The same as the `hidden` option."
+sort = "Sorts by `text` (the name), `size`, `type` or `modified`. Folders stay first."
+navigate = "Shows another folder. A relative path starts at the folder shown, and a path to a file shows its folder with the file chosen."
+go_back = "Goes to the folder shown before."
+go_forward = "Goes forward again after `go_back`."
+go_up = "Goes to the parent folder and chooses the one that was left."
+refresh = "Reads the folder again and keeps what is chosen."
+cancel = "Stops reading."
+show_path_field = "Turns the path links into a field to type a path in."
+begin_rename = "Starts to rename the chosen item in place. False when that is not possible."
+new_folder = "Makes a folder here and starts to rename it."
+request_delete = "Calls `on_delete` with what is chosen. Nothing is deleted by the widget."
+make_menu = "Makes and returns the context menu for what is chosen, without showing it."
+focus_set = "Gives the list the keyboard."
+on_open = "A function `on_open(path)` for Enter or a double click on a file."
+on_delete = "A function `on_delete(paths)` that does the deleting. Without it there is no Delete in the menu."
+on_navigate = "A function `on_navigate(path)` called when another folder has been read."
+on_rename = "A function `on_rename(old, new)` called after a file or folder was renamed."
