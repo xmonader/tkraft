@@ -208,7 +208,15 @@ Use a data source for the rows of one SQLite table, or of one `SELECT` query. It
 
 Create it with the database file and the table, and set `active` to True, or call `open()` later. Then read `record`, which is a dictionary of the current row, or `field(name)` for one value. `current` is the index of the row and `count` is the number of rows. `first()`, `prior()`, `next()` and `last()` move between rows. `change` is a function with no arguments that runs after every change, including a move. `subscribe(callback)` gives the same news with the kind of change as `callback(event)`.
 
-Edits are buffered. `set_field(name, value)` changes the current record, and `post()` writes it. Moving to another row also posts it, and `cancel()` drops it. `insert(values)`, `update(values)` and `delete()` write at once. Every failure raises `DataSourceError`, whose `column` names the column that was refused. With a master window, a failure in `open()` at creation is shown in a message box instead of being raised. Writes need a table with a key. A query without a table is read-only.
+Edits are buffered. `set_field(name, value)` changes the current record, and `post()` writes it. Moving to another row also posts it, and `cancel()` drops it. `insert(values)`, `update(values)` and `delete()` write at once. Every failure raises `DataSourceError`, whose `column` names the column that was refused.
+
+The declared type of a column decides what it takes. A DATE, DATETIME, TIMESTAMP or TIME column takes ISO text, such as `2030-12-31` or `13:45`, or a `datetime` object, and stores ISO text. A BOOLEAN column takes true, false, yes, no, 1 or 0 and stores 1 or 0. A number column parses text; a DECIMAL column holds what SQLite can, a whole number of 64 bits or a float of about 15 digits. A value already stored in another form still loads, and the other columns of its row can be edited. Emptying a field that was NULL leaves it NULL. Foreign keys are enforced, unless the database declares one that SQLite cannot check, such as to a table that does not exist; that is written to stderr.
+
+For a master and its details, such as a customer and the orders, make the detail with `follows=customers` and `link="customer_id"`. A detail with an unsaved edit keeps it when the master is refreshed or cancels a refused edit.
+
+A write never silently replaces a change made by someone else. When a column to be written no longer holds the value that was read, or the row is gone, `post()` raises `DataConflictError` and keeps the edit. `cancel()` then drops it and shows the stored row, and `post(overwrite=True)` writes it anyway. `delete()` refuses in the same way when any column of the row has changed; it shows the stored row, and a second `delete()` removes it.
+
+With a master window, a failure in `open()` at creation is shown in a message box instead of being raised. Writes need a table with a key. A query without a table is read-only.
 """
 sample = """
 import sqlite3
@@ -247,6 +255,9 @@ active = "True opens the database when the source is made. Without a master wind
 base_dir = "A folder to look for the database in, before the current folder. None looks only in the current folder, and in the folder of the executable when the program is frozen."
 readonly = "True means nothing can be written. Every edit, insert and delete raises DataSourceError, and the file is opened read-only."
 change = "A function called with no arguments after every change: opening, closing, moving, editing, saving, inserting, deleting and refreshing."
+follows = "The master `DataSource` of a detail: the detail shows the rows of the master's current record, gives new records its key, and saves its own pending edit before the master moves. None for an ordinary source. A detail shows a table, not a query."
+link = "With `follows`, the column of the table that holds the master's key."
+master_column = "With `follows`, the column of the master whose value `link` holds. Empty takes the master's key."
 fields = "A list of dictionaries that describe the columns. Each has a `name`, and may have a `label` (the heading), a `format` (as in the `formats` option of `DBGrid`), `visible` (True or False), `width` in pixels and `readonly` (True or False). A column not in the list keeps its defaults."
 
 [DataSource.members]
@@ -363,7 +374,7 @@ bind_field(name_entry, customers, "name", variable=name_var)
 """
 
 [bind_field.options]
-widget = "The control that shows the field: an Entry, Spinbox, Combobox, Checkbutton, Text or Label, or another control with `value`, `watch` and `unwatch`, such as a `LookupCombo`. Any other widget raises TypeError."
+widget = "The control that shows the field: an Entry, Spinbox, Combobox, Checkbutton, Text or Label, or another control with `value`, `watch` and `unwatch`, such as a `LookupCombo`. An `ImageBox` shows the picture of a path or a BLOB and does not edit it. Any other widget raises TypeError."
 source = "The `DataSource` whose current record is shown."
 field = "The column name in the source. A name the source does not have raises DataSourceError when the source is open."
 variable = "The Tk variable of the control: a StringVar for an Entry, Spinbox or Combobox, and a BooleanVar for a Checkbutton. Those controls raise TypeError without one. Other controls do not use it."
