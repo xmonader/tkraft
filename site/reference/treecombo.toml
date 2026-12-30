@@ -1,0 +1,44 @@
+[TreeCombo]
+guide = """
+Use a tree combo to choose one node of a hierarchy, such as a folder, a region and its cities or a category and its subcategories, where a flat list would be long or would repeat names. For a short flat list use `pickers.AutoCombobox`, and to choose several items use `tree.MultiCombobox`.
+
+`value` is the id of the chosen node, in the type you gave it, or None. The field shows the node's text. With `show_path` it shows the texts from the top down to the node, which helps when two nodes have the same text.
+
+Typing opens the tree and keeps only the nodes whose text holds what was typed, together with the nodes above them. Text that does not name a node exactly is dropped when the field is left, and an emptied field chooses nothing. With `leaves_only`, a node that has children only opens and closes, and setting `value` to it raises `ValueError`.
+
+The keys are pressed in the text box. Down and Up open the tree and move in it, Page Down and Page Up move further, Right and Left open and close a node once you have moved, Enter chooses, Escape closes the tree and a second Escape puts the old text back. F4 and Alt+Down open and close.
+
+Give the nodes as dicts with `id`, `parent`, `text` and `open`. A node without an id, two nodes with one id, a parent that is not there and parents in a loop raise `ValueError`. With a `model` instead, a parent that is missing or in a loop puts the node at the top. All children are loaded at once: `tree.DataTree` cannot fetch them when a node is opened, so this field cannot either.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.treecombo import TreeCombo
+
+places = [{"id": "eu", "text": "Europe", "open": True}, {"id": "fr", "parent": "eu", "text": "France"},
+          {"id": "de", "parent": "eu", "text": "Germany"}, {"id": "as", "text": "Asia"}, {"id": "jp", "parent": "as", "text": "Japan"}]
+
+country = TreeCombo(root, places, leaves_only=True, show_path=True, placeholder="Country")
+country.pack(fill="x", padx=20, pady=(20, 10))
+chosen = ttk.Label(root, text="Nothing chosen")
+chosen.pack(padx=20, pady=(0, 20))
+country.on_change = lambda node: chosen.configure(text="Nothing chosen" if node is None else f"Chosen: {node}")
+"""
+
+[TreeCombo.options]
+nodes = "The nodes, as dicts with `id`, `parent`, `text` and `open`. Do not give it together with `model`."
+value = "The id of the node chosen at the start, or None."
+leaves_only = "Whether only nodes without children can be chosen."
+show_path = "Whether the field shows the texts from the top down to the node instead of the node's own text."
+separator = "What stands between the texts of a path."
+max_rows = "How many rows the tree shows before it scrolls, 1 to 50."
+placeholder = "Grey text in the empty field."
+state = "`normal`, `readonly` or `disabled`. A read only or disabled field does not open."
+model = "A model with an id column and a parent column, followed as it changes."
+id_key = "The column of the model that holds the ids."
+parent_key = "The column of the model that holds the id of the parent."
+text_key = "The column of the model that the tree shows; by default the first that is neither id nor parent."
+options = "Other options of a field, such as `width`."
+
+[TreeCombo.members]
+nodes = "The nodes, a node before the ones under it. Setting it replaces them all."
+path = "The texts from the top down to the node with the given id."

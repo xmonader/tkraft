@@ -1,0 +1,43 @@
+[GridCombo]
+guide = """
+Use a grid combo to choose one record when its name is not enough to tell it apart, such as an airport by code, name and city or a product by number, name and price. When one column is enough, use `lookup.LookupCombo` or `pickers.AutoCombobox`.
+
+The rows are a list of dicts or a `model`. `columns` says which are shown and with what headings, `key` which column `value` holds and `text` which one the field shows. A column used as the key need not be shown.
+
+Typing opens the grid and keeps the rows in which any shown column holds what was typed, those with a column that is exactly that first and then those with a column that starts with it. Only the rows in view are drawn. The first search of a long list reads every row once, which takes a moment for a hundred thousand rows; the searches after it are quick.
+
+Text that does not name one row is dropped when the field is left. Typing the whole key of a row chooses it, and an emptied field chooses nothing. A row whose key is None or empty is not listed. Two rows with the same key raise `ValueError`.
+
+The keys are pressed in the text box. Down and Up open the grid and move in it, Page Down and Page Up move by a page, Enter chooses, Escape closes the grid and a second Escape puts the old text back. F4 and Alt+Down open and close.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.gridcombo import GridCombo
+
+airports = [{"code": "CAI", "name": "Cairo International", "city": "Cairo"},
+            {"code": "LHR", "name": "Heathrow", "city": "London"},
+            {"code": "ORY", "name": "Orly", "city": "Paris"}]
+
+airport = GridCombo(root, airports, columns=[{"key": "code", "heading": "Code"}, {"key": "name", "heading": "Name"},
+                    {"key": "city", "heading": "City"}], key="code", text="name", placeholder="Airport")
+airport.pack(fill="x", padx=20, pady=(20, 10))
+chosen = ttk.Label(root, text="Nothing chosen")
+chosen.pack(padx=20, pady=(0, 20))
+airport.on_change = lambda code: chosen.configure(text="Nothing chosen" if code is None else f"Code: {code}")
+"""
+
+[GridCombo.options]
+rows = "A list of dicts, or of tuples or objects. Do not give it together with `model`."
+columns = "The columns shown, as keys or `model.Column` specs. By default all the columns."
+key = "The column that `value` holds; by default the first."
+text = "The column that the field shows; by default the second, or the first when there is only one."
+value = "The key of the row chosen at the start, or None."
+max_rows = "How many rows the grid shows before it scrolls, 1 to 50."
+placeholder = "Grey text in the empty field."
+state = "`normal`, `readonly` or `disabled`. A read only or disabled field does not open."
+model = "A model of the rows, followed as it changes."
+options = "Other options of a field, such as `width`."
+
+[GridCombo.members]
+rows = "The rows. Setting it replaces them all."
+matching = "The numbers of the model's rows that typing `text` would list."
