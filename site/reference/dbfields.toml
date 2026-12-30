@@ -1,0 +1,284 @@
+[DbText]
+guide = """
+Use it for one line of text of a record. It is a `fields.LabeledEntry` that needs no variable and no call to `bind_field`: what is typed becomes a pending edit of the record, which `post()` writes and `cancel()` drops. A field or a source that is read-only makes the editor read-only. A value the database refuses gives it a red outline.
+
+Emptying a field that was NULL leaves it NULL.
+"""
+sample = """
+import sqlite3
+from tkinter import ttk
+from tkraft.runtime import DataSource, DBNavigator
+from tkraft.dbfields import DbText
+
+db = sqlite3.connect("club.db")
+db.execute("CREATE TABLE IF NOT EXISTS member_t (id INTEGER PRIMARY KEY, name TEXT)")
+db.execute("INSERT OR IGNORE INTO member_t VALUES (1, 'Ana Silva'), (2, 'Ben Okafor')")
+db.commit()
+db.close()
+
+members = DataSource(root, "club.db", "member_t", base_dir=".", active=True)
+bar = DBNavigator(root)
+bar.pack(anchor="w", padx=20, pady=(20, 10))
+bar.attach(members)
+DbText(root, members, "name").pack(fill="x", padx=20, pady=(0, 20))
+"""
+
+[DbText.options]
+source = "The `DataSource` whose current record the editor shows and edits."
+field = "The column name in the source. A name the source does not have raises DataSourceError when the source is open."
+options = "Other options of `fields.LabeledEntry`, such as `placeholder`."
+
+[DbNumber]
+guide = """
+Use it for a whole number, a real or a decimal column. It shows the stored number as it is, never rounded and never regrouped, so that visiting the field changes nothing. Text that is no number gets a red outline when the field is left, and `post()` refuses it with a message that names the column.
+
+A decimal column holds what SQLite can: a whole number of 64 bits, or a float of about 15 digits.
+"""
+sample = """
+import sqlite3
+from tkinter import ttk
+from tkraft.runtime import DataSource, DBNavigator
+from tkraft.dbfields import DbNumber
+
+db = sqlite3.connect("club.db")
+db.execute("CREATE TABLE IF NOT EXISTS member_n (id INTEGER PRIMARY KEY, fee DECIMAL(8,2))")
+db.execute("INSERT OR IGNORE INTO member_n VALUES (1, 25), (2, 12.5)")
+db.commit()
+db.close()
+
+members = DataSource(root, "club.db", "member_n", base_dir=".", active=True)
+bar = DBNavigator(root)
+bar.pack(anchor="w", padx=20, pady=(20, 10))
+bar.attach(members)
+DbNumber(root, members, "fee").pack(fill="x", padx=20, pady=(0, 20))
+"""
+
+[DbNumber.options]
+source = "The `DataSource` whose current record the editor shows and edits."
+field = "The column name in the source. A name the source does not have raises DataSourceError when the source is open."
+justify = "Where the number stands in the field: `left`, `center` or `right`."
+options = "Other options of `fields.LabeledEntry`."
+
+[DbDate]
+guide = """
+Use it for a date, a date and time, or a time. It is a `pickers.DateField`: the value can be typed or picked. The column is stored as ISO text, such as `2030-12-31`, `2030-12-31 13:45:00` or `13:45:00`.
+
+A stored value that is no such text stays as it is and is shown with a red outline; the other fields of the record can still be edited. Typed text that is no date is refused by `post()`, and Escape brings the stored value back.
+"""
+sample = """
+import sqlite3
+from tkinter import ttk
+from tkraft.runtime import DataSource, DBNavigator
+from tkraft.dbfields import DbDate
+
+db = sqlite3.connect("club.db")
+db.execute("CREATE TABLE IF NOT EXISTS member_d (id INTEGER PRIMARY KEY, joined DATE)")
+db.execute("INSERT OR IGNORE INTO member_d VALUES (1, '2030-01-15'), (2, '2030-03-02')")
+db.commit()
+db.close()
+
+members = DataSource(root, "club.db", "member_d", base_dir=".", active=True)
+bar = DBNavigator(root)
+bar.pack(anchor="w", padx=20, pady=(20, 10))
+bar.attach(members)
+DbDate(root, members, "joined").pack(fill="x", padx=20, pady=(0, 20))
+"""
+
+[DbDate.options]
+source = "The `DataSource` whose current record the editor shows and edits."
+field = "The column name in the source. A name the source does not have raises DataSourceError when the source is open."
+mode = "`date`, `datetime` or `time`. Empty follows the declared type of the column, and `date` when the column declares none of these."
+options = "Other options of `pickers.DateField`, such as `minimum` and `first_weekday`."
+
+[DbCheck]
+guide = """
+Use it for a yes or no column. A checked box stores 1 and an unchecked one 0. A column that may hold NULL shows NULL as the mixed mark; a click then chooses yes or no.
+"""
+sample = """
+import sqlite3
+from tkinter import ttk
+from tkraft.runtime import DataSource, DBNavigator
+from tkraft.dbfields import DbCheck
+
+db = sqlite3.connect("club.db")
+db.execute("CREATE TABLE IF NOT EXISTS member_c (id INTEGER PRIMARY KEY, paid BOOLEAN)")
+db.execute("INSERT OR IGNORE INTO member_c VALUES (1, 1), (2, NULL)")
+db.commit()
+db.close()
+
+members = DataSource(root, "club.db", "member_c", base_dir=".", active=True)
+bar = DBNavigator(root)
+bar.pack(anchor="w", padx=20, pady=(20, 10))
+bar.attach(members)
+DbCheck(root, members, "paid", text="Fee paid").pack(anchor="w", padx=20, pady=(0, 20))
+"""
+
+[DbCheck.options]
+source = "The `DataSource` whose current record the editor shows and edits."
+field = "The column name in the source. A name the source does not have raises DataSourceError when the source is open."
+text = "The caption beside the box. None takes the label of the field, and an empty text none."
+options = "Other options of `toggles.Checkbox`, such as `description`."
+
+[DbMemo]
+guide = """
+Use it for text of several lines, such as a note or an address. It is a `growingtext.GrowingText`, which grows from `min_lines` to `max_lines` and then scrolls. Tab leaves it.
+"""
+sample = """
+import sqlite3
+from tkinter import ttk
+from tkraft.runtime import DataSource, DBNavigator
+from tkraft.dbfields import DbMemo
+
+db = sqlite3.connect("club.db")
+db.execute("CREATE TABLE IF NOT EXISTS member_m (id INTEGER PRIMARY KEY, note MEMO)")
+db.execute("INSERT OR IGNORE INTO member_m VALUES (1, 'Plays on Mondays.'), (2, '')")
+db.commit()
+db.close()
+
+members = DataSource(root, "club.db", "member_m", base_dir=".", active=True)
+bar = DBNavigator(root)
+bar.pack(anchor="w", padx=20, pady=(20, 10))
+bar.attach(members)
+DbMemo(root, members, "note").pack(fill="x", padx=20, pady=(0, 20))
+"""
+
+[DbMemo.options]
+source = "The `DataSource` whose current record the editor shows and edits."
+field = "The column name in the source. A name the source does not have raises DataSourceError when the source is open."
+min_lines = "The height of the empty field, in lines."
+max_lines = "The height at which it starts to scroll."
+options = "Other options of `growingtext.GrowingText`, such as `max_length`."
+
+[DbImage]
+guide = """
+Use it for a picture kept in a BLOB column. Load asks for a file and Clear takes the picture away; both are pending edits until the record is posted. PNG, GIF and PPM show with Tk alone, JPEG and WebP need Pillow.
+
+`error` holds why the last file was refused. A file that is no picture, is damaged, has more than 40 million pixels or is larger than 10 MB is refused with a message under the picture. A column that holds the path of a file shows that file; loading a picture there stores its bytes.
+"""
+sample = """
+import sqlite3
+from tkinter import ttk
+from tkraft.runtime import DataSource, DBNavigator
+from tkraft.dbfields import DbImage
+
+db = sqlite3.connect("club.db")
+db.execute("CREATE TABLE IF NOT EXISTS member_i (id INTEGER PRIMARY KEY, photo BLOB)")
+db.execute("INSERT OR IGNORE INTO member_i VALUES (1, NULL), (2, NULL)")
+db.commit()
+db.close()
+
+members = DataSource(root, "club.db", "member_i", base_dir=".", active=True)
+bar = DBNavigator(root)
+bar.pack(anchor="w", padx=20, pady=(20, 10))
+bar.attach(members)
+DbImage(root, members, "photo").pack(anchor="w", padx=20, pady=(0, 20))
+"""
+
+[DbImage.options]
+source = "The `DataSource` whose current record the editor shows and edits."
+field = "The column name in the source. A name the source does not have raises DataSourceError when the source is open."
+max_width = "The widest the picture is drawn, in design pixels."
+max_height = "The highest the picture is drawn, in design pixels."
+base_dir = "Where a relative path of a text column starts."
+state = "`normal`, `readonly` or `disabled`. Only `normal` lets a picture be loaded or cleared."
+options = "Other options of a ttk Frame."
+
+[DbImage.members]
+value = "The bytes of the picture file, or the path a text column holds, or None."
+choose = "Asks for a file and loads it, as the Load button does."
+load = "Takes the picture in the file `path` as the new value. False, with a message in `error`, when it cannot be."
+clear = "Takes the picture away, which `post()` writes as NULL."
+
+[DbLookup]
+guide = """
+Use it for a column that holds the key of another table, such as the country of a customer. It is a `lookup.LookupCombo`: the column stores the key and the field shows the text. An id the list does not have leaves the field empty and the column unchanged.
+
+The list is read again when the list's source changes, and when the record's source is refreshed.
+"""
+sample = """
+import sqlite3
+from tkinter import ttk
+from tkraft.runtime import DataSource, DBNavigator
+from tkraft.dbfields import DbLookup
+
+db = sqlite3.connect("club.db")
+db.execute("CREATE TABLE IF NOT EXISTS countries (id INTEGER PRIMARY KEY, name TEXT)")
+db.execute("INSERT OR IGNORE INTO countries VALUES (1, 'Portugal'), (2, 'Japan')")
+db.execute("CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY, country INTEGER)")
+db.execute("INSERT OR IGNORE INTO people VALUES (1, 1), (2, 2)")
+db.commit()
+db.close()
+
+members = DataSource(root, "club.db", "people", base_dir=".", active=True)
+bar = DBNavigator(root)
+bar.pack(anchor="w", padx=20, pady=(20, 10))
+bar.attach(members)
+DbLookup(root, members, "country", "countries").pack(fill="x", padx=20, pady=(0, 20))
+"""
+
+[DbLookup.options]
+source = "The `DataSource` whose current record the editor shows and edits."
+field = "The column name in the source. A name the source does not have raises DataSourceError when the source is open."
+rows_from = "The list: a `DataSource`, or the name of a table in the same database."
+key = "The column of the list whose value is stored. Empty takes the list's key."
+text = "The column of the list that is shown. Empty takes its first text column."
+options = "Other options of `lookup.LookupCombo`, such as `placeholder`."
+
+[DbForm]
+guide = """
+Use it to show a whole record: a label and an editor for each column. A foreign key gets a `DbLookup`, a date or time a `DbDate`, a boolean a `DbCheck`, a number a `DbNumber`, a BLOB a `DbImage`, MEMO or CLOB a `DbMemo` and anything else a `DbText`. An integer key is read-only, since the database numbers it.
+
+`editors` maps each column name to its editor.
+
+The labels are those of the source's `fields`. The source must be open. A form does not scroll; put a long one in a `scroll.ScrollHost` or name the columns to show.
+"""
+sample = """
+import sqlite3
+from tkinter import ttk
+from tkraft.runtime import DataSource, DBNavigator
+from tkraft.dbfields import DbForm
+
+db = sqlite3.connect("club.db")
+db.execute("CREATE TABLE IF NOT EXISTS member_f (id INTEGER PRIMARY KEY, name TEXT NOT NULL, joined DATE, paid BOOLEAN)")
+db.execute("INSERT OR IGNORE INTO member_f VALUES (1, 'Ana Silva', '2030-01-15', 1), (2, 'Ben Okafor', NULL, 0)")
+db.commit()
+db.close()
+
+members = DataSource(root, "club.db", "member_f", base_dir=".", active=True)
+bar = DBNavigator(root)
+bar.pack(anchor="w", padx=20, pady=(20, 10))
+bar.attach(members)
+DbForm(root, members).pack(fill="x", padx=20, pady=(0, 20))
+"""
+
+[DbForm.options]
+source = "The open `DataSource` whose columns get editors. A source that is not open raises ValueError."
+columns = "The columns to show, in order. None shows every column that the field definitions do not hide. A name the source lacks, or one named twice, raises ValueError."
+options = "Other options of a ttk Frame, such as `padding`."
+
+[editor_for]
+guide = """
+Use it to build your own layout: it makes the editor that `DbForm` would make for one column of an open source, and you place it where you like.
+"""
+sample = """
+import sqlite3
+from tkinter import ttk
+from tkraft.runtime import DataSource, DBNavigator
+from tkraft.dbfields import editor_for
+
+db = sqlite3.connect("club.db")
+db.execute("CREATE TABLE IF NOT EXISTS member_e (id INTEGER PRIMARY KEY, joined DATE)")
+db.execute("INSERT OR IGNORE INTO member_e VALUES (1, '2030-01-15'), (2, '2030-03-02')")
+db.commit()
+db.close()
+
+members = DataSource(root, "club.db", "member_e", base_dir=".", active=True)
+bar = DBNavigator(root)
+bar.pack(anchor="w", padx=20, pady=(20, 10))
+bar.attach(members)
+editor_for(root, members, "joined").pack(fill="x", padx=20, pady=(0, 20))
+"""
+
+[editor_for.options]
+source = "An open `DataSource`."
+name = "The column of the source."
