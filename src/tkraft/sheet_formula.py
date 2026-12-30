@@ -16,6 +16,10 @@ in other spreadsheets ``-2^2`` is 4, ``2^3^2`` is 64, text is compared without r
 a range skip text and empty cells. The text is read by the parser below into steps for a small stack machine; Python
 never runs any of it.
 
+A reference may name a sheet: ``Sheet2!A1`` or ``'My sheet'!A1:B3``. An engine by itself has no other sheets, so such a
+reference is ``#REF!``; ``workbook`` has engines that read each other. The name in front stays as typed when a formula is
+copied, and ``renamed`` changes or removes it.
+
 An error is a value and goes on into what reads it: ``#CYCLE!`` (the cell needs its own result), ``#DIV/0!``, ``#REF!``
 (a cell that is not in the sheet), ``#NAME?`` (an unknown function or name) and ``#VALUE!`` (anything else, also a
 formula that cannot be read). ``CellError.reason`` says it in words.
@@ -42,7 +46,7 @@ from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any
+from typing import Any, ClassVar
 
 MAX_ROWS = 1_048_576
 MAX_COLUMNS = 16_384
@@ -199,6 +203,7 @@ _TOKEN = re.compile(r"""
   | (?P<number>(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)
   | (?P<text>"(?:[^"]|"")*")
   | (?P<error>\#(?:CYCLE!|DIV/0!|REF!|NAME\?|VALUE!))
+  | (?P<sheet>(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)
   | (?P<ref>\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6}(?![A-Za-z0-9_.(]))
   | (?P<name>[A-Za-z_][A-Za-z0-9_.]*)
   | (?P<sign><=|>=|<>|[-+*/^&=<>%(),:])
@@ -227,13 +232,27 @@ class _Corner:
         return f"{'$' * self.fixed_column}{column_name(self.column)}{'$' * self.fixed_row}{self.row + 1}"
 
 
+_PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
+
+
+def sheet_prefix(name: str) -> str:
+    """What stands before a reference to a cell of the sheet ``name``: ``Sheet2!`` or ``'My sheet'!``."""
+    return f"{name}!" if _PLAIN_NAME.fullmatch(name) else "'" + name.replace("'", "''") + "'!"
+
+
 @dataclass(frozen=True)
 class _Reference:
     """One reference and the place of its text in the formula."""
 
-    start: int
+    start: int  # of the corners; the name of a sheet is before it, from ``begin``
     end: int
     corners: tuple[_Corner, ...]
+    begin: int
+    sheet: str | None = None  # as typed, without quotes
+
+    def means(self, sheet: str | None, own: str | None) -> bool:
+        """Whether this is a reference to the sheet ``sheet`` when it stands in the sheet ``own`` (names in one case)."""
+        return (own if self.sheet is None else self.sheet.casefold()) == sheet
 
     @property
     def rect(self) -> Rect:
@@ -250,6 +269,7 @@ class Formula:
     cells: frozenset[Address]
     ranges: frozenset[Rect]
     error: str = ""  # why the text could not be read
+    far: frozenset[tuple[str, Rect]] = frozenset()  # references that name a sheet, by the name without regard to case
 
 
 class _Parser:
@@ -273,9 +293,10 @@ class _Parser:
         self.expression(1)
         if self.at < len(self.tokens):
             raise FormulaError(f"{self.tokens[self.at][1][:20]!r} is not expected there")
-        cells = frozenset(ref.rect[:2] for ref in self.references if len(ref.corners) == 1)
-        ranges = frozenset(ref.rect for ref in self.references if len(ref.corners) == 2)
-        return Formula(tuple(self.steps), tuple(self.references), cells, ranges)
+        cells = frozenset(ref.rect[:2] for ref in self.references if len(ref.corners) == 1 and ref.sheet is None)
+        ranges = frozenset(ref.rect for ref in self.references if len(ref.corners) == 2 and ref.sheet is None)
+        far = frozenset((ref.sheet.casefold(), ref.rect) for ref in self.references if ref.sheet is not None)
+        return Formula(tuple(self.steps), tuple(self.references), cells, ranges, far=far)
 
     def sign(self) -> str:
         """The operator or bracket that comes next, or nothing."""
@@ -328,6 +349,13 @@ class _Parser:
             self.steps.append(("value", CellError(text, "the formula has the error in it")))
         elif kind == "ref":
             self.reference(text, start)
+        elif kind == "sheet":
+            sheet = text[1:-2].replace("''", "'") if text[0] == "'" else text[:-1]
+            kind, text, after = self.tokens[self.at] if self.at < len(self.tokens) else ("", "", 0)
+            if kind != "ref":
+                raise FormulaError("a cell is expected after the name of a sheet")
+            self.at += 1
+            self.reference(text, after, sheet, start)
         elif kind == "name":
             self.name(text)
         elif text == "(":
@@ -338,19 +366,22 @@ class _Parser:
         else:
             raise FormulaError(f"{text!r} is not expected there")
 
-    def reference(self, text: str, start: int) -> None:
+    def reference(self, text: str, start: int, sheet: str | None = None, begin: int | None = None) -> None:
         corners, end = [_Corner.read(text)], start + len(text)
         if self.sign() == ":":
             self.at += 1
-            kind, text, begin = self.tokens[self.at] if self.at < len(self.tokens) else ("", "", 0)
+            kind, text, after = self.tokens[self.at] if self.at < len(self.tokens) else ("", "", 0)
             if kind != "ref":
                 raise FormulaError("a range needs a cell after the colon")
             self.at += 1
             corners.append(_Corner.read(text))
-            end = begin + len(text)
-        found = _Reference(start, end, tuple(corners))
+            end = after + len(text)
+        found = _Reference(start, end, tuple(corners), start if begin is None else begin, sheet)
         self.references.append(found)
-        self.steps.append(("area" if len(corners) == 2 else "cell", found.rect))
+        if sheet is None:
+            self.steps.append(("area" if len(corners) == 2 else "cell", found.rect))
+        else:
+            self.steps.append(("far", (sheet, found.rect, len(corners) == 1)))
 
     def name(self, text: str) -> None:
         name = text.upper()
@@ -396,7 +427,7 @@ def _rewrite(source: str, change: Callable[[_Reference], tuple[_Corner, ...] | N
         corners = change(ref)
         if corners == ref.corners:
             continue
-        parts += [source[done : ref.start], REF if corners is None else ":".join(map(str, corners))]
+        parts += [source[done : ref.begin], REF] if corners is None else [source[done : ref.start], ":".join(map(str, corners))]
         done = ref.end
     return "".join([*parts, source[done:]])
 
@@ -411,11 +442,26 @@ def shift(source: str, rows: int, columns: int) -> str:
     return _rewrite(source, change)
 
 
-def moved(source: str, block: Rect, rows: int, columns: int) -> str:
-    """The formula after the cells of ``block`` were moved: the references that lie wholly in it go along."""
+def renamed(source: str, old: str, new: str | None) -> str:
+    """The formula after the sheet ``old`` got the name ``new``, or with None after it was deleted: its references are then
+    ``#REF!``."""
+    if not is_formula(source):
+        return source
+    parts, done = [], 0
+    for ref in read_formula(source).references:
+        if ref.sheet is None or ref.sheet.casefold() != old.casefold():
+            continue
+        parts += [source[done : ref.begin], REF if new is None else sheet_prefix(new)]
+        done = ref.end if new is None else ref.start
+    return "".join([*parts, source[done:]])
+
+
+def moved(source: str, block: Rect, rows: int, columns: int, sheet: str | None = None, own: str | None = None) -> str:
+    """The formula after the cells of ``block`` were moved: the references that lie wholly in it go along. ``sheet`` is the
+    sheet of the block and ``own`` that of the formula, when they are sheets of a workbook (names in lower case)."""
     def change(ref: _Reference) -> tuple[_Corner, ...] | None:
         top, left, bottom, right = ref.rect
-        if not (block[0] <= top and block[1] <= left and bottom <= block[2] and right <= block[3]):
+        if not (ref.means(sheet, own) and block[0] <= top and block[1] <= left and bottom <= block[2] and right <= block[3]):
             return ref.corners
         found = tuple(_Corner(c.row + rows, c.column + columns, c.fixed_row, c.fixed_column) for c in ref.corners)
         return found if all(0 <= c.row < MAX_ROWS and 0 <= c.column < MAX_COLUMNS for c in found) else None
@@ -423,9 +469,12 @@ def moved(source: str, block: Rect, rows: int, columns: int) -> str:
     return _rewrite(source, change)
 
 
-def _along(source: str, axis: str, span: Span) -> str:
-    """The formula after rows or columns were inserted or deleted: ``span`` says where a stretch of them is now."""
+def _along(source: str, axis: str, span: Span, sheet: str | None = None, own: str | None = None) -> str:
+    """The formula after rows or columns were inserted or deleted: ``span`` says where a stretch of them is now. In a workbook
+    ``sheet`` is the sheet where that happened and ``own`` the sheet of the formula (names in lower case)."""
     def change(ref: _Reference) -> tuple[_Corner, ...] | None:
+        if not ref.means(sheet, own):
+            return ref.corners
         spots = [corner.row if axis == "row" else corner.column for corner in ref.corners]
         found = span(min(spots), max(spots))
         if found is None:
@@ -671,6 +720,14 @@ class _Area:
 
     rect: Rect
     single: bool
+    home: ClassVar[Engine | None] = None
+
+
+@dataclass(frozen=True)
+class _FarArea(_Area):
+    """A reference to the cells of another sheet, which its engine has."""
+
+    home: Engine  # type: ignore[misc]
 
 
 def _tidy(value: Any) -> Any:
@@ -770,6 +827,8 @@ def _same(a: Any, b: Any) -> bool:
 
 class Engine:
     """The cells of a sheet. See the module text."""
+
+    name: str | None = None  # of the sheet in a workbook, in lower case
 
     def __init__(self, rows: int = 100, columns: int = 26) -> None:
         self.rows, self.columns = 1, 1
@@ -950,8 +1009,8 @@ class Engine:
             now = (place[0], cell[1]) if axis == "row" else (cell[0], place[0])
             text = source
             if cell in self._formulas:
-                text = _along(source, axis, span)
-                if not all(same(ref.rect[side], ref.rect[side + 2]) for ref in self._formulas[cell].references):
+                text = _along(source, axis, span, self.name, self.name)
+                if not all(same(ref.rect[side], ref.rect[side + 2]) for ref in self._formulas[cell].references if ref.means(self.name, self.name)):
                     dirty.add(now)
                 if text != source or now in dirty:  # a range that was cut off at the last row may read the same
                     lost[cell] = source
@@ -972,7 +1031,7 @@ class Engine:
 
     def after_move(self, block: Rect, rows: int, columns: int) -> dict[Address, str]:
         """The formulas that read cells of ``block``, as they are to be once the block has moved."""
-        found = {cell: moved(self._sources[cell], block, rows, columns) for cell in self._formulas}
+        found = {cell: moved(self._sources[cell], block, rows, columns, self.name, self.name) for cell in self._formulas}
         return {cell: source for cell, source in found.items() if source != self._sources[cell]}
 
     # -- recalculating
@@ -1117,6 +1176,8 @@ class Engine:
             elif step in ("cell", "area"):
                 inside = detail[2] < self.rows and detail[3] < self.columns
                 stack.append(_Area(detail, step == "cell") if inside else CellError(REF, f"{cell_name(detail[2], detail[3])} is outside the sheet"))
+            elif step == "far":
+                stack.append(self._far(*detail))
             elif step == "operator":
                 second, first = self._one(stack.pop()), self._one(stack.pop())
                 found = _operate(detail, first, second)
@@ -1137,12 +1198,16 @@ class Engine:
             return CellError(VALUE, f"The text is longer than {MAX_TEXT} characters")
         return result
 
+    def _far(self, sheet: str, rect: Rect, single: bool) -> _FarArea | CellError:
+        """A reference that names a sheet; the engine of a workbook finds it."""
+        return CellError(REF, f"there are no other sheets, so no {sheet[:40]}")
+
     def _one(self, value: Any) -> Any:
         """The value itself, where a reference stands for the value of its cell."""
         if isinstance(value, _Area):
             if not value.single and value.rect[:2] != value.rect[2:]:
                 return CellError(VALUE, "A range stands where one value is needed")
-            value = self._values.get(value.rect[:2])
+            value = (self if value.home is None else value.home)._values.get(value.rect[:2])
         if isinstance(value, str):
             self._charge(len(value) // READ_TEXT)
         return value
@@ -1191,8 +1256,9 @@ class Engine:
     def _each(self, arguments: Iterable[Any]) -> Iterator[Any]:
         for argument in arguments:
             if isinstance(argument, _Area):
-                for cell in self._look(argument.rect, self._values):
-                    yield self._values[cell]
+                values = (self if argument.home is None else argument.home)._values
+                for cell in self._look(argument.rect, values):
+                    yield values[cell]
             else:
                 yield argument
 
@@ -1201,7 +1267,7 @@ class Engine:
         count, low, high = 0, math.inf, -math.inf
         for argument in arguments:
             if isinstance(argument, _Area):
-                part = self._total(argument.rect)
+                part = self._total(argument.rect) if argument.home is None else self._add(argument.rect, argument.home._values)
             else:
                 number = _as_number(argument)
                 part = _Totals(error=number) if isinstance(number, CellError) else _Totals.of(number)
@@ -1232,11 +1298,12 @@ class Engine:
             self._totals[whole] = found
         return self._totals[rect]
 
-    def _add(self, rect: Rect) -> _Totals:
-        """The totals of a range from its cells."""
+    def _add(self, rect: Rect, values: dict[Address, Any] | None = None) -> _Totals:
+        """The totals of a range from its cells, here or in another sheet."""
+        values = self._values if values is None else values
         whole, parts, count, low, high, error = 0, (), 0, math.inf, -math.inf, None
-        for cell in self._look(rect, self._values):
-            value = self._values[cell]
+        for cell in self._look(rect, values):
+            value = values[cell]
             if isinstance(value, int | float) and not isinstance(value, bool):
                 if isinstance(value, int):
                     whole += value
@@ -1351,5 +1418,6 @@ def format_value(value: Any, pattern: str = "general") -> str:
 __all__ = [
     "AXES", "Address", "CODES", "CellError", "Engine", "FUNCTIONS", "Formula", "MAX_COLUMNS", "MAX_DEPTH", "MAX_READS", "MAX_ROWS", "MAX_TEXT",
     "Rect", "cell_name", "check_format", "column_index", "column_name", "continue_series", "deleted", "format_value", "inserted", "is_formula",
-    "moved", "number_text", "parse_cell", "parse_range", "read_formula", "read_input", "shift", "text_source", "to_number", "value_text",
+    "moved", "number_text", "parse_cell", "parse_range", "read_formula", "read_input", "renamed", "sheet_prefix", "shift", "text_source",
+    "to_number", "value_text",
 ]

@@ -1,0 +1,58 @@
+[Workbook]
+guide = """
+Use a `Workbook` when the figures do not fit on one `sheet.Sheet`: a price list on one page and the orders that read it on another. Each page is a `Sheet` with a tab below it, and `sheet` returns it, so everything a sheet does works here.
+
+Give it the sheets as a dict from a name to the cells, such as `{"Prices": [["Tea", 2.5]], "Order": [["Tea", 4, "=Prices!B1*B1"]]}`. A formula names another sheet as `Sheet2!A1`, or with apostrophes when the name has a space, `'My sheet'!A1:B3`. The references are computed again when the other sheet changes. They follow a new name and inserted or deleted rows and columns, and show `#REF!` after their sheet is deleted. A circle of formulas across sheets shows `#CYCLE!`.
+
+There is one undo history for the whole workbook. `undo` takes back the last step wherever it was made and shows that sheet. This covers adding, renaming, moving, copying, colouring and deleting sheets too.
+
+Users change sheets with Ctrl+Page Up and Ctrl+Page Down or a click on a tab, add one with Shift+F11 or the button after the tabs, and rename, move, copy, colour or delete one from the menu of its tab. F2 on the tab bar renames in place and a tab can be dragged.
+
+`value` holds what was typed in each sheet. It does not hold formats, merged cells or tab colours, so save those separately. A cut and paste from one sheet to another moves the text of the cells, and formulas do not follow the move. A range in another sheet is added up cell by cell, so thousands of running totals over another sheet reach the limit of work and show `#VALUE!`.
+"""
+sample = """
+from tkraft.workbook import Workbook
+
+book = Workbook(root, {"Prices": [["Tea", 2.5], ["Milk", 1.2]], "Order": [["Tea", 4, "=Prices!B1*B1"]]})
+book.pack(fill="both", expand=True, padx=20, pady=20)
+
+book.rename("Prices", "Price list")
+book.set_color("Price list", "success")
+print(book.sheet("Order").source("C1"), book.sheet("Order").get("C1"))
+"""
+
+[Workbook.options]
+sheets = "A dict from the name of a sheet to its cells, as `data` of a `Sheet`, in the order of the tabs. `None` makes one empty sheet called `Sheet1`."
+visible_rows = "How many rows each sheet asks for when it is laid out. At least 1."
+visible_columns = "How many columns each sheet asks for when it is laid out. At least 1."
+read_only = "`True` refuses the user's changes to cells and sheets and sends `<<Refused>>`. Sheets can still be chosen, and the methods still work."
+state = "`normal` or `disabled`. A disabled workbook cannot be used."
+on_change = "Called with the name of a sheet and the list of its changed cells, after each change. A change that reaches several sheets calls it once for each."
+undo_limit = "How many steps the undo history keeps. At least 1."
+options = "Other options of a Tk frame."
+
+[Workbook.members]
+names = "The names of the sheets, from left to right."
+current = "The name of the sheet that is shown."
+sheet = "The `Sheet` with the given name, or the one that is shown. Names are compared without regard to case."
+select = "Shows the sheet with this name."
+add = "Adds a sheet and shows it, at the end or before the one at `at`. Without a name it is the next free `SheetN`. Returns the `Sheet`. A bad or taken name raises `ValueError`."
+copy = "Adds a copy of a sheet with its cells, formats, merged cells and tab colour, and returns it."
+delete = "Takes a sheet out. Formulas that read it show `#REF!`. The last sheet raises `ValueError`."
+rename = "Gives a sheet another name. Formulas follow."
+move = "Puts a sheet at another place, counted from 0."
+color = "The colour of a tab, or `None`."
+set_color = "Marks a tab with `accent`, `danger`, `success` or `warning`, which follow the theme, with a Tk colour, or with `None` for no mark."
+can_undo = "`True` when `undo` has a step to take back."
+can_redo = "`True` when `redo` has a step to take again."
+undo = "Takes back the last step, shows the sheet where it was made and returns `True`. Returns `False` when there is none."
+redo = "Does again the step that was taken back and returns `True`, or `False` when there is none."
+clear_undo = "Forgets the undo history."
+value = "What was typed in the filled cells of each sheet, by sheet name. Setting it replaces all sheets and forgets the history."
+read_only = "Whether the user cannot change anything."
+focus_set = "Gives the keyboard focus to the sheet that is shown."
+focus_force = "Gives the keyboard focus to the sheet that is shown even when another window has it."
+on_change = "The handler, or `None`. It is called with the sheet name and the changed cell names."
+"<<SheetSelected>>" = "Sent when another sheet is shown."
+"<<SheetsChanged>>" = "Sent when sheets are added or removed, renamed, moved or coloured."
+"<<Refused>>" = "Sent when the user asks for something that cannot be done with the sheets. `problem` says why."

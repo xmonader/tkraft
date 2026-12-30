@@ -8,6 +8,8 @@ Read the result with `get`, which returns the value as a number, text, `True`, `
 
 To react to a change, set `on_change`. It is called with the names of the cells that changed, including the formulas that were computed again, after every change, whether the user or the program made it. `<<SelectionChanged>>` is sent when the selection or the active cell moves. `<<Refused>>` is sent when the user asks for something that cannot be done, and `problem` says why.
 
+Use `merge` to make one cell of a range, such as a title over several columns. It keeps what the top left cell holds. When other cells hold something, `on_merge_loss` is called with the range and the names of those cells before they are emptied, and returning `False` stops the merge. The menu has the same two actions, "Merge cells" and "Unmerge cells". A cell hidden in a merged range reads as empty, and writing to it raises `ValueError`. Merged ranges are not filled, and overlapping ones are refused. A CSV file cannot say that cells are merged, so keep `merges` beside `value` when you save a sheet, and call `merge` again after loading.
+
 The keys are the usual ones of a spreadsheet: the arrows move, Enter and Tab take the typed text, F2 or a double click edits, Ctrl+Z and Ctrl+Y undo and redo, and Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste. The user can type in any cell unless `read_only` is set or `state` is `disabled`.
 
 Surprises: `value` replaces every cell and forgets the undo history. `resize` cannot remove a row or column that holds something. Widths and heights are in design pixels, not in characters. `read_only` stops only the user, so the methods still change the sheet.
@@ -37,9 +39,14 @@ read_only = "`True` refuses the user's changes and sends `<<Refused>>`. The meth
 state = "`normal` or `disabled`. A disabled sheet cannot be edited or selected by the user."
 on_change = "Called with the list of changed cell names, such as `[\"B2\", \"B4\"]`, after each change."
 undo_limit = "How many steps the undo history keeps. The oldest step goes first. At least 1."
+on_merge_loss = "Called with the range and the names of the cells that a merge would empty, such as `(\"A1:C1\", [\"B1\"])`, before they are emptied. Returning `False` stops the merge. Without it the merge goes ahead, and `undo` brings the cells back."
 options = "Other options of a Tk frame."
 
 [Sheet.members]
+on_merge_loss = "The handler, or `None`. It is called with the range and the names of the cells that a merge would empty; returning `False` stops the merge."
+merges = "The merged ranges by name, such as `[\"A1:C1\"]`."
+merge = "Makes one cell of a range, as one step for `undo`. Returns `False` when `on_merge_loss` refused. A single cell and a range that overlaps another merged range raise `ValueError`."
+unmerge = "Splits every merged range that shares a cell with the given range. Returns `False` when there is none."
 rows = "The number of rows the sheet has."
 columns = "The number of columns the sheet has."
 can_undo = "`True` when `undo` has a step to take back."

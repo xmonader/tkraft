@@ -30,6 +30,13 @@ first rows or columns like the handle at its corner: numbers with equal steps, d
 repeated, and formulas are moved. Ctrl+Plus and Ctrl+Minus insert and delete rows, or columns when whole columns are
 selected. Alt+Shift+arrows change the size of the row or column. Shift+F10 opens the menu and Ctrl+Tab leaves the sheet.
 
+Cells can be merged into one, with ``merge``, ``unmerge``, the menu and undo. A merged range shows and keeps the value of
+its top left cell; the other cells of it are empty, a formula that names one reads an empty cell, and writing to one is a
+ValueError. When a merge would empty cells that hold something, ``on_merge_loss(range, cells)`` is called first and the merge
+is not made if it returns False. Merged ranges cannot overlap. They move, grow and shrink with inserted and deleted rows and
+columns, are copied with the cells, and are not filled. A CSV file has no merged cells: a program that saves a sheet keeps
+``merges`` beside ``value`` and merges again after loading.
+
 ``read_only`` refuses the user's changes; the methods still work. Sizes are in design pixels.
 """
 
@@ -65,6 +72,7 @@ from . import undo as undo_api
 
 MAX_CELLS = 1_000_000  # in one copy, paste, fill or file
 MAX_FORMATS = 20_000  # ranges with a format of their own
+MAX_MERGES = 10_000  # merged ranges
 FITTED = 5000  # cells that are measured to fit a column
 LEAST = 16  # the smallest size of a row or column
 STEP = 8  # what a key changes it by
@@ -82,7 +90,8 @@ Rect = formulas.Rect
 Cell = str | tuple[int, int]
 Range = str | tuple[int, ...]
 Formats = dict[tuple[Rect, str], str]
-Looks = tuple[Formats, dict[int, float], dict[int, float]]  # formats, heights, widths
+Merges = tuple[Rect, ...]  # sorted, no two of them share a cell
+Looks = tuple[Formats, dict[int, float], dict[int, float], Merges]  # formats, heights, widths, merged ranges
 Place = tuple[Address, Address, Address]  # the two corners of the selection and the active cell
 
 
@@ -157,6 +166,35 @@ def _inside(rect: Rect, cell: Address) -> bool:
 
 def _area(rect: Rect) -> int:
     return (rect[2] - rect[0] + 1) * (rect[3] - rect[1] + 1)
+
+
+def _named(rect: Rect) -> str:
+    return f"{formulas.cell_name(*rect[:2])}:{formulas.cell_name(*rect[2:])}"
+
+
+def _expanded(rect: Rect, merges: Merges) -> Rect:
+    """``rect`` made larger until no merged range lies partly in it."""
+    while True:
+        grown = rect
+        for merge in merges:
+            if _overlap(merge, grown):
+                grown = min(grown[0], merge[0]), min(grown[1], merge[1]), max(grown[2], merge[2]), max(grown[3], merge[3])
+        if grown == rect:
+            return rect
+        rect = grown
+
+
+def _covered(sources: Mapping[Address, str], merges: Merges) -> tuple[Address, Rect] | None:
+    """A cell with something to write that a merged range hides, and that range."""
+    for merge in merges:
+        if _area(merge) <= len(sources):
+            inside: Iterable[Address] = ((row, column) for row in range(merge[0], merge[2] + 1) for column in range(merge[1], merge[3] + 1))
+        else:
+            inside = (cell for cell in sources if _inside(merge, cell))
+        for cell in inside:
+            if cell != merge[:2] and sources.get(cell):
+                return cell, merge
+    return None
 
 
 def with_formats(given: Formats, more: Iterable[tuple[Rect, str, str]]) -> Formats:
@@ -234,6 +272,7 @@ class _Clip:
     rect: Rect
     sources: dict[Address, str]  # by the place in the copy
     formats: list[tuple[Rect, str, str]]
+    merges: list[Rect]  # by the place in the copy
     cut: bool
     structure: int  # of the owner: after rows came or went, ``rect`` is not the place any more
     whole: tuple[bool, bool]  # whether these are whole columns and whole rows, of which only the filled part is here
@@ -267,9 +306,10 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
 
     def __init__(self, master: tk.Misc, data: Any = None, rows: int = 100, columns: int = 26, frozen_rows: int = 0, frozen_columns: int = 0,
                  column_width: float = 88, visible_rows: int = 12, visible_columns: int = 6, read_only: bool = False, state: str = "normal",
-                 on_change: Callable[[list[str]], Any] | None = None, undo_limit: int = 100, **options: Any) -> None:
+                 on_change: Callable[[list[str]], Any] | None = None, undo_limit: int = 100,
+                 on_merge_loss: Callable[[str, list[str]], Any] | None = None, **options: Any) -> None:
         self._check_state(state)
-        self._engine = formulas.Engine(rows, columns)
+        self._engine = self._new_engine(rows, columns)
         self._frozen = {"row": ctl.whole(frozen_rows, "frozen_rows", 0, rows - 1), "column": ctl.whole(frozen_columns, "frozen_columns", 0, columns - 1)}
         self._usual_width = self._size(column_width, "column_width")
         self._wanted = ctl.whole(visible_rows, "visible_rows", 1), ctl.whole(visible_columns, "visible_columns", 1)
@@ -279,11 +319,12 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         self._init_state(state)
         self._init_watch()
         self.on_change = on_change
+        self.on_merge_loss = on_merge_loss
         self._read_only = bool(read_only)
         self._undo = undo_api.UndoManager(self, limit=undo_limit, merge_ms=0, bind_keys=False)
         self._undone: set[Address] = set()  # what the last undo or redo changed
         self._structure = 0
-        self._looks: Looks = ({}, {}, {})
+        self._looks: Looks = ({}, {}, {}, ())
         self._place: Place = ((0, 0), (0, 0), (0, 0))
         self._told: tuple[Rect, Address] = ((0, 0, 0, 0), (0, 0))
         self._home: int | None = None  # the column where Tab started: Enter goes back to it
@@ -416,15 +457,26 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         self._load(self._sources(data), self.rows, self.columns)
 
     def _load(self, sources: dict[Address, str], rows: int, columns: int) -> None:
-        engine = formulas.Engine(rows, columns)
+        engine = self._new_engine(rows, columns)
         engine.set_many(sources)
         self.cancel()
         before = self._snapshot()
-        self._engine = engine
+        old, self._engine = self._engine, engine
+        self._installed(old)
+        # a merged range that would now hide something, or lies outside, is not merged any more
+        self._looks = (*self._looks[:3], tuple(merge for merge in self._looks[3]
+                                              if merge[2] < rows and merge[3] < columns and not _covered(sources, (merge,))))
         self._structure += 1
         self._undo.clear()
         self._place = ((0, 0), (0, 0), (0, 0))
         self._finish(self._difference(before), see=True)
+
+    def _new_engine(self, rows: int, columns: int) -> formulas.Engine:
+        """The engine for the cells; ``workbook`` has sheets whose engines read each other."""
+        return formulas.Engine(rows, columns)
+
+    def _installed(self, old: formulas.Engine) -> None:
+        """A new engine has taken the place of ``old``, after the cells were loaded."""
 
     # -- changes and undo ------------------------------------------------------------------------------
 
@@ -453,13 +505,20 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         self._undo.record(name, undo, redo)
         self._finish(changed, see=place is not None)
 
-    def _write(self, name: str, changes: dict[Address, str], formats: Formats | None = None, place: Place | None = None) -> bool:
-        """Type into cells and maybe change the formats, as one step. False when everything is so already."""
+    def _write(self, name: str, changes: dict[Address, str], formats: Formats | None = None, place: Place | None = None,
+               merges: Merges | None = None) -> bool:
+        """Type into cells and maybe change the formats and merged ranges, as one step. False when everything is so already."""
         engine = self._engine
         engine.check(changes)
-        changes = {cell: source for cell, source in changes.items() if source != engine.source(*cell)}
         old_looks = self._looks
-        new_looks = old_looks if formats is None or formats == old_looks[0] else (formats, *old_looks[1:])
+        new_looks: Looks = (old_looks[0] if formats is None else formats, old_looks[1], old_looks[2], old_looks[3] if merges is None else merges)
+        hidden = _covered(changes, new_looks[3])
+        if hidden is not None:
+            raise ValueError(f"{formulas.cell_name(*hidden[0])} is hidden in the merged range {_named(hidden[1])}: "
+                             f"write to {formulas.cell_name(*hidden[1][:2])}")
+        changes = {cell: source for cell, source in changes.items() if source != engine.source(*cell)}
+        if new_looks == old_looks:
+            new_looks = old_looks
         if not changes and new_looks is old_looks:
             if place is not None:
                 self._place = place
@@ -487,7 +546,7 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         self._measure()
         self._place = tuple((min(row, self.rows - 1), min(column, self.columns - 1)) for row, column in self._place)  # type: ignore[assignment]
         if see:
-            self._see(*self._place[2])
+            self._see_cell(self._place[2])
         if changed:
             self.changed_cells = [formulas.cell_name(*cell) for cell in sorted(changed)]
             self.event_generate("<<Changed>>")
@@ -535,6 +594,61 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
             return False
         self._finish(self._undone, see=True)
         return True
+
+    # -- merged cells ------------------------------------------------------------------------------------
+
+    @property
+    def merges(self) -> list[str]:
+        """The merged ranges by name, such as ``["A1:C1"]``, from the top left."""
+        return [_named(merge) for merge in self._looks[3]]
+
+    def _span(self, cell: Address) -> Rect:
+        """The range that a cell is part of: its merged range, or itself."""
+        return next((merge for merge in self._looks[3] if _inside(merge, cell)), (*cell, *cell))
+
+    def _anchor(self, cell: Address) -> Address:
+        return self._span(cell)[:2]
+
+    def _lost_by_merge(self, rect: Rect) -> list[Address]:
+        """The cells that merging a range would empty; ValueError when it cannot be merged."""
+        if rect[:2] == rect[2:]:
+            raise ValueError(f"one cell cannot be merged: {formulas.cell_name(*rect[:2])}")
+        other = next((merge for merge in self._looks[3] if _overlap(merge, rect)), None)
+        if other is not None and other != rect:
+            raise ValueError(f"{_named(rect)} overlaps the merged range {_named(other)}")
+        if other is None and len(self._looks[3]) >= MAX_MERGES:
+            raise ValueError(f"the sheet cannot have more than {MAX_MERGES} merged ranges")
+        return [cell for cell in self._engine.filled(rect) if cell != rect[:2]]
+
+    def merge(self, place: Range) -> bool:
+        """Make one cell of a range, as one step. The top left cell keeps what it holds and the others are emptied; when some
+        of them hold something ``on_merge_loss`` is asked first. False when it says no. ValueError for a single cell and for
+        a range that overlaps another merged one."""
+        rect = self._rect(place)
+        lost = self._lost_by_merge(rect)
+        if lost and self.on_merge_loss is not None:
+            if self.on_merge_loss(_named(rect), [formulas.cell_name(*cell) for cell in lost]) is False or not look.alive(self):
+                return False
+            lost = self._lost_by_merge(self._rect(place))  # the sheet may be another one now
+        if rect not in self._looks[3]:
+            self.cancel()
+            self._write("Merge cells", dict.fromkeys(lost, ""), merges=tuple(sorted((*self._looks[3], rect))))
+        return True
+
+    def unmerge(self, place: Range) -> bool:
+        """Split the merged ranges that share a cell with ``place``, as one step. False when there are none."""
+        rect = self._rect(place)
+        kept = tuple(merge for merge in self._looks[3] if not _overlap(merge, rect))
+        if len(kept) == len(self._looks[3]):
+            return False
+        self.cancel()
+        self._write("Unmerge cells", {}, merges=kept)
+        return True
+
+    def _merge_chosen(self, merging: bool) -> None:
+        rect = self.selection
+        if (self.merge if merging else self.unmerge)(rect) and look.alive(self):
+            self._choose((rect[:2], rect[2:], rect[:2]), see=False)
 
     # -- rows and columns --------------------------------------------------------------------------------
 
@@ -585,13 +699,24 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
                 formats.pop((now, key), None)  # two ranges may have become the same: the later one counts
                 formats[now, key] = value
         sizes = {place[0]: size for index, size in looks[1 if rows else 2].items() if (place := span(index, index)) is not None}
-        return (formats, sizes, looks[2]) if rows else (formats, looks[1], sizes)
+        merges = []
+        for rect in looks[3]:
+            place = span(rect[0], rect[2]) if rows else span(rect[1], rect[3])
+            if place is not None:
+                now = (place[0], rect[1], place[1], rect[3]) if rows else (rect[0], place[0], rect[2], place[1])
+                if now[:2] != now[2:]:  # what is down to one cell is not merged any more
+                    merges.append(now)
+        return (formats, sizes if rows else looks[1], looks[2] if rows else sizes, tuple(sorted(merges)))
 
     def resize(self, rows: int, columns: int) -> None:
         """Change how many rows and columns there are. Those with something in them cannot go."""
         old = self.rows, self.columns
 
         def change(size: tuple[int, int]) -> set[Address]:
+            formulas.Engine._check_size(*size)
+            outside = next((merge for merge in self._looks[3] if merge[2] >= size[0] or merge[3] >= size[1]), None)
+            if outside is not None:
+                raise ValueError(f"the sheet cannot be {size[0]} by {size[1]}: {_named(outside)} is merged")
             changed = self._engine.resize(*size)
             self._structure += 1
             return changed
@@ -629,7 +754,7 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         sizes.pop(index, None)
         if size is not None:
             sizes[index] = size
-        return (looks[0], sizes, looks[2]) if axis == "row" else (looks[0], looks[1], sizes)
+        return (looks[0], sizes, looks[2], looks[3]) if axis == "row" else (looks[0], looks[1], sizes, looks[3])
 
     def _set_size(self, axis: str, index: int, size: float | None) -> None:
         """Change a size as a step."""
@@ -649,7 +774,8 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         """Make a column as wide as its longest text; of a very long column the first cells count."""
         ctl.whole(column, "column", 0, self.columns - 1)
         found = self._engine.filled((0, column, self.rows - 1, column))[:FITTED]
-        texts = [formulas.column_name(column), *(self._text(cell).replace("\n", " ")[:1000] for cell in found)]
+        texts = [formulas.column_name(column), *(self._text(cell).replace("\n", " ")[:1000] for cell in found
+                                                 if self._span(cell)[1] == self._span(cell)[3])]  # not those over several columns
         wide = max(self._font.measure(text) for text in texts) + 2 * self._pad + self.view.px(4)
         self._set_size("column", column, max(LEAST, min(2000, math.ceil(wide / self._scale()))))
 
@@ -713,14 +839,14 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
 
     @property
     def active(self) -> str:
-        """The name of the cell that the keyboard works on."""
-        return formulas.cell_name(*self._place[2])
+        """The name of the cell that the keyboard works on; in a merged range its top left cell."""
+        return formulas.cell_name(*self._anchor(self._place[2]))
 
     @property
     def selection(self) -> Rect:
-        """The chosen range: first row, first column, last row, last column."""
+        """The chosen range: first row, first column, last row, last column. It holds each merged range that it touches."""
         (row, column), (far_row, far_column), _active = self._place
-        return min(row, far_row), min(column, far_column), max(row, far_row), max(column, far_column)
+        return _expanded((min(row, far_row), min(column, far_column), max(row, far_row), max(column, far_column)), self._looks[3])
 
     def select(self, place: Range) -> None:
         """Choose a cell or a range; its first cell becomes the active one and is shown."""
@@ -733,7 +859,7 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
     def _choose(self, place: Place, see: bool = True) -> None:
         self._place, self._home = place, None
         if see:
-            self._see(*place[2])
+            self._see_cell(place[2])
         self._tell()
 
     def _tell(self) -> None:
@@ -741,7 +867,7 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         if not look.alive(self):
             return
         self.view.invalidate()
-        now = self.selection, self._place[2]
+        now = self.selection, self._anchor(self._place[2])
         if now != self._told:
             self._told = now
             self.event_generate("<<SelectionChanged>>")
@@ -787,8 +913,8 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
             return False
         if self._entry is not None:
             return True
-        self._edited, self._typing = self._place[2], text is not None
-        self._see(*self._edited)
+        self._edited, self._typing = self._anchor(self._place[2]), text is not None
+        self._see_cell(self._edited)
         entry = self._entry = tk.Entry(self.view, relief="flat", borderwidth=0)
         self._style_entry()
         entry.insert(0, self._engine.source(*self._edited) if text is None else text)
@@ -855,13 +981,20 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
 
     def _step(self, rows: int, columns: int, enter: bool = False, tab: bool = False) -> None:
         """Move on after an edit or a key. Enter goes back to the column where Tab began, to fill row after row."""
-        row, column = self._place[2]
+        column = self._place[2][1]
         home = self._home
+        row, beside = self._beyond(self._place[2], rows, columns)
         if enter and home is not None:
-            column = home
-        self._go(row + rows, column + columns)
+            column, beside = home, home
+        self._go(row, beside)
         if tab:
             self._home = column if home is None else home
+
+    def _beyond(self, cell: Address, rows: int, columns: int) -> Address:
+        """The cell one step from ``cell``, past the merged range that it is in."""
+        top, left, bottom, right = self._span(cell)
+        return (bottom + rows if rows > 0 else top + rows if rows < 0 else cell[0],
+                right + columns if columns > 0 else left + columns if columns < 0 else cell[1])
 
     def _style_entry(self) -> None:
         if self._entry is None:
@@ -879,9 +1012,11 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         row, column = self._edited
         width, height = self._extent()
         box = self.cell_box(self._edited)
-        wide, high = self._columns_axis.of(column), self._rows_axis.of(row)
+        top, left, bottom, right = self._span(self._edited)
+        wide = self._columns_axis.offset(right + 1) - self._columns_axis.offset(left)
+        high = self._rows_axis.offset(bottom + 1) - self._rows_axis.offset(top)
         if box is not None:
-            x, y = box[0], box[1]
+            x, y, wide, high = box[0], box[1], box[2] - box[0], box[3] - box[1]
         else:
             x = self._x(column) if column < self._frozen_now("column") else self._body_x() if column < self._left else width - wide
             y = self._y(row) if row < self._frozen_now("row") else self._body_y() if row < self._top else height - high
@@ -930,6 +1065,9 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
             raise ValueError(f"target must hold source and be longer in one direction: {source!r} and {target!r}")
         if given == wanted:
             return
+        merged = next((merge for merge in self._looks[3] if _overlap(merge, wanted)), None)
+        if merged is not None:
+            raise ValueError(f"merged cells cannot be filled: unmerge {_named(merged)} first")
         start, end = (given[0], given[2]) if down else (given[1], given[3])
         first, last = (wanted[0], wanted[2]) if down else (wanted[1], wanted[3])
         filled_rows, filled_columns = self._engine.extent()
@@ -1008,7 +1146,8 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
             bottom = max((row for row, _column in filled), default=top)
         if whole[1]:
             right = max((column for _row, column in filled), default=left)
-        rect = (top, left, bottom, right)
+        rect = _expanded((top, left, bottom, right), self._looks[3])
+        top, left, bottom, right = rect
         if _area(rect) > MAX_CELLS:
             raise ValueError(f"cannot copy {_area(rect)} cells: the most is {MAX_CELLS}")
         formats, numbers = self._formats_in(rect), dict[Address, str]()
@@ -1018,7 +1157,8 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         known = {cell: formulas.format_value(self._engine.value(*cell), numbers.get(cell, PLAIN["number"])) for cell in filled}
         text = write_table([known.get((row, column), "") for column in range(left, right + 1)] for row in range(top, bottom + 1))
         sources = {(row - top, column - left): self._engine.source(row, column) for row, column in filled}
-        self._root().__dict__[CLIP] = _Clip(text, weakref.ref(self), rect, sources, formats, cut, self._structure, whole)
+        merges = [_moved(merge, -top, -left) for merge in self._looks[3] if _overlap(merge, rect)]
+        self._root().__dict__[CLIP] = _Clip(text, weakref.ref(self), rect, sources, formats, merges, cut, self._structure, whole)
         self.clipboard_clear()
         self.clipboard_append(text)
 
@@ -1043,7 +1183,10 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         else:
             height, width = clip.rect[2] - clip.rect[0] + 1, clip.rect[3] - clip.rect[1] + 1
             sources = clip.sources
-        top, left, bottom, right = self.selection
+        top, left, bottom, right = selected = self.selection
+        alone = (height, width) == (1, 1) and selected in self._looks[3]  # one value into a merged cell
+        if alone:
+            bottom, right = top, left
         down, across = 1, 1
         if not (clip and clip.cut):
             high = height if clip and clip.whole[0] else bottom - top + 1
@@ -1059,24 +1202,39 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
             raise ValueError(f"cannot paste into {_area(dest)} cells: the most is {MAX_CELLS}")
         changes = dict.fromkeys(self._engine.filled(dest), "")
         more = [] if clip is None else _plain(dest)
+        own = self._engine.name if clip is not None and clip.owner() is self else None  # also means ``Own!A1``
         for tile_row in range(top, dest[2] + 1, height):
             for tile_column in range(left, dest[3] + 1, width):
                 for (row, column), source in sources.items():
                     if clip is not None:
                         rows, columns = tile_row - clip.rect[0], tile_column - clip.rect[1]
-                        source = formulas.moved(source, clip.rect, rows, columns) if clip.cut else formulas.shift(source, rows, columns)
+                        source = formulas.moved(source, clip.rect, rows, columns, own, own) if clip.cut else formulas.shift(source, rows, columns)
                     changes[tile_row + row, tile_column + column] = source
                 if clip is not None:
                     more += [(_moved(rect, tile_row, tile_column), key, value) for rect, key, value in clip.formats]
         formats = with_formats(self._looks[0], more)
-        if clip is not None and clip.cut and clip.owner() is self and clip.structure == self._structure:
+        moving = clip is not None and clip.cut and clip.owner() is self and clip.structure == self._structure
+        merges = self._looks[3]
+        if moving:
+            merges = tuple(merge for merge in merges if _overlap(merge, clip.rect) != merge)  # they go along
+        if not alone:
+            cut_through = next((merge for merge in merges if _overlap(merge, dest) not in (None, merge)), None)
+            if cut_through is not None:
+                raise ValueError(f"the paste would cut the merged range {_named(cut_through)}")
+            merges = tuple(merge for merge in merges if not _overlap(merge, dest))
+            if clip is not None and clip.merges:
+                if len(merges) + down * across * len(clip.merges) > MAX_MERGES:
+                    raise ValueError(f"the sheet cannot have more than {MAX_MERGES} merged ranges")
+                merges = tuple(sorted([*merges, *(_moved(merge, tile_row, tile_column) for tile_row in range(top, dest[2] + 1, height)
+                                                 for tile_column in range(left, dest[3] + 1, width) for merge in clip.merges)]))
+        if moving:
             follow = self._engine.after_move(clip.rect, top - clip.rect[0], left - clip.rect[1])
             changes.update({cell: source for cell, source in follow.items() if not _inside(dest, cell)})
         self._engine.check(changes)
         if clip is not None and clip.cut:  # from now on it is a copy of the cells at their new place
             clip.sources = {cell: changes[top + cell[0], left + cell[1]] for cell in sources}
             clip.rect, clip.cut = dest, False
-        self._write("Paste", changes, formats, (dest[:2], dest[2:], dest[:2]))
+        self._write("Paste", changes, formats, (dest[:2], dest[2:], dest[:2]), merges)
         return True
 
     # -- files -------------------------------------------------------------------------------------------
@@ -1193,7 +1351,11 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         row, column = base
         step = {"Left": (0, -1), "Right": (0, 1), "Up": (-1, 0), "Down": (1, 0)}.get(key)
         if step is not None:
-            return self._jump(base, *step) if control else (row + step[0], column + step[1])
+            if not control:
+                return self._beyond(base, *step)
+            top, left, bottom, right = self._span(base)  # a jump starts at the side of a merged cell that it leaves
+            return self._jump((bottom if step[0] > 0 else top if step[0] < 0 else row,
+                               right if step[1] > 0 else left if step[1] < 0 else column), *step)
         if key in ("Prior", "Next"):
             page = max(1, self._last_full("row") - self._top)
             return row + (page if key == "Next" else -page), column
@@ -1267,7 +1429,7 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         self.view.focus_set()
         rect = self.selection
         if kind == "cell" and not _inside(rect, (row, column)):
-            self._go(row, column)
+            self._go(*self._anchor((row, column)))
         elif kind.startswith("column") and not (self._whole("column") and rect[1] <= column <= rect[3]):
             self._choose(((0, column), (self.rows - 1, column), (self._top, column)), see=False)
         elif kind.startswith("row") and not (self._whole("row") and rect[0] <= row <= rect[2]):
@@ -1287,6 +1449,9 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
             most, now = (formulas.MAX_ROWS, self.rows) if axis == "row" else (formulas.MAX_COLUMNS, self.columns)
             found += [item(f"Insert {axis}s", ask(self._insert_or_delete, True, axis), enabled=free and now + size <= most),
                       item(f"Delete {axis}s", ask(self._insert_or_delete, False, axis), enabled=free and size < now)]
+        merged = any(_overlap(merge, rect) for merge in self._looks[3])
+        found += ["-", item("Merge cells", ask(self._merge_chosen, True), enabled=free and not merged and _area(rect) > 1),
+                  item("Unmerge cells", ask(self._merge_chosen, False), enabled=free and merged)]
         self.menu.items = found
         if x is not None and y is not None:
             self.menu.open_at(x, y)
@@ -1371,7 +1536,7 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
             self._drag = _Drag("fill", pointer=pointer)
         else:
             self._drag = _Drag("cell", pointer=pointer)
-            self._go(row, column, extend)
+            self._go(*((row, column) if extend else self._anchor((row, column))), extend)
         self.view.invalidate()
         return None
 
@@ -1379,7 +1544,7 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
         if not self.enabled:
             return None
         kind, row, column = self._hit(event.x, event.y)
-        if kind == "cell" and (row, column) == self._place[2]:
+        if kind == "cell" and self._anchor((row, column)) == self._anchor(self._place[2]):
             self._attempt(self.edit)
         elif kind == "column-border":
             self._attempt(self.fit_column, column)
@@ -1537,11 +1702,24 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
 
     def cell_box(self, cell: Cell) -> tuple[int, int, int, int] | None:
         """Where a cell is drawn in ``view``: left, top, right, bottom. None when it is not in view."""
-        row, column = self._cell(cell)
-        hidden = self._frozen_now("row") <= row < self._top or self._frozen_now("column") <= column < self._left
-        x, y = self._x(column), self._y(row)
+        top, left, bottom, right = self._span(self._cell(cell))  # a merged cell is where its range is
+        rows, columns = self._shown_part("row", top, bottom), self._shown_part("column", left, right)
+        if rows is None or columns is None:
+            return None
+        x, y = self._x(columns[0]), self._y(rows[0])
         width, height = self._extent()
-        return None if hidden or x >= width or y >= height else (x, y, x + self._columns_axis.of(column), y + self._rows_axis.of(row))
+        if x >= width or y >= height:
+            return None
+        return (x, y, self._x(columns[1]) + self._columns_axis.of(columns[1]), self._y(rows[1]) + self._rows_axis.of(rows[1]))
+
+    def _shown_part(self, axis: str, first: int, last: int) -> tuple[int, int] | None:
+        """The first and last of these rows or columns that are not scrolled away behind the frozen ones."""
+        frozen, start = self._frozen_now(axis), self._top if axis == "row" else self._left
+        if frozen <= first < start:
+            first = start
+        if frozen <= last < start:
+            last = frozen - 1
+        return (first, last) if first <= last else None
 
     @property
     def first_row(self) -> int:
@@ -1605,7 +1783,14 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
 
     def see(self, cell: Cell) -> None:
         """Scroll so that a cell is in view."""
-        self._see(*self._cell(cell))
+        self._see_cell(self._cell(cell))
+
+    def _see_cell(self, cell: Address) -> None:
+        """Show a cell, or as much of its merged range as fits, the top left first."""
+        top, left, bottom, right = self._span(cell)
+        if (top, left) != (bottom, right):
+            self._see(bottom, right)
+        self._see(top, left)
 
     def _see(self, row: int | None, column: int | None) -> None:
         self._hold()
@@ -1714,7 +1899,8 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
             view.create_line(self._head_w, end - 1, end_x, end - 1, fill=line, tags="rule")
         for _index, _start, end in columns:
             view.create_line(end - 1, self._head_h, end - 1, end_y, fill=line, tags="rule")
-        self._paint_cells(rows, columns, palette)
+        merged = self._paint_merges(rows, columns, palette) if self._looks[3] else []
+        self._paint_cells(rows, columns, palette, merged)
         frozen = view.ink(palette, "text_muted")
         if self._frozen_now("row"):
             view.create_line(self._head_w, self._body_y() - 1, end_x, self._body_y() - 1, fill=frozen, tags="frozen")
@@ -1734,39 +1920,67 @@ class Sheet(look.StateOption, look.Watchable, tk.Frame):
     def _paint_chosen(self, rows: list[tuple[int, int, int]], columns: list[tuple[int, int, int]], palette: dict[str, str]) -> None:
         top, left, bottom, right = self.selection
         down, across = self._stretch(rows, top, bottom), self._stretch(columns, left, right)
-        if (top, left) != (bottom, right) and down and across:
+        if (top, left, bottom, right) != self._span(self._place[2]) and down and across:
             fill = look.chosen(self, palette, self._focused or self.editing)[0]
             self.view.create_rectangle(across[0], down[0], across[1], down[1], fill=fill, width=0, tags="selection")
-        row, column = self._place[2]
-        down, across = self._stretch(rows, row, row), self._stretch(columns, column, column)
+        span = self._span(self._place[2])
+        down, across = self._stretch(rows, span[0], span[2]), self._stretch(columns, span[1], span[3])
         if down and across:
             self.view.create_rectangle(across[0], down[0], across[1], down[1], fill=palette["surface"], width=0, tags="active")
 
-    def _paint_cells(self, rows: list[tuple[int, int, int]], columns: list[tuple[int, int, int]], palette: dict[str, str]) -> None:
-        view, rect, active = self.view, self.selection, self._place[2]
+    def _paint_merges(self, rows: list[tuple[int, int, int]], columns: list[tuple[int, int, int]],
+                      palette: dict[str, str]) -> list[tuple[Rect, tuple[int, int, int, int]]]:
+        """Cover the lines inside the merged cells that are in view; returns those ranges and where they are."""
         in_view = (rows[0][0], columns[0][0], rows[-1][0], columns[-1][0])
-        formats = {place: value for place, value in self._looks[0].items() if _overlap(place[0], in_view)}
+        selected, active, found = self.selection, self._span(self._place[2]), []
+        for merge in self._looks[3]:
+            if not _overlap(merge, in_view):
+                continue
+            down, across = self._stretch(rows, merge[0], merge[2]), self._stretch(columns, merge[1], merge[3])
+            if not down or not across:
+                continue
+            chosen = self.enabled and merge != active and selected != active and _overlap(merge, selected) is not None
+            fill = look.chosen(self, palette, self._focused or self.editing)[0] if chosen else palette["surface"]
+            self.view.create_rectangle(across[0], down[0], across[1] - 1, down[1] - 1, fill=fill, width=0, tags="merge")
+            found.append((merge, (across[0], down[0], across[1], down[1])))
+        return found
+
+    def _paint_cells(self, rows: list[tuple[int, int, int]], columns: list[tuple[int, int, int]], palette: dict[str, str],
+                     merged: list[tuple[Rect, tuple[int, int, int, int]]]) -> None:
+        in_view = (rows[0][0], columns[0][0], rows[-1][0], columns[-1][0])
+        formats = {place: value for place, value in self._looks[0].items()
+                   if _overlap(place[0], in_view) or any(_inside(place[0], merge[:2]) for merge, _box in merged)}
+        hidden = {(row, column) for merge, _box in merged for row, *_ in rows if merge[0] <= row <= merge[2]
+                  for column, *_ in columns if merge[1] <= column <= merge[3]}
+        view, rect, active = self.view, self.selection, self._anchor(self._place[2])
         ink, danger = view.ink(palette), view.ink(palette, "danger")
         chosen_ink = look.chosen(self, palette, self._focused or self.editing)[1]
+
+        def put(row: int, column: int, left: int, top: int, right: int, bottom: int) -> None:
+            value = self._engine.value(row, column)
+            if value is None or value == "":
+                return
+            number, align = self._format((row, column), formats)
+            numeric = isinstance(value, int | float) and not isinstance(value, bool)
+            if align == "auto":
+                align = "right" if numeric else "left" if isinstance(value, str) else "center"
+            room = right - left - 2 * self._pad
+            if numeric:
+                text = self._number(value, number, room)
+            else:
+                text = self._cuts.cut(formulas.value_text(value)[: max(room, 1) + 1].replace("\r\n", " ").replace("\n", " "), max(room, 1))
+            colour = danger if isinstance(value, formulas.CellError) else ink
+            if self.enabled and (row, column) != active and _inside(rect, (row, column)) and (colour == ink or view.classic):
+                colour = chosen_ink
+            x, anchor = {"left": (left + self._pad, "w"), "right": (right - self._pad, "e"), "center": ((left + right) // 2, "center")}[align]
+            view.create_text(x, (top + bottom) // 2, text=text, anchor=anchor, font=self._font, fill=colour, tags="cell")  # type: ignore[arg-type]
+
         for row, top, bottom in rows:
             for column, left, right in columns:
-                value = self._engine.value(row, column)
-                if value is None or value == "":
-                    continue
-                number, align = self._format((row, column), formats)
-                numeric = isinstance(value, int | float) and not isinstance(value, bool)
-                if align == "auto":
-                    align = "right" if numeric else "left" if isinstance(value, str) else "center"
-                room = right - left - 2 * self._pad
-                if numeric:
-                    text = self._number(value, number, room)
-                else:
-                    text = self._cuts.cut(formulas.value_text(value)[: max(room, 1) + 1].replace("\r\n", " ").replace("\n", " "), max(room, 1))
-                colour = danger if isinstance(value, formulas.CellError) else ink
-                if self.enabled and (row, column) != active and _inside(rect, (row, column)) and (colour == ink or view.classic):
-                    colour = chosen_ink
-                x, anchor = {"left": (left + self._pad, "w"), "right": (right - self._pad, "e"), "center": ((left + right) // 2, "center")}[align]
-                view.create_text(x, (top + bottom) // 2, text=text, anchor=anchor, font=self._font, fill=colour, tags="cell")  # type: ignore[arg-type]
+                if (row, column) not in hidden:
+                    put(row, column, left, top, right, bottom)
+        for merge, box in merged:
+            put(merge[0], merge[1], *box)
 
     def _number(self, value: int | float, pattern: str, room: int) -> str:
         """A number in ``room`` pixels. One without a format loses digits after the point; else ``###`` says that it does not
