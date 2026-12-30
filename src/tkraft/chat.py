@@ -129,6 +129,7 @@ def wrap_offsets(text: str, width: float, measure: Callable[[str], float]) -> li
 
 def _display(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+    text = text.replace("\0", "\ufffd")  # Python 3.11 hands Tk only what is before a NUL when the text has an emoji
     return text if len(text) <= SHOWN_CHARACTERS else text[:SHOWN_CHARACTERS] + "\u2026"
 
 

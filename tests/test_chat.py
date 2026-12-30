@@ -344,9 +344,9 @@ def test_odd_text_is_shown_and_a_removed_message_cannot_be_dragged(tk_root: tk.T
     errors: list[Any] = []
     monkeypatch.setattr(tk_root, "report_callback_exception", lambda _k, error, _t: errors.append(error))
     view = show(tk_root)
-    view.add("smile \U0001F600 nul \x00 tab\there\r\nnext", author="\U0001F600")
+    view.add("smile \U0001F600 nul \x00 end\r\ntab\there", author="\U0001F600")
     number = view.add("to be removed", author="Ada")
-    assert "tab    here" in "".join(texts(view, "text"))
+    assert {"smile \U0001F600 nul \ufffd end", "tab    here"} <= set(texts(view, "text"))
     _x, y, box = middle(view, "to be removed")
     pointer(view, "<ButtonPress-1>", box[0] + 1, y)
     view.view.event_generate("<ButtonRelease-1>", x=box[0] + 1, y=y)
