@@ -17,6 +17,14 @@ the event with ``remove`` when that is wanted. Alt and the arrows move the selec
 its end. Page Up and Page Down change the period, Home and End go to the start and the end of the day (or week), T goes to
 today.
 
+An event with a ``repeat`` rule (a ``recurrence.Rule`` or RFC 5545 text such as ``FREQ=WEEKLY``) shows each of its
+occurrences. When the user moves, resizes or deletes one, ``on_scope(event, action)`` says whether that means ``this``
+one, this and the ``following`` ones or ``all`` of them (without it: ``this``); ``on_series`` then hears what was stored.
+
+The views ``resources`` and ``resources_week``, which ``views`` must name, put the ``resources`` (people or rooms) side by
+side for a day or for each day of a week. An event names its column with ``resource``. Dragging it to another column, or
+Alt and Left or Right, gives it to that resource: ``on_move`` is called and ``target_resource`` says which.
+
 ``source`` takes the place of ``events`` for a large store: ``source(start, end)`` returns the events of the range on
 show and is called again for every other range, and by ``refresh()``.
 
@@ -42,6 +50,7 @@ from dataclasses import dataclass
 from tkinter import ttk
 from typing import Any
 
+from . import agenda_series as series
 from . import buttons as buttons
 from . import ctl as ctl
 from . import fieldbox as fieldbox
@@ -54,11 +63,16 @@ from . import pickers as pickers
 from . import press as press
 from . import theme as theme_api
 from . import tooltip as tooltips
+from .agenda_series import SCOPES, Occurrence
+from .recurrence import Rule
 
 VIEWS = ("day", "work_week", "week", "month", "agenda")
+RESOURCE_VIEWS = ("resources", "resources_week")  # offered when ``views`` names them
+_KEEP: Any = object()  # the resource stays as it is
 TEXTS = {
     "today": "Today", "day": "Day", "work_week": "Work week", "week": "Week", "month": "Month", "agenda": "List",
-    "previous": "Previous", "next": "Next", "all_day": "All day", "more": "{count} more", "untitled": "(No title)", "none": "No events",
+    "previous": "Previous", "next": "Next", "all_day": "All day", "more": "{count} more", "untitled": "(No title)", "none": "No events", "repeats": "Repeats",
+    "resources": "Resources", "resources_week": "Resource week", "unassigned": "Unassigned",
 }
 ROLES = ("accent", "success", "warning", "danger")  # event colours that follow the theme
 ONE_DAY = datetime.timedelta(days=1)
@@ -113,13 +127,33 @@ def _days(first: int, count: int) -> list[datetime.date | None]:
 
 
 @dataclass(frozen=True)
+class Resource:
+    """A person, a room or a thing that has a column of its own in the views by resource. ``colour`` as for an event."""
+
+    id: Any
+    name: str = ""
+    colour: str = ""
+
+    def __post_init__(self) -> None:
+        try:
+            hash(self.id)
+        except TypeError:
+            raise ValueError(f"id must be a value that can be a dictionary key, not {self.id!r}") from None
+        if self.id is None:
+            raise ValueError("id must not be None")
+        object.__setattr__(self, "name", str(self.id) if self.name in (None, "") else str(self.name))
+        object.__setattr__(self, "colour", "" if self.colour is None else str(self.colour))
+
+
+@dataclass(frozen=True)
 class Event:
     """One event. It does not change: ``Agenda.update`` puts another one in its place.
 
     ``start`` and ``end`` are datetimes. An all-day event also takes dates, and then ``end`` is its last day. It is kept
     as the midnight before its first day and the midnight after its last one. ``colour`` is a colour, or ``accent``,
     ``success``, ``warning`` or ``danger``, which follow the theme. ``data`` is for the program. An event with
-    ``editable=False`` can be opened but not moved or deleted."""
+    ``editable=False`` can be opened but not moved or deleted. ``repeat`` makes it the first of a series: a
+    ``recurrence.Rule`` or its RFC 5545 text. ``resource`` is the id of its ``Resource``."""
 
     id: Any
     title: str
@@ -130,6 +164,8 @@ class Event:
     location: str = ""
     data: Any = dataclasses.field(default=None, compare=False)
     editable: bool = True
+    repeat: Rule | None = None
+    resource: Any = None
 
     def __post_init__(self) -> None:
         def put(name: str, value: Any) -> None:
@@ -141,6 +177,10 @@ class Event:
             raise ValueError(f"id must be a value that can be a dictionary key, not {self.id!r}") from None
         if self.id is None:
             raise ValueError("id must not be None")
+        try:
+            hash(self.resource)
+        except TypeError:
+            raise ValueError(f"resource must be the id of a resource or None, not {self.resource!r}") from None
         for name in ("title", "colour", "location"):
             value = getattr(self, name)
             put(name, "" if value is None else str(value))
@@ -152,11 +192,21 @@ class Event:
                 raise ValueError(f"{name} must be a datetime{' or a date' if self.all_day else ''}, not {value!r}")
         if self.all_day:
             self._whole_days(put)
+            self._check_repeat(put)
             return
         if is_aware(self.start) != is_aware(self.end):
             raise ValueError(f"start and end must both have a timezone or both have none, not {self.start!r} and {self.end!r}")
         if _instant(self.end) < _instant(self.start):
             raise ValueError(f"end must not be before start: {self.end!r} is before {self.start!r}")
+        self._check_repeat(put)
+
+    def _check_repeat(self, put: Callable[[str, Any], None]) -> None:
+        if isinstance(self.repeat, str):
+            put("repeat", Rule.parse(self.repeat) if self.repeat.strip() else None)
+        if self.repeat is not None:
+            if not isinstance(self.repeat, Rule):
+                raise ValueError(f"repeat must be a recurrence.Rule, its text or None, not {self.repeat!r}")
+            self.repeat.check(series.first_start(self))
 
     def _whole_days(self, put: Callable[[str, Any], None]) -> None:
         zones = [value.tzinfo for value in (self.start, self.end) if isinstance(value, datetime.datetime) and value.tzinfo is not None]
@@ -241,6 +291,9 @@ class _Store:
         self._order: list[_Item] | None = None
         self._starts: list[Moment] = []
         self._ends: list[Moment] = []
+        self._single: list[_Item] = []  # those that do not repeat, in order
+        self._series: list[_Item] = []
+        self._made: dict[Occurrence, tuple[Event, _Item]] = {}  # occurrences by id, with the series each was made from
 
     def _check(self, event: Event, others: int, aware: bool) -> bool:
         """Whether times are aware once ``event`` is in; ValueError when it does not go with the ``others``."""
@@ -266,6 +319,7 @@ class _Store:
             found[event.id] = event
         self.clock.aware, self._timed = aware, timed
         self.items = {key: _Item(event, self.clock) for key, event in found.items()}
+        self._made = {}
         self._dirty()
 
     def put(self, event: Event) -> None:
@@ -288,20 +342,66 @@ class _Store:
 
     def ordered(self) -> list[_Item]:
         if self._order is None:
-            self._order = sorted(self.items.values(), key=lambda item: (item.start, item.start - item.end))
-            self._starts = [item.start for item in self._order]
+            self._order = sorted(self.items.values(), key=self._place)
+            self._single = [item for item in self._order if item.event.repeat is None]
+            self._series = [item for item in self._order if item.event.repeat is not None]
+            self._starts = [item.start for item in self._single]
             self._ends, latest = [], datetime.datetime.min
-            for item in self._order:  # the latest end so far never falls, so it can be searched by halving
+            for item in self._single:  # the latest end so far never falls, so it can be searched by halving
                 latest = max(latest, item.end)
                 self._ends.append(latest)
         return self._order
 
     def between(self, low: Moment, high: Moment) -> list[_Item]:
         """The events that have a part in ``low`` to ``high``, in order of their start."""
-        order = self.ordered()
+        self.ordered()
         first = min(bisect_right(self._ends, low), bisect_left(self._starts, low))
-        last = len(order) if high == datetime.datetime.max else bisect_left(self._starts, high)
-        return [item for item in order[first:last] if item.end > low or item.start >= low]
+        last = len(self._single) if high == datetime.datetime.max else bisect_left(self._starts, high)
+        found = [item for item in self._single[first:last] if item.end > low or item.start >= low]
+        if not self._series:
+            return found
+        for whole in self._series:
+            for event in series.occurrences(whole.event, low, high):
+                if event.id not in self.items:
+                    item = self._occurrence(whole.event, event.id, event)
+                    if item.start < high and (item.end > low or item.start >= low):
+                        found.append(item)
+        return sorted(found, key=self._place)
+
+    @staticmethod
+    def _place(item: _Item) -> tuple[Moment, datetime.timedelta]:
+        return item.start, item.start - item.end
+
+    def _occurrence(self, whole: Event, key: Occurrence, event: Event) -> _Item:
+        """The item of an occurrence; the same one as long as its series is the same."""
+        made = self._made.get(key)
+        if made is None or made[0] is not whole:
+            if len(self._made) > 20000:
+                self._made.clear()
+            made = self._made[key] = whole, _Item(event, self.clock)
+        return made[1]
+
+    def item(self, key: Any) -> _Item | None:
+        """The stored event or the occurrence with this id."""
+        found = self.items.get(key)
+        if found is not None or not isinstance(key, Occurrence):
+            return found
+        whole = self.items.get(key.series)
+        if whole is None or whole.event.repeat is None:
+            return None
+        made = self._made.get(key)
+        if made is not None and made[0] is whole.event:
+            return made[1]
+        if not series.includes(whole.event, key.start):
+            return None
+        event = series.instance(whole.event, key.start)
+        return None if event is None else self._occurrence(whole.event, key, event)
+
+    def series_of(self, key: Any) -> Event | None:
+        """The series that the occurrence with this id belongs to; None for a stored event."""
+        if key in self.items or self.item(key) is None:
+            return None
+        return self.items[key.series].event
 
 
 # -- arranging --------------------------------------------------------------------------------------
@@ -403,10 +503,13 @@ class _Block:
     count: int = 0
     flat: str = ""  # the sides at which the event goes on: "l", "r", "t", "b"
     order: int = 0
+    column: tuple[datetime.date, Any] | None = None  # the day and the resource, in the views by resource
 
     @property
     def stop(self) -> Stop:
-        return ("event", self.item.event.id) if self.item is not None else (self.kind, self.day)
+        if self.item is not None:
+            return "event", self.item.event.id
+        return self.kind, self.column if self.kind == "more" and self.column is not None else self.day
 
 
 class _Layer:
@@ -437,6 +540,7 @@ class _Spot:
     day: datetime.date
     minute: float
     whole: bool
+    resource: Any = None
 
 
 # -- the views --------------------------------------------------------------------------------------
@@ -479,6 +583,10 @@ class _View:
 
     def draw_ghost(self, item: _Item, start: Moment, end: Moment, label: str, palette: dict[str, str]) -> None:
         """Show where a dragged event would go."""
+
+    def covered(self, x: float) -> bool:
+        """Whether a place lies under something that stays when the columns scroll sideways."""
+        return False
 
 
 class _Times(_View):
@@ -640,7 +748,8 @@ class _Times(_View):
         board.draw_choice(whole=False)
         now = self._draw_now_line()  # under the events, or it would strike out their text
         for block in board.moving.near(offset, offset + height - top):
-            board.draw_block(block, top - offset)
+            if block.right > 0 and block.left < width:
+                board.draw_block(block, top - offset)
         if now is not None:
             board.disc(*now, board.px(5), fill=p["danger"])
         with board.layer("head"):
@@ -648,7 +757,7 @@ class _Times(_View):
             self._draw_head(top, light)
             board.draw_choice(whole=True)
             for block in board.fixed.blocks:
-                if block.kind != "day" and block.bottom <= top:
+                if block.kind != "day" and block.bottom <= top and block.right > 0 and block.left < width:
                     board.draw_block(block, 0)
             board.rect(0, top - 1, width, top, p["border"])
 
@@ -951,6 +1060,7 @@ class _Drag:
         self.kind, self.origin, self.item = kind, spot, item
         self.start: Moment | None = None
         self.end: Moment | None = None
+        self.resource: Any = None  # the column it is dragged to, in the views by resource
 
 
 class _Layered:
@@ -973,6 +1083,7 @@ class _Board(ctl.Control):
     def __init__(self, agenda: Agenda, state: str) -> None:
         self.agenda = agenda
         self.head = self.content = self.offset = 0
+        self.across = 0  # pixels the columns of the views by resource are scrolled sideways
         self.fixed, self.moving = _Layer(), _Layer()  # above the scrolled part, and in it
         self.hot: Stop | None = None
         self.edge = ""
@@ -992,8 +1103,12 @@ class _Board(ctl.Control):
         self._ghosts: list[tk.PhotoImage] = []
         self._tip_block: _Block | None = None
         self._bar_look = ("", "")  # the style and the colour the scroll bars were made for
-        self.views: dict[str, _View] = {"month": _Month(self), "agenda": _List(self), **{name: _Times(self, name) for name in ("day", "work_week", "week")}}
+        from . import agenda_resources  # it builds on the classes of this module
+
+        self.views: dict[str, _View] = {"month": _Month(self), "agenda": _List(self), **{name: _Times(self, name) for name in ("day", "work_week", "week")},
+                                        **{name: agenda_resources.ResourceView(self, name) for name in RESOURCE_VIEWS}}
         super().__init__(agenda, state=state)
+        self.side_bar = ttk.Scrollbar(agenda, orient="horizontal", command=self.across_command, takefocus=0)
         self.bar = ttk.Scrollbar(agenda, orient="vertical", command=self.scroll_command, takefocus=0)
         self._today = agenda.now().date()
         self._tick_job = look.later(self, self._tick, (60 - agenda.now().second) * 1000 + 50)
@@ -1121,7 +1236,7 @@ class _Board(ctl.Control):
     def arrange(self) -> None:
         """Work out where everything is, unless nothing changed since the last time."""
         agenda, (width, height) = self.agenda, self.size()
-        key = (agenda.view, agenda.date, agenda.version, width, height, self.px(100), self.font().metrics("linespace"))
+        key = (agenda.view, agenda.date, agenda.version, width, height, self.px(100), self.font().metrics("linespace"), self.across)
         if key == self._key:
             return
         content = self.content
@@ -1157,6 +1272,42 @@ class _Board(ctl.Control):
         with self.layer("frame"):
             self._draw_frame(width, height)
         self._place_bar(width, height)
+        self._place_side_bar(width, height)
+
+    def _resource_view(self) -> Any:
+        return self.view if self.agenda.view in RESOURCE_VIEWS else None
+
+    def scroll_across(self, pixels: float) -> bool:
+        """Scroll the columns of the resources sideways."""
+        self.arrange()
+        view = self._resource_view()
+        across = 0 if view is None else view.limit_across(self.across + pixels)
+        if view is None or across == self.across:
+            return False
+        self.across = across
+        self.invalidate()
+        return True
+
+    def across_command(self, action: str, amount: str, unit: str = "") -> None:
+        view = self._resource_view()
+        if view is None:
+            return
+        if action == "moveto":
+            self.scroll_across(float(amount) * view.wide * len(view.shown) - self.across)
+        else:
+            self.scroll_across(int(float(amount)) * (view.wide if unit == "units" else max(view.wide, view.right - view.gutter)))
+
+    def _place_side_bar(self, width: int, height: int) -> None:
+        view = self._resource_view()
+        if view is None or not view.scrolls():
+            self.side_bar.place_forget()
+            return
+        fieldbox.paint_bar(self.side_bar, self.palette["surface"])
+        total = view.wide * len(view.shown)
+        self.side_bar.set(self.across / total, (self.across + view.right - view.gutter) / total)
+        high = min(self.side_bar.winfo_reqheight(), self.px(14))
+        self.side_bar.place(in_=self, x=view.gutter, y=height - high - self.px(1), width=view.right - view.gutter, height=high)
+        self.side_bar.lift()
 
     def _draw_frame(self, width: int, height: int) -> None:
         """The rounded outline: the corners of the content are covered with what is behind the agenda."""
@@ -1400,6 +1551,13 @@ class _Board(ctl.Control):
 
     def _wheel(self, event: tk.Event) -> str | None:
         step = navigation._wheel_step(event)
+        if event.state & 0x1 and self._resource_view() is not None:  # Shift
+            if not self.scroll_across(step * self.px(48)):
+                return None
+            self.tip.hide()
+            if self.drag is not None:
+                self._follow_pointer()
+            return "break"
         if isinstance(self.view, _Month) and self.view.whole:
             return self._run(self.agenda.next if step > 0 else self.agenda.previous) if self.drag is None else "break"
         if not self.scroll_by(step * self.px(48)):
@@ -1421,7 +1579,7 @@ class _Board(ctl.Control):
 
     def at(self, x: float, y: float) -> _Block | None:
         self.arrange()
-        if not (0 <= x < self.winfo_width() and 0 <= y < self.winfo_height()):
+        if not (0 <= x < self.winfo_width() and 0 <= y < self.winfo_height()) or self.view.covered(x):
             return None
         layer, place = (self.fixed, y) if y < self.head or self.view.whole else (self.moving, y - self.head + self.offset)
         return next((block for block in reversed(layer.near(place, place + 1)) if block.left <= x < block.right), None)
@@ -1499,6 +1657,8 @@ class _Board(ctl.Control):
                 return
             whole = self.view.whole or (item.wide if item is not None else spot.whole)
             self.drag = _Drag((edge or "move") if item is not None else "create", self.view.where(x, y, whole), item)
+            if item is not None and self._resource_view() is not None:
+                self.drag.resource = self.agenda.column_of(item.event)
             self.tip.hide()
         self._follow_pointer()
         self._creep()
@@ -1510,14 +1670,15 @@ class _Board(ctl.Control):
             return
         spot = self.view.where(*self._pointer, drag.origin.whole)
         if drag.item is None:
-            self.agenda.put_range(drag.origin, spot)
+            self.agenda.put_range(drag.origin, dataclasses.replace(spot, resource=drag.origin.resource))
             return
         days, slot = (spot.day - drag.origin.day).days, self.agenda.slot_minutes
         minutes = 0 if spot.whole else math.floor((spot.minute - drag.origin.minute) / slot + 0.5) * slot
         found = self.agenda.shifted(drag.item, drag.kind, days, minutes)
-        if found is not None and found != (drag.start, drag.end):
+        resource = spot.resource if drag.kind == "move" and self._resource_view() is not None else drag.resource
+        if found is not None and (found, resource) != ((drag.start, drag.end), drag.resource):
             began = drag.start is None
-            drag.start, drag.end = found
+            (drag.start, drag.end), drag.resource = found, resource
             if began:
                 self.invalidate()  # the event itself becomes pale
             else:
@@ -1525,12 +1686,16 @@ class _Board(ctl.Control):
 
     def _creep(self, delay: int = CREEP_MS) -> None:
         """Scroll while a drag of times is held at the upper or the lower edge."""
-        if self._creeping or self.drag is None or self.drag.origin.whole:
+        if self._creeping or self.drag is None:
             return
-        y, height = self._pointer[1], self.size()[1]
+        x, y = self._pointer
+        width, height = self.size()
         near = self.px(12)
-        step = -1 if y < self.head + near else 1 if y > height - near else 0
-        if step and self.scroll_by(step * self.px(12)):
+        step = 0 if self.drag.origin.whole else -1 if y < self.head + near else 1 if y > height - near else 0
+        view = self._resource_view()
+        side = 0 if view is None else -1 if x < view.gutter + near else 1 if x > view.right - near else 0
+        moved = bool(side) and self.scroll_across(side * self.px(16))
+        if step and self.scroll_by(step * self.px(12)) or moved:
             self._follow_pointer()
             self._creeping = True
             self._creep_due = time.monotonic() + delay / 1000
@@ -1550,7 +1715,8 @@ class _Board(ctl.Control):
             if drag.item is None:
                 self.agenda.create()
             elif drag.start is not None and drag.end is not None:
-                self.agenda.apply(drag.item, drag.kind, drag.start, drag.end)
+                resource = drag.resource if drag.kind == "move" and self._resource_view() is not None else _KEEP
+                self.agenda.apply(drag.item, drag.kind, drag.start, drag.end, resource)
             return
         block = self.at(event.x, event.y)
         if held is not None and self.enabled and block is not None and block.stop == held:
@@ -1597,10 +1763,10 @@ class _Board(ctl.Control):
 class _DayWindow(look.Popup):
     """The borderless window that lists all events of a day."""
 
-    def __init__(self, agenda: Agenda, day: datetime.date) -> None:
+    def __init__(self, agenda: Agenda, day: datetime.date, resource: Any = _KEEP) -> None:
         self.agenda = agenda
         super().__init__(agenda.board)
-        self.panel = _DayPanel(self, agenda, day)
+        self.panel = _DayPanel(self, agenda, day, resource)
         self.panel.pack(fill="both", expand=True)
 
     def open(self, left: int, top: int, width: int) -> None:
@@ -1631,9 +1797,11 @@ class _DayWindow(look.Popup):
 class _DayPanel(ctl.Control):
     """The heading (line 0), which leads to the day view, and one line for each event."""
 
-    def __init__(self, window: _DayWindow, agenda: Agenda, day: datetime.date) -> None:
+    def __init__(self, window: _DayWindow, agenda: Agenda, day: datetime.date, resource: Any = _KEEP) -> None:
         self.window, self.agenda, self.day = window, agenda, day
         self.items = agenda.store.between(_midnight(day), _after(day))
+        if resource is not _KEEP:  # the "more" line of one column
+            self.items = [item for item in self.items if agenda.column_of(item.event) == resource]
         self.active, self.scrolled = 1 if self.items else 0, 0
         self.areas: list[overlay.Area] = []
         super().__init__(window)
@@ -1862,7 +2030,9 @@ class Agenda(look.StateOption, tk.Frame):
     ``on_create(start, end)`` asks for a new event, ``on_open(event)`` for the details of one, ``on_delete(event)`` for
     its removal. ``on_move(event, start, end)`` runs before an event is moved or resized; False refuses, else the
     agenda stores the new times. ``on_select(event)`` gets the selected event or None, ``on_range(start, end)`` the
-    new range on show."""
+    new range on show. ``on_scope(event, action)`` is asked before the user moves, resizes or deletes an occurrence of a
+    series and answers ``this``, ``following``, ``all`` or None to give up; ``on_series(put, removed)`` then gets the
+    events that were stored and the ids that were taken out."""
 
     STATES = ("normal", "readonly", "disabled")
 
@@ -1873,11 +2043,13 @@ class Agenda(look.StateOption, tk.Frame):
                  on_create: Callable[[Moment, Moment], Any] | None = None, on_open: Callable[[Event], Any] | None = None,
                  on_move: Callable[[Event, Moment, Moment], Any] | None = None, on_delete: Callable[[Event], Any] | None = None,
                  on_select: Callable[[Event | None], Any] | None = None, on_range: Callable[[Moment, Moment], Any] | None = None,
-                 state: str = "normal", **options: Any) -> None:
+                 state: str = "normal", on_scope: Callable[[Event, str], Any] | None = None,
+                 on_series: Callable[[list[Event], list[Any]], Any] | None = None, resources: Iterable[Resource] = (), **options: Any) -> None:
         self._check_state(state)
         self.views = tuple(views)
-        if not self.views or len(set(self.views)) != len(self.views) or any(name not in VIEWS for name in self.views):
-            raise ValueError(f"views must be different names out of {', '.join(VIEWS)}, not {self.views!r}")
+        offered = VIEWS + RESOURCE_VIEWS
+        if not self.views or len(set(self.views)) != len(self.views) or any(name not in offered for name in self.views):
+            raise ValueError(f"views must be different names out of {', '.join(offered)}, not {self.views!r}")
         self._view = self._check_view(view)
         self._first = pickers._check_weekday(first_weekday)
         self.day_start, self.day_end = ctl.whole(day_start, "day_start", 0, 23), ctl.whole(day_end, "day_end", 1, 24)
@@ -1895,10 +2067,16 @@ class Agenda(look.StateOption, tk.Frame):
         self._texts = self._check_texts(texts)
         self.store = _Store(_zone(tz))
         for name, call in (("source", source), ("on_create", on_create), ("on_open", on_open), ("on_move", on_move), ("on_delete", on_delete),
-                           ("on_select", on_select), ("on_range", on_range)):
+                           ("on_select", on_select), ("on_range", on_range), ("on_scope", on_scope), ("on_series", on_series)):
             press.handler(call, name)
         self.on_create, self.on_open, self.on_move, self.on_delete = on_create, on_open, on_move, on_delete
         self.on_select, self.on_range = on_select, on_range
+        self.on_scope: Callable[[Event, str], Any] | None = on_scope
+        self.on_series: Callable[[list[Event], list[Any]], Any] | None = on_series
+        self._resources: tuple[Resource, ...] = ()
+        self._target: Any = None  # the resource a callback is about
+        self._scope: str | None = None  # while a callback hears of a change to an occurrence
+        self._moved_to: Any = None
         self._source = source
         now = self.store.clock.now()
         self._date = self._day_of(date) if date is not None else now.date()
@@ -1912,6 +2090,7 @@ class Agenda(look.StateOption, tk.Frame):
         self._popup: _DayWindow | None = None
         super().__init__(master, borderwidth=0, highlightthickness=0, takefocus=0, **options)
         self._init_state(state)
+        self._resources = self._check_resources(resources)
         events = list(events)
         if source is not None and events:
             raise ValueError("events must be empty when there is a source")
@@ -1941,7 +2120,7 @@ class Agenda(look.StateOption, tk.Frame):
         if unknown:
             raise ValueError(f"texts has the unknown name {unknown[0]!r}; the names are {', '.join(TEXTS)}")
         found = {**TEXTS, **{name: str(text) for name, text in (texts or {}).items()}}
-        if len({found[name] for name in VIEWS}) != len(VIEWS):
+        if len({found[name] for name in VIEWS + RESOURCE_VIEWS}) != len(VIEWS + RESOURCE_VIEWS):
             raise ValueError("texts must give every view a different name")
         return found
 
@@ -1963,6 +2142,47 @@ class Agenda(look.StateOption, tk.Frame):
         for event in events:
             if isinstance(event, Event) and event.colour not in ("", *ROLES):
                 self.plain_colour(event.colour)
+
+    # -- resources
+
+    def _check_resources(self, resources: Iterable[Any]) -> tuple[Resource, ...]:
+        found = tuple(resources or ())
+        for resource in found:
+            if not isinstance(resource, Resource):
+                raise ValueError(f"resources must hold Resource objects, not {resource!r}")
+            if resource.colour not in ("", *ROLES):
+                self.plain_colour(resource.colour)
+        if len({resource.id for resource in found}) != len(found):
+            raise ValueError("resources must have different ids")
+        return found
+
+    @property
+    def resources(self) -> list[Resource]:
+        """The resources from left to right in the views by resource. Set a list to replace them."""
+        return list(self._resources)
+
+    @resources.setter
+    def resources(self, resources: Iterable[Resource]) -> None:
+        self._resources = self._check_resources(resources)
+        self.board.cancel()
+        self.close_day()
+        self._settle_cursor()
+        self._options_changed()
+
+    def column_of(self, event: Event) -> Any:
+        """The id of the resource whose column an event is in; None without one, or with one that is not listed."""
+        return event.resource if any(resource.id == event.resource for resource in self._resources) else None
+
+    @property
+    def cursor_resource(self) -> Any:
+        """The resource of the column with the cursor, in the views by resource."""
+        return self._cursor.resource
+
+    @property
+    def target_resource(self) -> Any:
+        """While ``on_create`` or ``on_move`` is called from a view by resource: the resource of the column (None for the
+        one without). Else None."""
+        return self._target
 
     # -- texts
 
@@ -2006,7 +2226,8 @@ class Agenda(look.StateOption, tk.Frame):
             finish = item.finish.date()
             when = (f"{first}, {self.clock_text(item.start)} \u2013 {calendar.day_abbr[finish.weekday()]} {finish.day} {calendar.month_abbr[finish.month]} {finish.year}, "
                     f"{self.clock_text(item.finish)}")
-        parts = [event.title or self._texts["untitled"], when, event.location]
+        repeats = self._texts["repeats"] if self.store.series_of(event.id) is not None else ""
+        parts = [event.title or self._texts["untitled"], when, event.location, repeats]
         return "\n".join(part if len(part) <= 1000 else part[:1000] + "\u2026" for part in parts if part)
 
     @property
@@ -2033,7 +2254,7 @@ class Agenda(look.StateOption, tk.Frame):
         timed = isinstance(self.board.view, _Times)
         self._view = view
         whole = view in ("month", "agenda")
-        self._cursor = self._anchor = _Spot(self._cursor.day, self.day_start * 60 if self._cursor.whole else self._cursor.minute, whole)
+        self._cursor = self._anchor = _Spot(self._cursor.day, self.day_start * 60 if self._cursor.whole else self._cursor.minute, whole, self._cursor.resource)
         if not timed or whole:
             self.board.pending = "work"
         self._show_period(self._cursor.day)
@@ -2088,7 +2309,7 @@ class Agenda(look.StateOption, tk.Frame):
             wall = self.store.clock.wall(date)
             minute = wall.hour * 60 + wall.minute
             self.board.pending = minute
-        self._cursor = self._anchor = _Spot(day, minute // self.slot_minutes * self.slot_minutes, self._cursor.whole)
+        self._cursor = self._anchor = _Spot(day, minute // self.slot_minutes * self.slot_minutes, self._cursor.whole, self._cursor.resource)
         self._explicit = False
         self._show_period(day)
 
@@ -2136,6 +2357,10 @@ class Agenda(look.StateOption, tk.Frame):
         if self._cursor.day not in days:
             day = next((day for day in reversed(days) if day <= self._cursor.day), days[0])
             self._cursor = self._anchor = dataclasses.replace(self._cursor, day=day)
+        if self._view in RESOURCE_VIEWS:
+            listed = [resource.id for resource in self._resources]
+            if self._cursor.resource not in listed and listed:
+                self._cursor = self._anchor = dataclasses.replace(self._cursor, resource=listed[0])
 
     # -- the events
 
@@ -2200,9 +2425,18 @@ class Agenda(look.StateOption, tk.Frame):
         self.store.replace(events)
 
     def get(self, key: Any) -> Event | None:
-        """The event with this id, or None."""
-        item = self.store.items.get(key)
+        """The event or the occurrence with this id, or None."""
+        item = self.store.item(key)
         return item.event if item is not None else None
+
+    def series_of(self, event: Any) -> Event | None:
+        """The series that an occurrence (or its id) belongs to; None for an event that is not one."""
+        return self.store.series_of(self._known(event).id)
+
+    @property
+    def scope(self) -> str | None:
+        """While ``on_move`` or ``on_delete`` is called for an occurrence: ``this``, ``following`` or ``all``. Else None."""
+        return self._scope
 
     def _known(self, key: Any) -> Event:
         key = key.id if isinstance(key, Event) else key
@@ -2215,15 +2449,16 @@ class Agenda(look.StateOption, tk.Frame):
         """Add an event with a new id."""
         if not isinstance(event, Event):
             raise ValueError(f"event must be an Event, not {event!r}")
-        if event.id in self.store.items:
+        if self.get(event.id) is not None:
             raise ValueError(f"id must be new, {event.id!r} belongs to an event of the agenda")
         self._put(event)
         return event
 
-    def update(self, event: Any = None, **changes: Any) -> Event | None:  # type: ignore[override]
+    def update(self, event: Any = None, scope: str | None = None, **changes: Any) -> Event | None:  # type: ignore[override]
         """Put ``event`` in the place of the one with its id, or change fields: ``update(id, title="New")``. Without
-        arguments it is the method of every Tk widget and handles the waiting events."""
-        if event is None and not changes:
+        arguments it is the method of every Tk widget and handles the waiting events. For an occurrence of a series,
+        ``scope`` is ``this`` (the default), ``following`` or ``all``, and the new times are those of the occurrence."""
+        if event is None and scope is None and not changes:
             super().update()
             return None
         known = self._known(event)
@@ -2233,23 +2468,68 @@ class Agenda(look.StateOption, tk.Frame):
             if unknown:
                 raise ValueError(f"changes has the name {unknown[0]!r}, which is not a field that can change")
             made = dataclasses.replace(made, **changes)
-        self._put(made)
-        return made
+        scope = self._check_scope(known.id, scope)
+        if scope is None:
+            self._put(made)
+            return made
+        whole = self.store.series_of(known.id)
+        assert whole is not None
+        found = series.change(whole, known, made, scope, self.events)
+        if found is None:
+            raise ValueError(f"the rule {whole.repeat.text} of event {whole.id!r} cannot say the new day for more than one occurrence")
+        self._store(found)
+        return self.get(found.key)
+
+    def _check_scope(self, key: Any, scope: str | None) -> str | None:
+        """The scope of a change to ``key``: None for a plain change of a stored event."""
+        if scope is not None and scope not in SCOPES:
+            raise ValueError(f"scope must be one of {', '.join(SCOPES)}, not {scope!r}")
+        if self.store.series_of(key) is not None:
+            return scope or self._scope or "this"
+        stored = self.store.items[key].event
+        if scope is not None and not (scope == "all" and stored.repeat is not None):
+            raise ValueError(f"scope goes with an occurrence of a series, and event {key!r} is not one")
+        return None
+
+    def _store(self, outcome: series.Outcome) -> None:
+        """Put in what a change to a series made, all of it or nothing."""
+        self._check_colours(outcome.put)
+        events = {item.event.id: item.event for item in self.store.items.values()}
+        for key in outcome.removed:
+            events.pop(key, None)
+        events.update((event.id, event) for event in outcome.put)
+        chosen = self.current
+        self.store.replace(events.values())
+        if chosen is not None and chosen[0] == "event" and self.store.item(chosen[1]) is None and outcome.key is not None:
+            self.current = ("event", outcome.key)  # the same occurrence under its new id
+        self._events_changed()
 
     def _put(self, event: Event) -> None:
         self._check_colours([event])
         self.store.put(event)
         self._events_changed()
 
-    def remove(self, event: Any) -> Event:
-        """Take out an event, given as an ``Event`` or its id, and return it."""
-        found = self.store.remove(self._known(event).id)
-        self._events_changed()
-        return found
+    def remove(self, event: Any, scope: str | None = None) -> Event:
+        """Take out an event, given as an ``Event`` or its id, and return it. For an occurrence of a series, ``scope``
+        is ``this``, ``following`` or ``all``; left out, it is the one the user's deletion was asked for, else ``this``."""
+        known = self._known(event)
+        scope = self._check_scope(known.id, scope)
+        if scope is None:
+            self.store.remove(known.id)
+            self._events_changed()
+            return known
+        whole = self.store.series_of(known.id)
+        assert whole is not None
+        found = series.delete(whole, known, scope, self.events)
+        by_user = self._scope is not None
+        self._store(found)
+        if by_user and self.on_series is not None:
+            self.on_series(found.put, found.removed)
+        return known
 
     def _events_changed(self) -> None:
         drag = self.board.drag
-        if drag is not None and drag.item is not None and self.store.items.get(drag.item.event.id) is not drag.item:
+        if drag is not None and drag.item is not None and self.store.item(drag.item.event.id) is not drag.item:
             self.board.cancel()  # what is dragged is not what it was
         self.close_day()
         self._keep_current()
@@ -2261,7 +2541,7 @@ class Agenda(look.StateOption, tk.Frame):
             return
         kind, key = self.current
         low, high = self._range()
-        item = self.store.items.get(key) if kind == "event" else None
+        item = self.store.item(key) if kind == "event" else None
         if item is None or item.start >= high or not (item.end > low or item.start >= low):
             self._set_current(None)
 
@@ -2283,11 +2563,27 @@ class Agenda(look.StateOption, tk.Frame):
         if event is None:
             self._set_current(None)
             return
-        item = self.store.items[self._known(event).id]
+        item = self._shown_item(event)
         low, high = self._range()
         if item.start >= high or not (item.end > low or item.start >= low):
             self.go_to(item.start.date())
         self.choose_stop(("event", item.event.id))
+
+    def _shown_item(self, event: Any) -> _Item:
+        """The item to show for an event: for a series, its first occurrence on show, else its first one."""
+        event = self._known(event)
+        if event.repeat is None:
+            item = self.store.item(event.id)
+            assert item is not None
+            return item
+        mine = [item for item in self.visible_items() if isinstance(item.event.id, Occurrence) and item.event.id.series == event.id]
+        if mine:
+            return mine[0]
+        first = next(iter(event.repeat.occurrences(series.first_start(event))), None)
+        item = None if first is None else self.store.item(Occurrence(event.id, first))
+        if item is None:
+            raise ValueError(f"the series {event.id!r} has no occurrence")
+        return item
 
     def _set_current(self, stop: Stop | None) -> None:
         if stop == self.current:
@@ -2307,9 +2603,12 @@ class Agenda(look.StateOption, tk.Frame):
             minute = self._cursor.minute
             if block.item is not None and not block.item.wide:
                 minute = 0 if block.item.first < block.day.toordinal() else block.item.start.hour * 60 + block.item.start.minute
-            self._cursor = self._anchor = _Spot(block.day, minute // self.slot_minutes * self.slot_minutes, board.view.whole or block.item is not None and block.item.wide)
+            resource = block.column[1] if block.column is not None else self._cursor.resource
+            self._cursor = self._anchor = _Spot(block.day, minute // self.slot_minutes * self.slot_minutes, board.view.whole or block.item is not None and block.item.wide, resource)
             if day is None and block in board.moving.near(block.top, block.bottom):
                 board.reveal(block.top, block.bottom)
+            if block.column is not None and day is None:
+                board.view.show_column(*block.column)  # type: ignore[attr-defined]
         self._explicit = False
         self._set_current(stop)
         board.invalidate()
@@ -2411,25 +2710,78 @@ class Agenda(look.StateOption, tk.Frame):
         except OverflowError:
             return None
 
-    def apply(self, item: _Item, kind: str, start: Moment, end: Moment) -> bool:
-        """Ask ``on_move`` and store the new times; whether the event changed."""
+    def apply(self, item: _Item, kind: str, start: Moment, end: Moment, resource: Any = _KEEP) -> bool:
+        """Ask ``on_move`` and store the new times, and the resource when one is given; whether the event changed."""
+        event = item.event
+        if resource is _KEEP or resource == self.column_of(event):
+            resource = event.resource
         if (start, end) == (item.start, item.end):
-            return False
-        times = self._new_times(item, kind, start, end)
+            if resource == event.resource:
+                return False
+            times: tuple[Moment, Moment] | None = (event.start, event.end)
+        else:
+            times = self._new_times(item, kind, start, end)
         if times is None:
             return False
-        event = item.event
-        if self.on_move is not None and self.on_move(event, *times) is False:
+        if self.store.series_of(event.id) is not None:
+            return self._apply_series(event, "move" if kind == "move" else "resize", times, resource)
+        if not self._ask_move(event, times, resource):
             return False
         if not look.alive(self) or self.get(event.id) is not event:
             return False  # the program closed the window, or has put another version there itself
-        self.store.put(dataclasses.replace(event, start=times[0], end=times[1]))
+        self.store.put(dataclasses.replace(event, start=times[0], end=times[1], resource=resource))
+        self._moved_to = event.id
         self._events_changed()
+        return True
+
+    def _ask_scope(self, event: Event, action: str) -> str | None:
+        """What the user's change to an occurrence means; None when the program gives up, or changed it meanwhile."""
+        scope = "this" if self.on_scope is None else self.on_scope(event, action)
+        if scope is None or not look.alive(self) or self.get(event.id) is not event:
+            return None
+        if scope not in SCOPES:
+            raise ValueError(f"on_scope must return one of {', '.join(SCOPES)} or None, not {scope!r}")
+        return str(scope)
+
+    def _ask_move(self, event: Event, times: tuple[Moment, Moment], resource: Any) -> bool:
+        """Whether ``on_move`` lets the change through."""
+        if self.on_move is None:
+            return True
+        self._target = resource if self._view in RESOURCE_VIEWS else None
+        try:
+            return self.on_move(event, *times) is not False
+        finally:
+            self._target = None
+
+    def _apply_series(self, event: Event, action: str, times: tuple[Moment, Moment], resource: Any) -> bool:
+        scope = self._ask_scope(event, action)
+        whole = None if scope is None else self.store.series_of(event.id)
+        if scope is None or whole is None:
+            return False
+        found = series.change(whole, event, dataclasses.replace(event, start=times[0], end=times[1], resource=resource), scope, self.events)
+        if found is None:
+            return False  # the rule of the series cannot say that day for more than one
+        self._scope = scope
+        try:
+            if not self._ask_move(event, times, resource):
+                return False
+        finally:
+            self._scope = None
+        if not look.alive(self) or self.get(event.id) is not event:
+            return False
+        self._moved_to = found.key
+        self._store(found)
+        if self.on_series is not None:
+            self.on_series(found.put, found.removed)
         return True
 
     def create(self) -> None:
         if self.state == "normal" and self.on_create is not None:
-            self.on_create(*self.selection)
+            self._target = self._cursor.resource if self._view in RESOURCE_VIEWS else None
+            try:
+                self.on_create(*self.selection)
+            finally:
+                self._target = None
 
     def act(self, stop: Stop) -> None:
         """What a click on a day or a "more" line does, or a double click on an event."""
@@ -2437,30 +2789,44 @@ class Agenda(look.StateOption, tk.Frame):
         if kind == "day":
             self.open_day_view(key)
         elif kind == "more":
-            self._open_day(key)
+            self._open_day(*key) if isinstance(key, tuple) else self._open_day(key)
         elif self.on_open is not None and (event := self.get(key)) is not None:
             self.on_open(event)
 
     def open_day_view(self, day: datetime.date) -> None:
         self.go_to(day)
-        if "day" in self.views:
+        if self._view == "resources_week" and "resources" in self.views:
+            self.view = "resources"
+        elif "day" in self.views:
             self.view = "day"
 
     def ask_delete(self, event: Event) -> None:
-        if self.on_delete is not None and self.can_change(event):
+        if self.on_delete is None or not self.can_change(event):
+            return
+        if self.get(event.id) is not event or self.store.series_of(event.id) is None:
             self.on_delete(event)
+            return
+        scope = self._ask_scope(event, "delete")
+        if scope is None:
+            return
+        self._scope = scope
+        try:
+            self.on_delete(event)
+        finally:
+            self._scope = None
 
     # -- the pop-up with all events of a day
 
-    def _open_day(self, day: datetime.date) -> None:
+    def _open_day(self, day: datetime.date, resource: Any = _KEEP) -> None:
         self.close_day()
         board = self.board
         board.arrange()
-        block = next((block for layer in (board.fixed, board.moving) for block in layer.blocks if block.kind == "more" and block.day == day), None)
+        block = next((block for layer in (board.fixed, board.moving) for block in layer.blocks
+                      if block.kind == "more" and block.day == day and (resource is _KEEP or block.column == (day, resource))), None)
         if block is None:
             return
         down = 0 if block in board.fixed.blocks else board.head - board.offset
-        self._popup = _DayWindow(self, day)
+        self._popup = _DayWindow(self, day, resource)
         self._popup.open(board.winfo_rootx() + round(block.left) - board.px(4), board.winfo_rooty() + round(block.top + down) - board.px(24), round(block.right - block.left) + board.px(8))
 
     def close_day(self) -> None:
@@ -2478,7 +2844,9 @@ class Agenda(look.StateOption, tk.Frame):
         self.board.cancel()
         spot, slot = self._cursor, self.slot_minutes
         whole, minute = spot.whole, spot.minute
-        days = dx
+        days, resource = dx, spot.resource
+        if dx and self._view in RESOURCE_VIEWS:
+            days, resource = self._next_column(spot.day, resource, dx)
         if self._view == "month":
             days += 7 * dy
         elif dy and whole:
@@ -2489,7 +2857,13 @@ class Agenda(look.StateOption, tk.Frame):
             if minute < 0:
                 whole, minute = (whole, 0) if extend else (True, 0)
             minute = min(minute, DAY_MINUTES - slot)
-        self._move_cursor(self._day_from(spot.day, days), minute, whole, extend)
+        self._move_cursor(self._day_from(spot.day, days), minute, whole, extend, resource)
+
+    def _next_column(self, day: datetime.date, resource: Any, step: int) -> tuple[int, Any]:
+        """The column one to the side: how many days on it is, and its resource."""
+        keys = self.board.view.resources()  # type: ignore[attr-defined]
+        at = (keys.index(resource) if resource in keys else 0) + step
+        return at // len(keys), keys[at % len(keys)]
 
     def _extend(self, dx: int, dy: int) -> None:
         self._arrow(dx, dy, extend=True)
@@ -2504,9 +2878,13 @@ class Agenda(look.StateOption, tk.Frame):
             return day
         return target
 
-    def _move_cursor(self, day: datetime.date, minute: float, whole: bool, extend: bool) -> None:
+    def _move_cursor(self, day: datetime.date, minute: float, whole: bool, extend: bool, resource: Any = _KEEP) -> None:
         anchor = self._anchor if extend and self._anchor.whole == whole else None
-        spot = _Spot(day, minute, whole)
+        if resource is _KEEP:
+            resource = self._cursor.resource
+        elif anchor is not None and anchor.resource != resource:
+            anchor = None  # a range stays in one column
+        spot = _Spot(day, minute, whole, resource)
         if not self.board.view.holds(day, self._date):
             self._cursor = spot
             self._show_period(day)
@@ -2515,6 +2893,9 @@ class Agenda(look.StateOption, tk.Frame):
         if isinstance(view, _Times) and not whole:
             self.board.arrange()
             self.board.reveal(minute * view.hour / 60, (minute + self.slot_minutes) * view.hour / 60)
+        if self._view in RESOURCE_VIEWS:
+            self.board.arrange()
+            view.show_column(day, resource)  # type: ignore[attr-defined]
 
     def _jump(self, way: int) -> None:
         """Home and End: the start and the end of the working day, or the first and the last day of the week."""
@@ -2575,7 +2956,8 @@ class Agenda(look.StateOption, tk.Frame):
         if event is None or not self.can_change(event):
             return
         self.board.cancel()
-        item = self.store.items[event.id]
+        item = self.store.item(event.id)
+        assert item is not None
         days, minutes = dx, dy * self.slot_minutes
         if self._view == "month":
             days, minutes = dx + 7 * dy, 0
@@ -2583,19 +2965,29 @@ class Agenda(look.StateOption, tk.Frame):
             minutes = 0
         if kind == "move" and self._view == "work_week" and dx:
             days = (self._day_from(item.start.date(), dx) - item.start.date()).days
+        resource = _KEEP
+        if dx and self._view in RESOURCE_VIEWS:
+            if kind != "move":
+                return
+            shown = self._cursor.day if self._cursor.day.toordinal() >= item.first else item.start.date()
+            turned, resource = self._next_column(shown, self.column_of(event), dx)
+            days = turned
+            if self._view == "resources" and turned:
+                return  # past the first or the last resource
         found = self.shifted(item, kind, days, minutes)
-        if found is None or not self.apply(item, kind, *found):
+        if found is None or not self.apply(item, kind, *found, resource):
             return
-        moved = self.store.items.get(event.id)
+        key = self._moved_to
+        moved = self.store.item(key)
         if moved is None:
             return
         if kind == "move" and not self.board.view.holds(moved.start.date(), self._date):
             self.current = None  # it is not announced as lost: it stays selected in the other period
             self._cursor = self._anchor = dataclasses.replace(self._cursor, day=moved.start.date())
             self._show_period(moved.start.date())
-            if event.id not in self.store.items:
+            if self.store.item(key) is None:
                 return  # a source that does not know the change yet
-        self.choose_stop(("event", event.id))
+        self.choose_stop(("event", key))
 
     # -- state and look
 
@@ -2607,7 +2999,7 @@ class Agenda(look.StateOption, tk.Frame):
 
     def see(self, event: Any) -> None:
         """Show the period of an event and scroll to it, without selecting it."""
-        item = self.store.items[self._known(event).id]
+        item = self._shown_item(event)
         if not self.board.view.holds(item.start.date(), self._date):
             self.go_to(item.start.date())
         self.board.arrange()
@@ -2636,4 +3028,4 @@ class Agenda(look.StateOption, tk.Frame):
         self.board.invalidate()
 
 
-__all__ = ["Agenda", "Event", "TEXTS", "VIEWS", "arrange"]
+__all__ = ["Agenda", "Event", "Occurrence", "RESOURCE_VIEWS", "Resource", "SCOPES", "TEXTS", "VIEWS", "arrange"]

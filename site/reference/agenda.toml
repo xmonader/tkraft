@@ -8,6 +8,10 @@ The user drags over free time to choose a range, and `on_create(start, end)` is 
 
 `on_select(event)` is called with the chosen event, or with `None`, and `on_range(start, end)` with the range on show when it changes. `view` chooses the view, and `date` the day that is shown.
 
+An event can repeat. Its `repeat` is a `recurrence.Rule` or RFC 5545 text such as `FREQ=WEEKLY;BYDAY=MO`, and every view shows the occurrences. When the user moves, resizes or deletes one, `on_scope(event, action)` is asked what is meant: `this` one, this and the `following` ones, or `all`. It can open a dialog, or decide by itself; without it the answer is `this`. None gives up. `on_series(put, removed)` then gets the events to save. One changed alone becomes an event of its own with the id it had, an `agenda.Occurrence`, and the series gets an exception. A program makes the same changes with `update(id, scope="all", title="New")` and `remove(id, scope="following")`.
+
+For people or rooms side by side, give `resources` as `agenda.Resource` objects, name `resources` or `resources_week` in `views`, and set `resource` on each event. Dragging an event to another column, or Alt with Left or Right, changes its resource: `on_move` is called and `target_resource` says which column. Events without a listed resource get a column of their own. With more resources than fit, the view scrolls sideways with its scroll bar or with Shift and the wheel.
+
 Times are either all without a time zone or all with one. Times with a zone are shown in `tz`, or in the zone of the computer when `tz` is not given. For a calendar that people only read, use `state="readonly"`.
 
 Surprises: `events` cannot be set while a `source` is given, and events cannot be given in the list together with a `source`. Day and month names come from the locale of the program. The other words can be replaced with `texts`.
@@ -46,14 +50,14 @@ agenda.pack(fill="both", expand=True, padx=20, pady=20)
 
 [Agenda.options]
 events = "The events at the start, as `Event` objects. Give either these or a `source`, not both."
-view = "The view shown first: `day`, `work_week`, `week`, `month` or `agenda` (the list)."
+view = "The view shown first: one of `views`."
 date = "The day shown first, as a date or as text such as `2026-12-22`. `None` is today."
 first_weekday = "The first day of the week, from 0 (Monday) to 6 (Sunday)."
 day_start = "The first hour shown in the day and week views, from 0 to 23."
 day_end = "The hour at which the day and week views end, from 1 to 24. It must be after `day_start`."
 slot_minutes = "The length of a slot in minutes, from 5 to 60. It must divide an hour evenly."
 work_days = "The days of the week that are working days, from 0 (Monday) to 6 (Sunday). The other days are shaded."
-views = "The views the user can choose, in the order of their buttons. Each one is one of `day`, `work_week`, `week`, `month` and `agenda`."
+views = "The views the user can choose, in the order of their buttons. Each one is one of `day`, `work_week`, `week`, `month` and `agenda`, or `resources` and `resources_week`, which are offered only when named here."
 show_header = "`True` shows the header with the navigation buttons and the names of the views."
 all_day_limit = "How many rows of all-day events the views show before a `more` line, from 1 to 20."
 time_format = "The `strftime` pattern for the times, such as `%H:%M`."
@@ -66,10 +70,21 @@ on_move = "Called with the `Event`, the new start and the new end before an even
 on_delete = "Called with the `Event` when the user asks to delete it. The event stays until the program calls `remove`."
 on_select = "Called with the chosen `Event`, or with `None`, when the selection changes."
 on_range = "Called with the start and the end of the range on show when it changes."
+on_scope = "Called with the occurrence and `move`, `resize` or `delete` before the user changes a repeating event. It returns `this`, `following`, `all` or None."
+on_series = "Called with the events that were stored and the ids that were removed, after the user changed a repeating event."
+resources = "The `agenda.Resource` objects, from left to right in the views by resource. Each has an `id`, a `name` and a `colour`."
 state = "`normal`, `readonly` or `disabled`. A read-only agenda shows its events and opens them, but creates, moves and deletes nothing. A disabled agenda takes no input."
 options = "Other options of a Tk frame, such as `width` and `height`."
 
 [Agenda.members]
+on_scope = "The same as the `on_scope` option."
+on_series = "The same as the `on_series` option."
+scope = "While `on_move` or `on_delete` is called for an occurrence: `this`, `following` or `all`. Else None."
+series_of = "The series that an occurrence belongs to, or None for any other event."
+resources = "The same as the `resources` option."
+column_of = "The id of the resource whose column the event is in, or None."
+cursor_resource = "The resource of the column that has the cursor in a view by resource."
+target_resource = "While `on_create` or `on_move` is called from a view by resource, the resource of the column. Else None."
 clock_text = "The text of a time in `time_format`, such as `09:30`."
 span_text = "The text of a range of times: the start and the end with a dash between them, or one time when both are equal."
 now = "The present moment, in the zone of `tz` or of the computer."

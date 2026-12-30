@@ -182,6 +182,8 @@ def test_every_example_program_is_listed() -> None:
 # The index of all components is checked against the code, so that it cannot fall behind.
 
 INTERNAL = {  # modules with nothing that a program is meant to use by its own name
+    "agenda_resources": "the views of Agenda with people or rooms side by side",
+    "agenda_series": "the repeating events of an Agenda",
     "cells": "the panel, hover and cell editor shared by the grid, the trees and the lists",
     "chart_data": "numbers behind Chart, which hands on Series under its own name",
     "chart_input": "mouse and keyboard of Chart, its base class",

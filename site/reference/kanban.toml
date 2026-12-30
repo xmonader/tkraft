@@ -1,0 +1,73 @@
+[KanbanBoard]
+guide = """
+Use a `KanbanBoard` for work that goes through stages: tasks, tickets, orders, applications. Each stage is a `Column`, each piece of work a `Card`, and the user drags a card to where it now stands. For rows with many fields use a grid, and for work with dates and durations a Gantt chart.
+
+A `Card` needs an `id` and the id of its `column`. It can carry a `title`, a longer `text`, `labels` with colours, a `due` date, the name of a person for the `avatar` and a `progress` from 0 to 1. A card does not change: `update_card(id, title="New")` puts another one in its place. A column is made from a text, or a `Column` with a `limit`. More cards than the limit are allowed, and the heading then shows a warning. A program that wants to stop them refuses the move in `on_move`, with `board.count(column)`.
+
+`on_move(card, column, lane, index)` is called before the user moves a card, and `False` refuses. `on_moved` is called after, and is the place to save. `index` counts the cards of the column and lane without the moved one. Changes made by the program, such as `move_card`, call neither.
+
+`lanes` adds swimlanes across the columns, and every card then names its `lane`. `filter` hides cards by a text or a function. A hidden card still counts towards the limit.
+
+With the mouse a card is dragged, a double click opens it and the chevron of a heading folds it. With the keyboard the arrows move among headings and cards, Alt and the arrows move the chosen card, Enter opens it, Space folds the column or lane of a heading, and Insert or N asks for a new card. Escape puts a dragged card back.
+
+Without lanes each column scrolls on its own, with lanes they all scroll together. The "Add card" lines are shown only when there is an `on_add`.
+"""
+sample = """
+import datetime
+import itertools
+
+from tkraft.kanban import Card, Column, KanbanBoard, Label
+
+new_ids = itertools.count(10)
+board = KanbanBoard(
+    root,
+    [Column("todo", "To do"), Column("doing", "Doing", limit=2), Column("done", "Done")],
+    [
+        Card(1, "todo", "Write the release notes", labels=[Label("docs", "success")], due=datetime.date(2030, 3, 9)),
+        Card(2, "doing", "Fix the login page", "The button does nothing on a small screen.", labels=[("bug", "danger")], avatar="Grace Hopper"),
+        Card(3, "doing", "Draw the new icons", progress=0.6, avatar="Alan Turing"),
+    ],
+    on_add=lambda column, lane: board.add_card(Card(next(new_ids), column, "New card")),
+    on_moved=lambda card, column, lane, index: print(card.title, "is now in", column),
+    width=820,
+    height=360,
+)
+board.pack(fill="both", expand=True, padx=20, pady=20)
+"""
+
+[KanbanBoard.options]
+columns = "The columns from left to right, as `Column` objects or texts."
+cards = "The cards at the start, as `Card` objects with different ids. Cards of one column keep this order."
+lanes = "The swimlanes from top to bottom, as `Lane` objects or texts. None for no lanes."
+filter = "A text that a card must hold, or a function `filter(card)`. `None` shows every card."
+texts = "A dict that replaces some of the words of the board, by name: `add`, `untitled`, `due` and `empty`."
+on_add = "Called with the id of the column and of the lane (or `None`) when the user asks for a new card. Without it there is no line to add one."
+on_open = "Called with the `Card` on a double click or Enter."
+on_move = "Called with the card, the column, the lane and the index before the user moves a card. Returning `False` refuses."
+on_moved = "Called with the moved card, the column, the lane and the index after the user moved it."
+state = "`normal` or `disabled`. A disabled board is pale and ignores the mouse and the keys."
+options = "Other options of a Tk canvas, such as `width` and `height` in screen pixels."
+
+[KanbanBoard.members]
+columns = "The same as the `columns` option. Every card must have its column among new ones."
+lanes = "The same as the `lanes` option."
+cards = "All cards, column by column and lane by lane. Setting a list replaces them."
+cards_in = "The cards of a column in order, or those of one of its lanes."
+count = "How many cards a column holds, hidden ones among them."
+over_limit = "`True` when a column holds more cards than its `limit`."
+get_card = "The card with this id, or `None`."
+add_card = "Adds a card with a new id at the end of its column, or at `index`."
+update_card = "Puts a card in the place of the one with its id, or changes fields of it."
+remove_card = "Takes a card out and returns it."
+move_card = "Moves a card to a column and lane, before the card at `index` there."
+fold = "Folds a column into a narrow strip, or unfolds it."
+fold_lane = "Folds a swimlane to its heading, or unfolds it."
+filter = "The same as the `filter` option."
+shown = "Whether the filter lets a card through."
+value = "The id of the chosen card, or `None`."
+see = "Scrolls to a card, unfolding its column and lane."
+card_area = "Left, top, right and bottom of a card on the widget, or `None` when the filter or a fold hides it."
+on_add = "The same as the `on_add` option."
+on_open = "The same as the `on_open` option."
+on_move = "The same as the `on_move` option."
+on_moved = "The same as the `on_moved` option."

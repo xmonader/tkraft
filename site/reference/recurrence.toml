@@ -1,0 +1,49 @@
+[Rule]
+guide = """
+Use a `Rule` to say when something repeats: a meeting every Monday and Wednesday, rent on the last day of each month, a service on the second Tuesday. It draws nothing. `occurrences(start, after, before)` gives the starts one at a time, so a rule without an end costs no more than the range that is asked for. An `agenda.Event` takes a rule for an event that repeats, as a `Rule` or as its text.
+
+The rules are those of RFC 5545, the calendar format of most programs, for `DAILY`, `WEEKLY`, `MONTHLY` and `YEARLY` with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH` and `WKST`. `Rule.parse` reads that text and `text` writes it. Any other part of the RFC, such as `BYSETPOS` or `BYHOUR`, raises `ValueError` that names it.
+
+The start is the first occurrence even when it does not fit the rule, and `count` counts it. A date that does not exist is passed over: a monthly rule that starts on the 31st takes place only in months with 31 days, and a yearly one on 29 February only in leap years. For the last day of each month use `by_month_day=(-1,)`.
+
+With a start that has a timezone, the time on the wall of that zone is kept through changes to summer time. `after` and `before` must then have a zone too.
+"""
+sample = """
+import datetime
+import itertools
+import tkinter as tk
+import zoneinfo
+
+from tkraft.recurrence import Rule
+
+berlin = zoneinfo.ZoneInfo("Europe/Berlin")
+start = datetime.datetime(2030, 3, 19, 9, 0, tzinfo=berlin)
+rule = Rule("WEEKLY", by_day=("TU", "TH"), exceptions=[datetime.date(2030, 3, 28)])
+
+listbox = tk.Listbox(root, width=34, height=8)
+listbox.pack(padx=20, pady=20)
+for when in itertools.islice(rule.occurrences(start), 8):
+    listbox.insert("end", f"{when:%a %d %B, %H:%M %Z}")
+print(rule.text)
+"""
+
+[Rule.options]
+freq = "`DAILY`, `WEEKLY`, `MONTHLY` or `YEARLY`."
+interval = "Take every nth day, week, month or year."
+count = "How many occurrences there are, the start among them. Do not give it together with `until`."
+until = "The last moment at which there may be an occurrence: a date (that whole day), a datetime without a zone (the clock of the start) or one with a zone."
+by_day = "Weekdays such as `MO` or 0 to 6 from Monday. A monthly or yearly rule also takes the nth one, such as `2TU` or `-1FR`."
+by_month_day = "Days of the month from 1 to 31, or from -1 (the last) to -31."
+by_month = "Months from 1 to 12."
+week_start = "The day a week begins, 0 for Monday. It matters for a weekly rule with an `interval` above 1."
+exceptions = "Starts of occurrences that are left out after counting. A date leaves out whatever starts on that day."
+
+[Rule.members]
+parse = "The rule of RFC 5545 text such as `FREQ=WEEKLY;BYDAY=MO`. Text that is not understood in full raises `ValueError`."
+text = "The rule as RFC 5545 text. The `exceptions` are not part of it."
+excluding = "A copy of the rule with more exceptions."
+ending_before = "A copy of the rule that has no occurrence at `moment` or later."
+check = "Raises `ValueError` when `start` does not go with the rule, such as an `until` with a zone and a start without one."
+occurrences = "The starts from `after` on and earlier than `before`, one at a time, of the kind of `start`."
+includes = "`True` when the series that begins at `start` has an occurrence that begins at `when`."
+number_before = "How many occurrences, left out ones among them, come before `when`."
