@@ -1,0 +1,39 @@
+[AnimatedImage]
+guide = """
+Use an animated image for a short animation that Tk alone would show as its first frame: a waiting indicator, a recorded demonstration or a picture that moves. It shows still pictures too: GIF, PNG and PPM with Tk, JPEG and WebP with Pillow.
+
+Frames, delays, the loop count and the way each frame is cleared are read from the GIF file. As in web browsers, a delay of 10 ms or less is played as 100 ms, a file without a loop count plays once, and a loop count of n plays n + 1 times. Nothing is computed while the widget is not on screen or is disabled.
+
+Space plays and pauses, Left and Right step by one frame, Home and End go to the first and last one. A file that cannot be read raises `tkraft.imaging.ImagingError`. A file that is cut off plays the frames that are whole and says so in `error`. Files of more than 64 MB, pictures of more than 16 million pixels and animations of more than 20,000 frames are refused, as are animations of more than 2.1 million pixels in a frame (full HD).
+
+A jump far ahead or back is composed a piece at a time, so the window keeps answering; the frames on the way are seen going by, and `value` is the frame asked for from the start. A jump that would need more than 500 million pixels composed is refused: the frame stays and `error` says so.
+
+Tk is slow with a frame whose transparent pixels are scattered one by one, as some optimisers write photographs: such a frame can take a large part of a second.
+"""
+sample = """
+import tkinter as tk
+from tkraft.animation import AnimatedImage
+
+# a picture of its own making, so that the sample needs no file
+still = tk.PhotoImage(master=root, width=96, height=64)
+still.put("#2878c8", to=(0, 0, 96, 64))
+still.write("still.png", format="png")
+
+view = AnimatedImage(root, "still.png")  # an animated GIF plays at once
+view.pack(padx=12, pady=12)
+"""
+
+[AnimatedImage.options]
+source = "A path, or the bytes of a file. None shows nothing."
+autoplay = "Whether an animation starts to play when it is loaded."
+state = "`normal` or `disabled`. A disabled animation stands still and ignores the keys."
+options = "Other options of a Tk canvas, such as `width` and `height` in screen pixels. Without them the widget asks for the size of the picture times the display scale."
+
+[AnimatedImage.members]
+animated = "Whether there is more than one frame."
+frame_count = "The number of frames: 1 for a still picture, 0 when nothing is shown."
+image_size = "The width and height of the picture in the file."
+playing = "Whether the animation is playing."
+pause = "Stops at the frame shown."
+toggle = "Pauses when playing, plays when paused."
+value = "The number of the frame shown, from 0. Setting it is the same as `seek`."

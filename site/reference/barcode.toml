@@ -1,0 +1,34 @@
+[Barcode]
+guide = """
+Use a barcode to put a value on the screen for a scanner or a phone to read: a QR code for an address or a longer text, Code 128 for a part or order number, EAN-13, EAN-8 and UPC-A for retail numbers, and Code 39 for older equipment that asks for it.
+
+A symbol is always black on white with its quiet zone, in the dark theme too, and each module is a whole number of pixels. The widget asks for the room its symbol needs. In more or less room the modules grow or shrink, and when not even one pixel for each fits, the widget says that it is too small. A disabled barcode is grey and still dark enough to read.
+
+Code 128 takes ASCII and switches between its sets to make the shortest symbol. The retail codes take their digits with or without the check digit and refuse a wrong one. Code 39 has capital letters, digits and `- . $ / + %`, without a check digit. A QR code takes text, written as UTF-8, or bytes. Data that a symbology cannot hold raises `ValueError`; empty data or None shows an empty white box.
+
+`save` writes an SVG file, with the text when `show_text` is on, or a PNG file, which has no text. `tkraft.barcode.encode` makes a symbol without a widget.
+"""
+sample = """
+from tkraft.barcode import Barcode
+
+link = Barcode(root, "https://example.org/orders/1842", symbology="qr")
+link.pack(padx=12, pady=12)
+
+article = Barcode(root, "400638133393", symbology="ean13", show_text=True)
+article.pack(padx=12, pady=(0, 12))
+"""
+
+[Barcode.options]
+data = "The text to encode; a QR code also takes bytes. Empty text or None shows no symbol."
+symbology = "`code128`, `ean13`, `ean8`, `upca`, `code39` or `qr`."
+level = "The error correction of a QR code: `L`, `M`, `Q` or `H`, which survive about 7, 15, 25 and 30 percent of damage. The other symbologies ignore it."
+show_text = "Whether the data is written under the symbol."
+module = "The width of the narrowest bar or of one square in pixels. None asks for 2 design pixels, 4 for a QR code, and fills the room there is."
+state = "`normal` or `disabled`. A disabled barcode is grey."
+options = "Other options of a Tk canvas, such as `width` and `height` in screen pixels. Without them the widget asks for the size of its symbol."
+
+[Barcode.members]
+value = "The data. Setting data that the symbology cannot hold raises ValueError and changes nothing."
+symbology = "The same as the `symbology` option."
+level = "The same as the `level` option."
+show_text = "The same as the `show_text` option."

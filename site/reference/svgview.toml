@@ -1,0 +1,31 @@
+[SvgView]
+guide = """
+Use an SVG view for drawings that must stay sharp at any size: icons, logos, diagrams and figures from a drawing program. It is not a web browser: it draws the common part of SVG and names the rest.
+
+Drawn are shapes and paths, transforms, fill and stroke with caps, joins and dashes, opacity, linear and radial gradients, `use` and `symbol`, text, style attributes and `<style>` rules for tags, classes and ids. `unsupported` lists what a file asks for and is not drawn, such as filters, masks, clip paths, patterns, markers, pictures inside the drawing and animation. The opacity of a group is applied to each of its shapes. Text is written with the fonts of the system, can be turned but not sheared, and takes one colour.
+
+A drawing is shown as large as its `viewBox` and `preserveAspectRatio` say for the size of the widget. `currentColor` is the text colour of the theme, so that icons drawn with it follow light and dark. A disabled view is pale.
+
+Nothing outside the file is fetched. A file that declares XML entities, is larger than 5 MB, has more than 20,000 elements or is nested more than 64 deep raises `tkraft.svgview.SvgError`. A drawing that needs more work to paint than the limits allow is drawn up to there, and `unsupported` says so. Drawing happens on the thread of the window, so it also stops after about 2 seconds: what a large drawing has left then is not drawn, and `unsupported` says so.
+"""
+sample = """
+from tkraft.svgview import SvgView
+
+icon = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96"
+    fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+  <circle cx="12" cy="12" r="10"/>
+  <path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>
+</svg>'''
+
+view = SvgView(root, icon)
+view.pack(fill="both", expand=True, padx=12, pady=12)
+print(view.unsupported)  # []
+"""
+
+[SvgView.options]
+source = "A path, or the drawing itself as text that begins with `<` or as bytes. None shows nothing."
+state = "`normal` or `disabled`. A disabled view is pale."
+options = "Other options of a Tk canvas, such as `width` and `height` in screen pixels. Without them the widget asks for the size the drawing gives times the display scale."
+
+[SvgView.members]
+value = "The source that is shown. Setting it is the same as `load`."
