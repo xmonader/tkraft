@@ -1,8 +1,9 @@
-"""Writing the rows of a grid as CSV or as text for the clipboard. Standard library only.
+"""Writing the rows of a grid as CSV, as a workbook or as text for the clipboard. Standard library only.
 
     grid.to_csv("people.csv")                                       # every row that the filters keep, the visible columns
     grid.to_csv("people.csv", selected_only=True, delimiter=";")
     grid.to_csv(handle, visible_only=False)                         # hidden columns too, into an open text file
+    grid.to_xlsx("people.xlsx", selected_only=True)                 # numbers and dates as such (see xlsx)
     text = grid.to_text()                                           # tab separated, as Ctrl+C puts it on the clipboard
 
 A spreadsheet runs a cell that starts with ``=``, ``+``, ``-`` or ``@`` as a formula, also when it comes from a file. A
@@ -59,6 +60,39 @@ def cell_text(column: models.Column, value: Any, formatted: bool = False, safe: 
     return safe_text(text)
 
 
+def typed_value(column: models.Column, value: Any) -> Any:
+    """A value as a workbook should keep it: a check box column holds true or false, and a text in a column of numbers or
+    dates (as a database may give them) is read; a text that cannot be read stays one."""
+    if value is None or value == "":
+        return None
+    if column.type == "text":
+        return value
+    try:
+        found = column.coerce(value)
+    except ValueError:
+        return value
+    return bool(found) if column.type == "bool" and isinstance(found, int | float) else found
+
+
+def column_format(column: models.Column) -> str:
+    """The number format of a workbook that is closest to the column's, "" when a spreadsheet's own is as good."""
+    from . import xlsx
+
+    spec = column.format
+    if not isinstance(spec, str) or not spec:
+        return ""
+    if column.type in {"int", "float"}:
+        return xlsx.number_format(spec)
+    if column.type in models.DEFAULT_FORMATS:
+        codes = {"%Y": "yyyy", "%y": "yy", "%m": "mm", "%d": "dd", "%B": "mmmm", "%b": "mmm", "%A": "dddd", "%a": "ddd", "%H": "hh",
+                 "%I": "hh", "%M": "mm", "%S": "ss", "%p": "AM/PM"}
+        pieces = re.split(r"(%.)", spec)
+        if any(piece.startswith("%") and piece not in codes for piece in pieces):
+            return ""
+        return "".join(codes[piece] if piece in codes else "".join("\\" + char for char in piece) for piece in pieces)
+    return ""
+
+
 def check_delimiter(delimiter: Any) -> str:
     """One character that can separate cells; ``ValueError`` for anything else."""
     if not isinstance(delimiter, str) or len(delimiter) != 1 or delimiter in '"\r\n':
@@ -76,16 +110,17 @@ def line_of(cells: Iterable[str], delimiter: str) -> str:
     return '""' if found == [""] else delimiter.join(found)  # a reader skips a line with nothing on it
 
 
-def write_file(path: str | os.PathLike[str], write: Callable[[TextIO], None], encoding: str) -> None:
+def write_file(path: str | os.PathLike[str], write: Callable[[Any], None], encoding: str | None) -> None:
     """Write a file under another name in the same folder and then put it in the place of ``path``: when something
-    fails half way, the file that was there is still whole."""
+    fails half way, the file that was there is still whole. ``write`` gets a text file, or a binary one when
+    ``encoding`` is None."""
     real = os.path.realpath(path)  # replacing a link would leave the file it points to unchanged
     with contextlib.suppress(FileNotFoundError):  # a file that may not be written is not to be replaced either
         with open(real, "r+b"):
             pass
     temporary = os.path.join(os.path.dirname(real), f".tkraft-{secrets.token_hex(8)}.tmp")
     try:
-        with open(temporary, "x", newline="", encoding=encoding) as handle:
+        with open(temporary, "xb") if encoding is None else open(temporary, "x", newline="", encoding=encoding) as handle:
             with contextlib.suppress(FileNotFoundError):  # a new file has the permissions the system gives one
                 os.chmod(temporary, stat.S_IMODE(os.stat(real).st_mode))
             write(handle)
@@ -96,6 +131,27 @@ def write_file(path: str | os.PathLike[str], write: Callable[[TextIO], None], en
         with contextlib.suppress(OSError):
             os.unlink(temporary)
         raise
+
+
+def write_lines(target: Any, lines: Iterable[str], encoding: str) -> None:
+    """Write lines, each with its end, to a path or into a file that is open for text or for bytes."""
+
+    def write(handle: TextIO) -> None:
+        handle.writelines(f"{line}\r\n" for line in lines)
+
+    if isinstance(target, str | os.PathLike):
+        write_file(target, write, encoding)
+    elif isinstance(target, io.RawIOBase | io.BufferedIOBase) or "b" in str(getattr(target, "mode", "")):  # a temporary file is neither
+        text = io.TextIOWrapper(target, encoding=encoding, newline="", write_through=True)  # type: ignore[type-var]
+        try:
+            write(text)
+        finally:
+            text.detach()  # the file stays open: it belongs to the program
+    elif hasattr(target, "write"):
+        for line in lines:
+            target.write(f"{line}\r\n")
+    else:
+        raise ValueError(f"target must be a path or a file open for writing, not {target!r}")
 
 
 class ExportTools:
@@ -123,24 +179,33 @@ class ExportTools:
         ``encoding="utf-8-sig"``. A file that exists is replaced once the new one is complete."""
         check_delimiter(delimiter)
         lines = self._export_lines(visible_only, selected_only, headings, delimiter, formatted, safe)
-
-        def write(handle: TextIO) -> None:
-            handle.writelines(f"{line}\r\n" for line in lines)
-
-        if isinstance(target, str | os.PathLike):
-            write_file(target, write, encoding)
-        elif isinstance(target, io.RawIOBase | io.BufferedIOBase) or "b" in str(getattr(target, "mode", "")):  # a temporary file is neither
-            text = io.TextIOWrapper(target, encoding=encoding, newline="", write_through=True)  # type: ignore[type-var]
-            try:
-                write(text)
-            finally:
-                text.detach()  # the file stays open: it belongs to the program
-        elif hasattr(target, "write"):
-            for line in lines:
-                target.write(f"{line}\r\n")
-        else:
-            raise ValueError(f"target must be a path or a file open for writing, not {target!r}")
+        write_lines(target, lines, encoding)
         return len(self.selection) if selected_only else self.view.count()
+
+    def to_xlsx(self, target: Any, visible_only: bool = True, selected_only: bool = False, headings: bool = True) -> int:
+        """Write the same rows and columns as ``to_csv`` to a workbook, at a path or in a binary file. Returns how many rows.
+
+        Cells hold numbers, dates and check boxes as such, not as text, and numbers and dates take the column's format
+        where a spreadsheet has one like it. A text stays a text, also one that starts with ``=``. The headings are bold
+        and stay in sight."""
+        from . import xlsx  # here: xlsx writes its files with write_file
+
+        columns = [self.view.column(key) for key in (self.visible_columns if visible_only else self.column_order)]
+        rows = self.selection if selected_only else range(self.view.count())
+
+        def lines() -> Iterator[list[Any]]:
+            if headings:
+                yield [column.heading for column in columns]
+            for row in rows:
+                yield [typed_value(column, self.view.value(row, column.key)) for column in columns]
+
+        formats = {number: code for number, column in enumerate(columns) if (code := column_format(column))}
+        usual = {"datetime": 20, "date": 12}
+        sample = rows[:200]
+        widths = [max(usual.get(column.type, 10), min(60, 3 + max([len(column.heading), *(len(column.display(self.view.value(row, column.key)))
+                                                                                          for row in sample)]))) for column in columns]
+        xlsx.write(target, xlsx.Worksheet("Sheet1", lines(), widths=widths, formats=formats, header=int(headings)))
+        return len(rows)
 
     def to_text(self, visible_only: bool = True, selected_only: bool = False, headings: bool = False, formatted: bool = True,
                 safe: bool = True, delimiter: str = "\t") -> str:
@@ -158,4 +223,4 @@ class ExportTools:
         return count
 
 
-__all__ = ["ExportTools", "cell_text", "check_delimiter", "line_of", "safe_text", "write_file"]
+__all__ = ["ExportTools", "cell_text", "check_delimiter", "column_format", "line_of", "safe_text", "typed_value", "write_file", "write_lines"]

@@ -1,0 +1,75 @@
+[write]
+about = "Writes a workbook."
+guide = """
+Use `xlsx.write` to hand data to a spreadsheet program with numbers, dates and truth values as such, where a CSV file would hold only text. Give one `xlsx.Worksheet` or a list of them, and `xlsx.read` to read a file back.
+
+A text is stored as a text, also one that starts with `=`. Only an `xlsx.Formula` is run by a spreadsheet. A whole number beyond 2 to the power 53, a date before 1900 and a datetime with a time zone are written as text, so that nothing is lost. NaN and infinity become the error `#NUM!`. A file at the path is replaced only once the new one is complete.
+
+A file to be read may come from anyone. Its unpacked size and its number of cells are limited, entity declarations are refused, and what is wrong is told by an `xlsx.XlsxError`.
+"""
+sample = """
+import datetime
+from tkraft import xlsx
+
+rows = [["Item", "Price", "Count", "Sum", "Since"],
+        ["Tea", 2.5, 4, xlsx.Formula("B2*C2", 10.0), datetime.date(2030, 3, 1)]]
+xlsx.write("stock.xlsx", xlsx.Worksheet("Stock", rows, widths=[20], formats={1: "#,##0.00"}, header=True))
+sheet = xlsx.read("stock.xlsx")["Stock"]
+print(sheet.rows()[1], sheet.formulas)
+"""
+parts = ["xlsx.read", "xlsx.Worksheet", "xlsx.Workbook", "xlsx.ReadSheet", "xlsx.Formula", "xlsx.CellError", "xlsx.XlsxError"]
+
+[write.options]
+target = "A path, or a binary file open for writing."
+sheets = "One `xlsx.Worksheet`, or several."
+
+[read]
+about = "Reads a workbook from a path or a binary file."
+
+[read.options]
+source = "A path, or a binary file."
+max_size = "The most bytes the file may unpack to."
+max_cells = "The most cells with something in them, over all sheets."
+
+[Worksheet]
+about = "One sheet to write."
+
+[Worksheet.options]
+name = "1 to 31 characters, none of `[]:*?/\\`, not `History`, and different from the other sheets."
+rows = "The rows, each a list of cells. A generator is read once, as the file is written."
+widths = "Column widths in characters, as a list or a dict by column from 0."
+formats = "Number formats of a spreadsheet, such as `#,##0.00`, by column from 0."
+header = "How many of the first rows are headings: bold, and in sight while the rest scrolls. True is 1."
+
+[Workbook]
+about = "The sheets of a file that was read, by number or by name."
+
+[Workbook.options]
+sheets = "The sheets, as `xlsx.ReadSheet` objects."
+
+[Workbook.members]
+names = "The names of the sheets."
+
+[ReadSheet]
+about = "One sheet that was read."
+
+[ReadSheet.options]
+name = "The name of the sheet."
+cells = "The values by (row, column) from 0. Cells without a value are not in it."
+formulas = "The text of the formulas by (row, column)."
+
+[ReadSheet.members]
+get = "The value of a cell, or None."
+
+[Formula]
+about = "A formula to write."
+
+[Formula.options]
+text = "The formula, such as `SUM(A1:A3)`. A `=` in front is taken off."
+value = "The result to show in a program that does not calculate."
+
+[CellError]
+about = "The value of a cell that holds an error, such as `#DIV/0!`."
+
+[XlsxError]
+about = "A file that cannot be read, or one beyond a limit."
