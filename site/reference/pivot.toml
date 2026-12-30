@@ -1,0 +1,43 @@
+[PivotTable]
+guide = """
+Use a pivot table when a person wants to sum up many records by the fields that they pick, such as sales by region and year, or hours by project and week. For the records themselves use `grid.DataGrid`. For one fixed total, a footer of the grid is enough.
+
+Give `data` as a list of dicts or as a `model.Model`. The fields are the keys of the dicts, or the columns of the model. A change that the model tells of is shown once the program is idle. Put field keys into `rows` and `columns`, and into `values` a key, a `(key, function)` pair or a `pivot_data.Value`. The functions are `sum`, `count`, `avg`, `min`, `max` and `distinct`. A key alone is summed when the field holds numbers and counted when it does not.
+
+A group of rows has its subtotal on its own line, with what is inside it below, and an arrow before it folds it. The last line is the grand total, and with column fields the last columns are the totals of the lines. Every subtotal and total is worked out from the records behind it, so the average of a group is the average of its records and not of the averages inside it. Blank values group under `(blank)` and are not counted. Text is grouped without regard to case.
+
+The panel at the right lists the fields and the four areas they go into: filters, columns, rows and values. Drag a field to an area, or choose it with the keys and press R, C, V or F. Delete takes it out of its area, and Alt+Up and Alt+Down change its place. Enter, Space, a right click or the arrow at the end of a field open a menu with all of this, the functions of a value and the values of a filter.
+
+In the table the arrows, Page Up, Page Down, Home, End and Ctrl+Home move, Shift selects, and Ctrl+A selects all. Ctrl+C copies the selection. A click on a number heading sorts the groups by that column: from low to high, then from high to low, then by name again. From the keys, go up from the first line to the headings and press Enter. Enter or a double click on a number calls `on_drill` with the records behind it.
+
+Grouping 100,000 records takes about a second, and longer for a field with very many different values. Only the cells in view are worked out and drawn.
+"""
+sample = """
+from tkraft.pivot import PivotTable
+
+orders = [{"city": city, "year": year, "product": product, "total": amount}
+          for city, year, product, amount in [("Oslo", 2029, "Tea", 120.0), ("Oslo", 2030, "Tea", 180.0), ("Oslo", 2030, "Coffee", 95.5),
+                                              ("Rome", 2029, "Coffee", 60.0), ("Rome", 2030, "Tea", 75.0), ("Rome", 2030, "Coffee", 140.0)]]
+table = PivotTable(root, orders, rows=["city", "product"], columns=["year"], values=[("total", "sum")])
+table.pack(fill="both", expand=True, padx=20, pady=20)
+table.on_drill = lambda records: print(len(records), "orders:", sum(record["total"] for record in records))
+table.sort(column=2, descending=True)
+table.drill(0, 2)
+"""
+
+[PivotTable.options]
+data = "A list of dicts, or a `model.Model`. A list with anything else in it, or a key that is not a text, raises `ValueError`."
+rows = "The keys of the fields that group the lines, from the outermost. At most 8, and each field once."
+columns = "The keys of the fields that group the columns. A field is in one of `rows`, `columns` and `filters`. A result with more than 100,000 columns is shown without column fields, with a message."
+values = "What is summed up: field keys, `(key, function)` pairs, `pivot_data.Value` objects or dicts with `field`, `function`, `label` and `format`."
+filters = "The fields of the filter area: a dict from a key to the values that are left out, or a list of keys that leave nothing out."
+panel = "Whether the panel with the fields is shown. Without it the arrangement changes only from the program."
+state = "`normal` or `disabled`. A disabled table ignores the mouse and the keys."
+options = "Other options of a Tk frame."
+
+[PivotTable.members]
+column_count = "How many columns of numbers there are, with the total columns."
+yview = "Scrolls the lines, as the `yview` of a canvas does."
+xview = "Scrolls the columns, as the `xview` of a canvas does."
+on_drill = "A function that is called with the records behind a number, after a double click or Enter on it."
+on_change = "A function that is called with `value` after the arrangement changes."
