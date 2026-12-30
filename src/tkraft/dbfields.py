@@ -515,12 +515,15 @@ class DbForm(ttk.Frame):
         unknown = [name for name in names if name not in source.columns]
         if unknown or len(set(names)) != len(names):
             raise ValueError(f"columns must be different columns of the source, not {columns!r}")
+        if isinstance(master, ttk.Frame) and str(master.cget("style")) == "Surface.TFrame":  # in a card
+            options.setdefault("style", "Surface.TFrame")
         super().__init__(master, **options)
+        text = "Surface.TLabel" if str(self.cget("style")) == "Surface.TFrame" else "TLabel"
         self.editors: dict[str, tk.Widget] = {}
         self.columnconfigure(1, weight=1)
         gap, rows = look.px(self, 8), look.px(self, 4)
         for row, name in enumerate(names):
-            label = ttk.Label(self, text=source.field_label(name))
+            label = ttk.Label(self, text=source.field_label(name), style=text)
             label.grid(row=row, column=0, sticky="nw", padx=(0, gap * 2), pady=(rows + gap, rows))
             editor = editor_for(self, source, name)
             editor.grid(row=row, column=1, sticky="w" if isinstance(editor, (DbCheck, DbImage)) else "ew", pady=rows)

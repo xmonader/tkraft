@@ -8,7 +8,7 @@ import tkinter as tk
 
 import pytest
 
-from tkraft import dbfields, runtime, theme
+from tkraft import cards, dbfields, runtime, theme
 
 SCHEMA = """
 CREATE TABLE country(id INTEGER PRIMARY KEY, name TEXT);
@@ -388,3 +388,14 @@ def test_a_form_survives_a_foreign_key_to_a_missing_table(screen, tmp_path, erro
     source = runtime.DataSource(screen, database="broken.db", base_dir=str(tmp_path), table="t", active=True)
     form = make_form(screen, source)
     assert isinstance(form.editors["r"], dbfields.DbNumber)
+
+
+def test_a_form_in_a_card_stands_on_the_colour_of_the_card(screen, database) -> None:
+    card = cards.Card(screen, "Person")
+    card.pack()
+    form = dbfields.DbForm(card.body, open_people(screen, database))
+    form.pack()
+    screen.update()
+    labels = [child for child in form.winfo_children() if child.winfo_class() == "TLabel"]
+    assert labels and form.cget("style") == "Surface.TFrame" and {str(label.cget("style")) for label in labels} == {"Surface.TLabel"}
+    assert dbfields.DbForm(screen, open_people(screen, database)).cget("style") == "", "in a window it keeps the colour of the window"
