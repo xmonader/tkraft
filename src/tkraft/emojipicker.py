@@ -7,14 +7,16 @@
 list to have it next time. The names, which the search looks in, are those of ``unicodedata``. Emoji made of several
 code points (flags, skin tones, families) are not offered: Tk draws their parts one by one.
 
-Colour emoji fonts and Tk 8.6 on X11 are a bad pair: drawing from such a font can end the program with an X error,
-which Python cannot catch. So on X11, when a colour emoji font is installed, each sign is first looked up: if Tk would
-take it from that font it is not drawn and cannot be picked. An empty box stands for it. Where Tk has a monochrome
-font for the sign, it is drawn with that.
+Before version 2.3.5 the X11 library that Tk draws text with, libXft, could end the program with an X error when it drew
+from a colour emoji font, which Python cannot catch. So on X11 with such a font and a libXft that is older than 2.3.6 or
+whose version is not known, each sign is first looked up: if Tk would take it from that font it is not drawn and cannot
+be picked. An empty box stands for it. Where Tk has a monochrome font for the sign, it is drawn with that.
 """
 
 from __future__ import annotations
 
+import ctypes
+import os
 import tkinter as tk
 import unicodedata
 from collections.abc import Callable, Iterable
@@ -89,6 +91,9 @@ def find(text: str) -> list[str]:
     return starts + inside
 
 
+SAFE_XFT = 20306  # libXft 2.3.6
+
+
 def family_of(widget: tk.Misc, font: str, sign: str) -> str:
     """The family Tk takes ``sign`` from. Looking it up draws nothing."""
     return str(widget.tk.call("font", "actual", font, "-displayof", widget._w, "-family", "--", sign))  # type: ignore[attr-defined]
@@ -99,6 +104,14 @@ def _colour_family(family: str) -> bool:
     return any(word in name for word in ("color", "colour", "joypixels", "twemoji", "emojione"))
 
 
+def xft_version() -> int:
+    """The version of the libXft that this process has loaded, 20306 for 2.3.6; 0 when that is not known."""
+    try:
+        return int(ctypes.CDLL("libXft.so.2", mode=os.RTLD_NOLOAD).XftGetVersion())  # never load another copy than Tk's
+    except (AttributeError, OSError):  # no such flag on this system, or Tk has the library built in
+        return 0
+
+
 def drawable(widget: tk.Misc, font: str, sign: str) -> bool:
     """Whether ``sign`` can be drawn without risk (see the module text). Remembered for the application."""
     root = widget._root()
@@ -106,7 +119,7 @@ def drawable(widget: tk.Misc, font: str, sign: str) -> bool:
     if sign not in known:
         risky = root.__dict__.get("_tkraft_colour_fonts")
         if risky is None:
-            risky = root.__dict__["_tkraft_colour_fonts"] = str(root.tk.call("tk", "windowingsystem")) == "x11" and any(
+            risky = root.__dict__["_tkraft_colour_fonts"] = str(root.tk.call("tk", "windowingsystem")) == "x11" and xft_version() < SAFE_XFT and any(
                 _colour_family(str(family)) for family in root.tk.splitlist(root.tk.call("font", "families")))
         if not risky:
             return True

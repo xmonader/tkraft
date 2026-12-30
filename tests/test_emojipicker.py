@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from tkraft import emojipicker, theme
+from tkraft import emojipicker, look, theme
 from tkraft.emojipicker import EmojiPicker, catalogue, find, name_of
 
 ROCKET, DOG, PIZZA = "\U0001F680", "\U0001F415", "\U0001F355"
@@ -146,6 +146,16 @@ def test_a_sign_from_a_colour_font_is_not_drawn_and_not_picked(tk_root: tk.Tk, m
     key(picker.signs, "<Left>")
     key(picker.signs, "<Right>")
     assert "no safe font" in picker.status.cget("text")
+
+
+@pytest.mark.parametrize("version, looked_up", [(0, True), (20304, True), (20306, False)])
+def test_signs_are_looked_up_only_for_a_libxft_that_may_crash(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch, version: int, looked_up: bool) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr(emojipicker, "xft_version", lambda: version)
+    monkeypatch.setattr(emojipicker, "_colour_family", lambda _family: True)  # every font is a colour font
+    monkeypatch.setattr(emojipicker, "family_of", lambda _widget, _font, sign: asked.append(sign) or "Noto Color Emoji")
+    font = str(look.font(tk_root))
+    assert emojipicker.drawable(tk_root, font, ROCKET) is not looked_up and bool(asked) is looked_up
 
 
 def test_without_a_colour_font_nothing_is_looked_up(tk_root: tk.Tk, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -6,7 +6,7 @@ Typing in the search box looks through the Unicode names of all categories, such
 
 The picker does not save the recent ones. Keep `recent` with the settings of the program and give it back the next time. Entries that are not in the catalogue, from an older version or a damaged file, are dropped.
 
-How the signs look is up to the fonts of the computer. On Linux, Tk 8.6 draws them in one colour, and drawing from a colour emoji font can end a program with an X error that Python cannot catch. So when such a font is installed, the picker asks Tk which font it would use for each sign before drawing it, and leaves a dashed box, which cannot be picked, for a sign that would come from the colour font. That lookup takes a moment the first time a page of signs is shown. It protects the panel only: a program that shows an emoji it got from somewhere else is not covered.
+How the signs look is up to the fonts of the computer. On Linux, a libXft (the library Tk draws text with) from before version 2.3.5 can end a program with an X error that Python cannot catch when it draws from a colour emoji font. So when such a font is installed and libXft is older than 2.3.6 or its version is not known, the picker asks Tk which font it would use for each sign before drawing it, and leaves a dashed box, which cannot be picked, for a sign that would come from the colour font. That lookup takes a moment the first time a page of signs is shown. It protects the panel only: a program that shows an emoji it got from somewhere else is not covered.
 
 Flags, skin tones and joined signs such as families are not offered, because Tk would show their parts one by one.
 """
