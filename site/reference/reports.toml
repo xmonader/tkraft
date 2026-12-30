@@ -1,0 +1,94 @@
+[Report]
+parts = ["reports.Field", "reports.Group"]
+guide = """
+Use a report for rows that belong on paper with headings and sums, such as a sales list by region, a stock count or a statement. For a single table without bands, `print_layout.Document.from_model` is enough.
+
+A report is a description. `document(data)` fills it with rows and returns a `print_layout.Document`, so `printing.PrintPreview`, `printing.PrintDialog`, `printing.print_document` and `save` work as for any document, and page setup lays the bands out again. The data is read when `document` is called.
+
+The bands are the title and `report_header`, then for each group a header, its rows and a footer, then the totals of all rows and `report_footer`. Column headings are repeated on every page. The page header and footer are those of the document (`header` and `footer`), and `page_totals` adds the sums of the rows on each page above the footer.
+
+Rows of one group are brought together: groups come in the order in which their first row appears, and rows keep their order inside a group. A group header stays with its first row and a footer with its last one. A row is cut over pages only when it is taller than a page, and counts for the page where it starts.
+
+A total is `sum`, `count`, `avg`, `min` or `max`. Blank values are left out, text is not added, and `Decimal` values are added without loss. When a field has several functions, each function gets a line of its own.
+"""
+sample = """
+from decimal import Decimal
+from tkraft import printing
+from tkraft.reports import Field, Group, Report
+
+sales = [
+    {"region": "North", "shop": "Leeds", "quantity": 4, "price": Decimal("12.50")},
+    {"region": "South", "shop": "Bath", "quantity": 2, "price": Decimal("8.00")},
+    {"region": "North", "shop": "York", "quantity": 7, "price": Decimal("3.20")},
+]
+report = Report(
+    ["shop", Field("quantity", "Quantity"), Field("price", "Price", format=",.2f"),
+     Field("amount", "Amount", formula="quantity * price", format=",.2f")],
+    groups=[Group("region", header="{value}", footer="Total for {value}")],
+    totals={"amount": "sum"}, page_totals={"amount": "sum"}, title="Sales", paper="A5")
+
+printing.PrintPreview(root, report.document(sales))
+"""
+
+[Report.options]
+fields = "The columns: keys of the data, `Field` objects or dictionaries of their values. None takes the columns of the data."
+groups = "The groups, outermost first: keys, `Group` objects or dictionaries of their values."
+totals = "Field keys mapped to `sum`, `count`, `avg`, `min` or `max`, or to several of them. Shown after all rows, and after each group that has no totals of its own."
+page_totals = "The same for the rows of each page, shown above the page footer."
+title = "The title of the document, printed once at the start."
+report_header = "Text under the title. `{count}` is the number of rows."
+report_footer = "Text after the totals of all rows. `{count}` is the number of rows."
+total_label = "The words beside the totals of all rows."
+page_total_label = "The words beside the totals of a page."
+empty = "What is printed when there are no rows."
+page = "Options of `print_layout.Document`: `paper`, `landscape`, `margins`, `family`, `size`, `header`, `footer`, `author` and `date`."
+
+[Report.members]
+document = "Returns a `print_layout.Document` of the report filled with `data`: a `model.Model`, a list of dictionaries, objects or tuples, or None. Data that does not fit the description raises ValueError."
+
+[Field]
+about = "A column of a `Report`."
+guide = """
+A field names a value of each row and says how it is printed. A field can be calculated with `formula` or add up another field with `running`.
+"""
+sample = """
+from tkraft.reports import Field
+
+amount = Field("amount", "Amount", formula="quantity * price", format=",.2f")
+so_far = Field("so_far", "So far", running="amount", format=",.2f")
+"""
+
+[Field.options]
+key = "The name of the value in a row, or a new name for a calculated or running field."
+title = "The column heading. Empty takes the heading of the model, or the key."
+format = "A Python format such as `,.2f`, a `{}` template, a date pattern, or a function, as in `model.Column`."
+align = "`left`, `center` or `right`. Empty puts numbers at the right."
+width = "The width in points. 0 gives the column what its text needs."
+formula = "An expression over other keys, such as `quantity * price`, or a function of the row. An expression over a blank value is blank; an error raises ValueError."
+running = "The key of a field whose values are added up row by row."
+reset = "The key of a group: the running sum starts again with each of its groups."
+hidden = "Read the value without printing it, for grouping, formulas or rows that are tuples."
+
+[Field.members]
+of = "A Field from a Field, a key or a dictionary."
+
+[Group]
+about = "A level of grouping of a `Report`."
+guide = """
+Rows with the same value of `by` stand together between a header and a footer.
+"""
+sample = """
+from tkraft.reports import Group
+
+region = Group("region", header="{value} ({count} rows)", page_break=True)
+"""
+
+[Group.options]
+by = "The key the rows are grouped by. It need not be a printed field."
+header = "Text in which `{value}`, `{count}` and field keys (their value in the first row) are filled in, or a function of the rows. Empty leaves the header out."
+footer = "The same for the line with the totals. None says Total and the value when there are totals."
+totals = "The totals of this group. None takes those of the report, and `{}` has none."
+page_break = "Start each group but the first on a new page."
+
+[Group.members]
+of = "A Group from a Group, a key or a dictionary."
