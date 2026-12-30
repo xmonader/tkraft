@@ -1,0 +1,80 @@
+[PreferencesDialog]
+parts = ["preferences.Category", "preferences.Setting"]
+guide = """
+Use a preferences dialog for the settings a person changes now and then. For values that belong to the thing being worked on, put fields beside it, or use `propgrid.PropertyGrid` for many of them.
+
+The values are kept by a `settings.Settings`, so each setting names one of its keys, and the file, the types and the defaults are its own. Listen to `changed` of the settings to apply a value in the program.
+
+With `instant` the window has a Close button and a change is stored as soon as it is made; a text or a number is stored when the field is left, when Enter is pressed and when the window is closed. Without it the window has OK, Cancel and Apply. A value that the type, the range or `check` refuses is said under its row and is not stored, and OK goes to that row.
+
+The search box looks in titles, descriptions, keywords, choices, headings and category names. Down moves from it to the results, Enter goes to the first one, and Escape empties it and then closes the window. Restore defaults acts on the page that is shown.
+"""
+sample = """
+from tkraft import settings
+from tkraft.preferences import Category, PreferencesDialog, Setting
+
+store = settings.Settings(root, app_name="Notes", keys=[
+    {"name": "autosave", "type": "bool", "default": True},
+    {"name": "text_size", "type": "int", "default": 12},
+    {"name": "theme", "type": "text", "default": "light"},
+])
+PreferencesDialog(root, store, [
+    Category("Editor", [
+        Setting("autosave", "Save by itself", description="A moment after you stop typing."),
+        Setting("text_size", "Text size", minimum=6, maximum=40),
+    ], icon="edit"),
+    Category("Appearance", [Setting("theme", "Theme", choices=[("light", "Light"), ("dark", "Dark")])]),
+]).show()
+"""
+
+[PreferencesDialog.options]
+store = "The `settings.Settings` that holds the values."
+categories = "The pages, as `Category` objects, in the order they are listed."
+title = "The title of the window."
+instant = "True stores each change at once. False gives OK, Cancel and Apply."
+
+[PreferencesDialog.members]
+is_open = "Whether the window is open."
+
+[Category]
+about = "A page of a `PreferencesDialog`."
+guide = """
+A category is one entry of the list at the side. A plain text between its settings is a heading on the page.
+"""
+sample = """
+from tkraft.preferences import Category, Setting
+
+editor = Category("Editor", ["Saving", Setting("autosave", "Save by itself")], icon="edit")
+"""
+
+[Category.options]
+title = "The name in the list and at the top of the page."
+settings = "`Setting` objects, with texts between them as headings."
+icon = "The name of an icon beside the title in the list."
+
+[Setting]
+about = "A row of a `PreferencesDialog`."
+guide = """
+A setting names a key of the settings and says how it is edited. The kind follows from the type of the key and need only be given for a colour, a font or a shortcut.
+"""
+sample = """
+from tkraft.preferences import Setting
+
+accent = Setting("accent", "Accent colour", kind="colour", description="For buttons and the selection.")
+"""
+
+[Setting.options]
+key = "A key of the settings."
+title = "The words of the row."
+kind = "`switch`, `choice`, `text`, `number`, `colour`, `font`, `shortcut` or `custom`. Empty takes it from the type of the key."
+description = "A quieter line under the title."
+choices = "Values, or pairs of a value and the words for it, shown in a list."
+minimum = "The smallest number allowed."
+maximum = "The largest number allowed."
+check = "A function `check(value)` that returns a message for a value that is not allowed, or an empty text."
+widget = "A function `widget(master)` that makes a control of your own, with a `value` and `watch(callback)`."
+keywords = "More words that the search finds the row by."
+decimals = "The places a number of type float shows and takes."
+
+[Setting.members]
+pairs = "The choices as pairs of a value and its words."
