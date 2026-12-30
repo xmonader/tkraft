@@ -190,7 +190,7 @@ class Plane:
             if not log or low > 0:
                 found.append((low, high))
         low, high = (min(low for low, _high in found), max(high for _low, high in found)) if found else (1.0, 10.0) if log else (0.0, 1.0)
-        zero = settings.zero if settings.zero is not None else not all(track.mark in ("candle", "point") for track in tracks) and chart.kind != "scatter"
+        zero = settings.zero if settings.zero is not None else not all(track.mark in ("candle", "point", "box") for track in tracks) and chart.kind != "scatter"
         if zero and not log:
             low, high = min(0.0, low), max(0.0, high)
         view = chart.view_y if axis == "left" else None
@@ -343,7 +343,7 @@ class Plane:
         start = side.low if side.log or side.low > 0 else min(side.high, 0.0)
         zero = round(self.across(start))
         axis = Rule(zero, top, zero, base, sheet.axis, tag="axis") if self.flip else Rule(left, zero, right, zero, sheet.axis, tag="axis")
-        bare = self.chart.kind == "candlestick" or (self.chart.kind == "scatter" and side.low < 0 < side.high)
+        bare = self.chart.kind in ("candlestick", "boxplot") or (self.chart.kind == "scatter" and side.low < 0 < side.high)
         if bare:
             axis = Rule(left, base, right, base, sheet.axis, tag="axis")
         self._areas(by_mark["area"])

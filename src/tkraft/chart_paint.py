@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import tkinter as tk
+from bisect import bisect_right
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -53,9 +54,12 @@ def wheel_png(size: int, hole: float, wedges: Sequence[tuple[float, float, tuple
     middle, radius, turn = size / 2, size / 2 - 0.5, 2 * math.pi
     rays: list[Point] = [] if len(wedges) < 2 else [(math.sin(first), -math.cos(first)) for first, _last, _colour in wedges]
 
+    starts = [first for first, _last, _colour in wedges]  # in rising order, so that a ring of a thousand wedges is as quick
+
     def shade(x: float, y: float) -> tuple[int, int, int]:
         angle = math.atan2(x, -y) % turn
-        return next((colour for first, last, colour in wedges if first <= angle <= last), wedges[-1][2])
+        first, last, colour = wedges[max(0, bisect_right(starts, angle) - 1)]
+        return colour if first <= angle <= last else wedges[-1][2]
 
     def at(x: float, y: float, close: Sequence[Point] = (), colour: tuple[int, int, int] | None = None) -> bytes:
         away = math.hypot(x, y)
@@ -226,6 +230,10 @@ class Painter:
         self._pictures: dict[str, dict[Any, tk.PhotoImage]] = {}  # Tk blanks an image nobody holds
         self._before: dict[Any, tk.PhotoImage] = {}
         self._layer = ""
+
+    def forget(self) -> None:
+        """What was drawn is gone from the canvas: the next ``show`` draws every layer, with the pictures it still holds."""
+        self._shown.clear()
 
     def show(self, layers: dict[str, list[Any]], quick: bool) -> None:
         self.redrawn = []

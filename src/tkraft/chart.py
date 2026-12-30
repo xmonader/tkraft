@@ -19,15 +19,28 @@ The kinds, and what they take:
 ``scatter``                             numbers or times as labels, or ``Series(values, x=..., sizes=...)`` for each series
 ``candlestick``                         ``(open, high, low, close)`` as each value
 ``histogram``                           raw numbers in each series, no labels (None); ``bins`` is a count or a list of limits
+``boxplot``                             raw numbers in each series, no labels (None); a box for each series from the lower to
+                                        the upper quartile with a line at the median. Quartiles are interpolated linearly
+                                        between the two nearest values (``statistics.quantiles(method="inclusive")``).
+                                        Whiskers end at the farthest value within 1.5 times the interquartile range of the box,
+                                        and values beyond them are drawn as points. ``on_click`` gets the position and value of
+                                        an outlier, and -1 and the median for a box. A logarithmic axis summarises the values
+                                        above zero
 ``heatmap``                             a row of cells for each series, coloured by value
 ``radar``                               three labels or more, a closed line for each series
 ``pie``, ``donut``                      the values of the first series, a wedge for each label
+``funnel``                              the values of the first series, a centred bar for each label from the top down, as wide
+                                        as the value; values below zero are left out and counted
+``waterfall``                           the changes in the first series, each bar starting where the one before ended; an
+                                        increase is solid and a decrease hollow. The value ``"total"`` draws the sum so far from
+                                        zero, and ``("total", 500)`` a total at that level, such as an opening balance. After
+                                        ``append`` with ``keep`` the sum starts at the oldest value that is kept
 
 A series is a list of values, or a ``Series`` with options of its own. The chart redraws when it is resized, when its data
 or model changes and when the theme goes light or dark. While that happens many times a second it is drawn the quick
 way, and smoothly once it stops. The area under the line of a single series is shaded; ``area=True`` does it for several,
 ``area=False`` for none. A value that is empty or not a number leaves a gap (line) or is left out. Those that are not numbers are
-counted in ``chart.skipped``, empty ones are not; what a pie or a logarithmic axis cannot show is counted too.
+counted in ``chart.skipped``, empty ones are not; what a pie, a funnel or a logarithmic axis cannot show is counted too.
 
 Hover the chart for its values. ``zoom=True`` lets the reader zoom and pan with the mouse and the keyboard, and
 ``overview=True`` adds a strip below with all of the data; ``chart_input`` lists the gestures and keys.
@@ -47,24 +60,27 @@ from typing import Any
 
 from . import chart_svg as chart_svg
 from . import look as look
-from .chart_data import Series, Track, bin_edges, check_bins, count_in_bins, stack
+from .chart_data import Series, Summary, Track, bin_edges, check_bins, count_in_bins, stack, summarize
 from .chart_input import ChartInput
+from .chart_kinds import STEPS, BoxPlot, Funnel, Waterfall, add_up, is_total, step_look
 from .chart_paint import Painter, area_png, wheel_png
 from .chart_plot import Heat, Plane
 from .chart_round import Pie, Radar
 from .chart_scale import Axis, from_seconds, nice_ticks, seconds_in, shown, tick_labels, time_text, to_seconds
 from .chart_scene import Block, Disc, Sheet, Text
 
-KINDS = ("line", "bar", "stacked", "stacked100", "hbar", "area", "scatter", "combo", "candlestick", "histogram", "radar", "heatmap", "pie", "donut")
+KINDS = ("line", "bar", "stacked", "stacked100", "hbar", "area", "scatter", "combo", "candlestick", "histogram", "radar", "heatmap", "pie", "donut", "funnel", "waterfall", "boxplot")
+RAW = ("histogram", "boxplot")  # kinds that take raw numbers in each series, without labels
 ROUND = ("pie", "donut")
+BY_LABEL = (*ROUND, "funnel")  # one series, and a legend entry for each label
 SCALES = ("category", "number", "time")
 STACKABLE = ("bar", "hbar", "area", "combo", "stacked", "stacked100")
 TWO_SIDED = ("line", "bar", "stacked", "stacked100", "area", "combo", "candlestick")  # kinds that can have a second value axis
 MIXED = {"line": ("line", "bar", "area", "point"), "bar": ("line", "bar", "area", "point"), "combo": ("line", "bar", "area", "point"),
          "stacked": ("line", "bar", "point"), "stacked100": ("line", "bar", "point"), "area": ("line", "area", "point"), "scatter": ("line", "point"),
          "candlestick": ("line",)}
-DEFAULT_MARK = {"line": "line", "area": "area", "scatter": "point", "candlestick": "candle", "radar": "line", "heatmap": "cell"}
-NO_LOG = ("stacked", "stacked100", "radar", "heatmap", "pie", "donut")
+DEFAULT_MARK = {"line": "line", "area": "area", "scatter": "point", "candlestick": "candle", "radar": "line", "heatmap": "cell", "boxplot": "box"}
+NO_LOG = ("stacked", "stacked100", "radar", "heatmap", "pie", "donut", "funnel", "waterfall")
 SETTLE = 160  # milliseconds without a new size or new data before the smooth drawing
 KEEP: Any = object()  # the default of ``set_axis``: leave the setting as it is
 # Categorical colours, the same hues for a light and for a dark background, each with a contrast of 3 to 1 or more against
@@ -117,7 +133,7 @@ class Chart(ChartInput):
             raise ValueError(f"stacked is for bars and areas, not for the kind {kind!r}")
         if x_scale is not None and x_scale not in SCALES:
             raise ValueError(f"x_scale must be one of {', '.join(SCALES)}, not {x_scale!r}")
-        if overview and kind in (*ROUND, "radar", "hbar", "heatmap"):
+        if overview and kind in (*BY_LABEL, "radar", "hbar", "heatmap", "waterfall", "boxplot"):
             raise ValueError(f"overview needs values along the bottom, which the kind {kind!r} does not have")
         check_bins(bins)
         self.title, self.x_label, self.y_label, self.y2_label = title, x_label, y_label, y2_label
@@ -135,6 +151,7 @@ class Chart(ChartInput):
         self.count = 0
         self.tracks: list[Track] = []  # the series that are shown, as they are drawn
         self.edges: list[float] | None = None  # the limits of the bins of a histogram
+        self.summaries: dict[str, Summary] = {}  # what a box plot shows of each series
         self.spacing = 1.0  # the smallest distance between two positions
         self._labels: list[Any] | None = []
         self._given: list[Any] | None = []  # the same labels, also while a histogram has no use for them
@@ -209,7 +226,7 @@ class Chart(ChartInput):
         if self.scale == "time":  # a limit without a time zone is in that of the data
             for name, value in self._limits.items():
                 setattr(self.axes["x"], name, seconds_in(value, self.zone))
-        names = set(map(str, self._labels or ())) if self.kind in ROUND else set(self.series)
+        names = set(map(str, self._labels or ())) if self.kind in BY_LABEL else set(self.series)
         self.hidden &= names
         self._data_changed()
 
@@ -231,7 +248,7 @@ class Chart(ChartInput):
             raise ValueError("y needs at least one column")
         if self.kind == "candlestick" and len(columns) != 4:
             raise ValueError(f"y of a candlestick must be the columns open, high, low and close, not {columns!r}")
-        if x is None and self.kind != "histogram":
+        if x is None and self.kind not in RAW:
             raise ValueError(f"x must name a column for the kind {self.kind!r}")
         chosen = {name: dict(each) for name, each in (options or {}).items()}
         unknown = [name for name in chosen if name not in columns]
@@ -282,7 +299,7 @@ class Chart(ChartInput):
         if self._full is None:
             self.full_range()
         before, tail = self._full or (0.0, 1.0), self.view
-        added = _Reader(self, None if self.kind == "histogram" else [label], {
+        added = _Reader(self, None if self.kind in RAW else [label], {
             name: replace(spec, values=[given.get(name)], x=None, sizes=None) for name, spec in self._specs.items()}, self.scale)
         if self.scale != "category" and self.kind != "histogram":
             if not added.count:
@@ -316,7 +333,7 @@ class Chart(ChartInput):
             return given
         if not names:
             raise ValueError("values must be a dict of names to values while the chart has no series")
-        if len(names) == 1 and (not isinstance(values, (list, tuple)) or (self.kind == "candlestick" and len(values) == 4)):
+        if len(names) == 1 and (not isinstance(values, (list, tuple)) or (self.kind == "candlestick" and len(values) == 4) or (self.kind == "waterfall" and is_total(values))):
             return {names[0]: values}
         if not isinstance(values, (list, tuple)) or len(values) != len(names):
             raise ValueError(f"values must hold one value for each of the {len(names)} series, not {values!r}")
@@ -456,10 +473,17 @@ class Chart(ChartInput):
         if not self._stale:
             return
         self._stale, self._full = False, None
-        self.tracks = list(self._all) if self.kind in ROUND else [track for track in self._all if track.name not in self.hidden]
+        self.tracks = list(self._all) if self.kind in BY_LABEL else [track for track in self._all if track.name not in self.hidden]
         self.edges, self.spacing = None, 1.0
         if self.kind == "histogram":
             self._derive_bins()
+            return
+        if self.kind == "waterfall":
+            self.tracks = [add_up(track) for track in self._all[:1] if track.name not in self.hidden]
+            return
+        if self.kind == "boxplot":
+            found = {track.name: summarize(track.values, self.axes["y"].log) for track in self.tracks}
+            self.summaries = {name: summary for name, summary in found.items() if summary is not None}
             return
         piled = self.stacked if self.stacked is not None else self.kind in ("stacked", "stacked100", "area")
         for mark in ("bar", "area"):
@@ -492,6 +516,8 @@ class Chart(ChartInput):
         return self._full
 
     def _find_range(self) -> tuple[float, float]:
+        if self.kind == "boxplot":
+            return -0.5, max(1, len(self.tracks)) - 0.5  # one place for each box
         if self.edges is not None:
             low, high = self.edges[0], self.edges[-1]
         elif self.scale == "category" or self.kind == "histogram":
@@ -515,7 +541,7 @@ class Chart(ChartInput):
 
     def set_visible(self, name: str, visible: bool = True) -> None:
         """Hide or show a series, or a label of a pie, as a click on its legend entry does."""
-        names = [str(label) for label in self._labels or ()] if self.kind in ROUND else list(self.series)
+        names = [str(label) for label in self._labels or ()] if self.kind in BY_LABEL else list(self.series)
         if name not in names:
             raise ValueError(f"name must be one of {', '.join(names) or 'the series, and there are none'}, not {name!r}")
         if visible == (name not in self.hidden):
@@ -570,7 +596,7 @@ class Chart(ChartInput):
                     self._limits[name] = value
         if label is not KEEP:
             setattr(self, {"x": "x_label", "y": "y_label", "y2": "y2_label"}[axis], label)
-        self._full = None
+        self._full, self._stale = None, True
         self.skipped += self._under_zero(new, axis) - self._under_zero(old, axis)
         self._soon()
 
@@ -691,7 +717,7 @@ class Chart(ChartInput):
     def zoom_to(self, start: Any, end: Any, y: tuple[float, float] | None = None) -> None:
         """Show the part from ``start`` to ``end``: the numbers of the first and last label, two numbers, or two dates. ``y``
         fixes the range of the values too; without it they fill the height."""
-        if self.kind in ROUND or self.kind == "radar":
+        if self.kind in (*BY_LABEL, "radar", "boxplot"):
             raise ValueError(f"the kind {self.kind!r} has no axis to zoom along")
         low, high = self._end("start", start, "x"), self._end("end", end, "x")
         if low > high:
@@ -801,10 +827,16 @@ class Chart(ChartInput):
     def show_sample(self) -> None:
         """Fill the chart with made-up numbers (the designer uses it so an empty chart still looks like one)."""
         letters, one, two = ["A", "B", "C", "D", "E"], [3, 5, 4, 7, 6], [2, 3, 6, 4, 8]
-        if self.kind in ROUND:
+        if self.kind == "waterfall":
+            self.set_data(["Sales", "Returns", "Fees", "Net", "Grants"], {"Cash": [120, -30, -25, "total", 40]})
+        elif self.kind == "funnel":
+            self.set_data(["Visits", "Carts", "Orders", "Paid"], {"Shop": [1000, 620, 310, 240]})
+        elif self.kind in ROUND:
             self.set_data(letters, {"Share": [30, 25, 20, 15, 10]})
         elif self.kind == "candlestick":
             self.set_data(letters, {"Price": [(3, 6, 2, 5), (5, 7, 4, 6), (6, 6.5, 3, 4), (4, 8, 4, 7), (7, 7.5, 5, 6)]})
+        elif self.kind == "boxplot":
+            self.set_data(None, {"Mon": [12, 14, 15, 17, 18, 21, 22, 24, 41], "Tue": [9, 11, 16, 19, 23, 27, 30, 33], "Wed": [2, 18, 20, 21, 22, 23, 25, 29]})
         elif self.kind == "histogram":
             self.set_data(None, {"One": [value + step / 4 for value in (1, 2, 2, 3, 3, 3, 4, 4, 5) for step in range(3)]})
         else:
@@ -885,7 +917,7 @@ class Chart(ChartInput):
         self._derive()
         bottom: float = height - pad
         names = self._legend_names()
-        if self.legend and len(names) > (0 if self.kind in ROUND else 1):
+        if self.legend and len(names) > (0 if self.kind in (*BY_LABEL, "waterfall") else 1):
             bottom = self._draw_legend(sheet, names, width, bottom, (height - top) * 0.4) - pad
         if self.skipped:
             text = sheet.fit(f"{self.skipped} value(s) skipped", width - 2 * pad, 0.8)
@@ -894,7 +926,7 @@ class Chart(ChartInput):
         if problem:
             sheet.add("frame", Text(width / 2, (top + bottom) / 2, sheet.fit(problem, width - 2 * pad), sheet.muted))
             return sheet, None
-        kind = Pie if self.kind in ROUND else Radar if self.kind == "radar" else Heat if self.kind == "heatmap" else Plane
+        kind = Funnel if self.kind == "funnel" else Pie if self.kind in ROUND else Radar if self.kind == "radar" else Heat if self.kind == "heatmap" else Waterfall if self.kind == "waterfall" else BoxPlot if self.kind == "boxplot" else Plane
         tall = sheet.px(36) if self.overview and kind is Plane and self.kind != "hbar" else 0
         plot = kind(self, sheet, (pad, top, width - pad, bottom - (tall + pad if tall else 0)))
         if not plot.fits:
@@ -907,19 +939,24 @@ class Chart(ChartInput):
         """Why there is nothing to draw, or an empty text."""
         if not self._all or not any(value is not None for track in self._all for value in track.values):
             return "No data"
-        if self.kind in ROUND:
+        if self.kind in BY_LABEL:
             values = self._all[0].values
             if not any((value or 0) > 0 for value in values):
                 return "No data"
             return "" if any((value or 0) > 0 and self.label_at(index) not in self.hidden for index, value in enumerate(values)) else "Everything is hidden"
-        return "" if any(track.name not in self.hidden for track in self._all) else "Everything is hidden"
+        shown = self._all[:1] if self.kind == "waterfall" else self._all
+        return "" if any(track.name not in self.hidden for track in shown) else "Everything is hidden"
 
     def _legend_names(self) -> list[tuple[str, str, int, str]]:
         """The name, text, place and own colour of each legend entry. Rows of a heat map have their names beside them."""
-        if self.kind in ROUND:
+        if self.kind in BY_LABEL:
             return [(self.label_at(index), self.label_at(index), index, "") for index in range(self.count)]
         if self.kind == "heatmap":
             return []
+        if self.kind == "waterfall":  # what the looks of the bars mean
+            found = {"Total" if isinstance(value, tuple) else "Decrease" if value < 0 else "Increase"
+                     for value in self._all[0].values if value is not None}
+            return [(step, step, number, "") for number, step in enumerate(STEPS) if step in found]
         return [(track.name, f"{track.name} (right)" if track.axis == "right" else track.name, track.number, track.colour) for track in self._all]
 
     def _draw_legend(self, sheet: Sheet, names: list[tuple[str, str, int, str]], width: int, bottom: float, most: float) -> float:
@@ -954,6 +991,13 @@ class Chart(ChartInput):
                 colour, off = sheet.shade(place, own), name in self.hidden
                 faded = sheet.colours["text_disabled"]
                 mark: Any = Disc(x + swatch / 2, centre, swatch, sheet.back if off else colour, faded if off else "", sheet.px(3) / 2, tag="swatch")
+                if self.kind == "waterfall":  # a small bar of each look, which cannot be clicked
+                    fill, border = step_look(sheet, name)
+                    top = round(centre - swatch / 2)
+                    mark = Block(round(x), top, round(x) + round(swatch), top + round(swatch), fill, "all", 2, border, "swatch", 2)
+                    sheet.add("legend", mark, Text(x + swatch + beside, centre, text, sheet.muted, "w", tag="entry"))
+                    x += size
+                    continue
                 if sheet.classic:  # a small square with a line around it
                     top = round(centre - swatch / 2)
                     mark = Block(round(x), top, round(x) + round(swatch), top + round(swatch), sheet.back if off else colour,
@@ -1016,7 +1060,7 @@ class _Reader:
         self.specs: dict[str, Series] = {}
         self.tracks: list[Track] = []
         given = {str(name): value if isinstance(value, Series) else Series(value) for name, value in series.items()}
-        if self.kind == "histogram":
+        if self.kind in RAW:
             labels = None
         elif labels is None and given and not all(spec.x is not None for spec in given.values()):
             raise ValueError(f"labels are needed for the kind {self.kind!r} unless every series has its own x")
@@ -1027,7 +1071,8 @@ class _Reader:
         marks = self._marks(given)
         for number, (name, spec) in enumerate(given.items()):
             self._check(name, spec, marks[name], labels)
-            values = [self._candle(value) for value in spec.values] if marks[name] == "candle" else [self._number(value) for value in spec.values]
+            read = self._candle if marks[name] == "candle" else self._change if self.kind == "waterfall" else self._number
+            values = [read(value) for value in spec.values]
             sizes = None if spec.sizes is None else [self._size(size) for size in spec.sizes]
             own = spec.x is not None
             xs, places = self._places(list(spec.x)) if spec.x is not None else (range(len(values)) if labels is None else shared, order)
@@ -1048,7 +1093,7 @@ class _Reader:
     def _scale(self, labels: list[Any] | None, given: dict[str, Series]) -> str:
         if self.kind == "histogram":
             return "number"
-        if self.kind in ("heatmap", "radar", "hbar", *ROUND):
+        if self.kind in ("heatmap", "radar", "hbar", "waterfall", "boxplot", *BY_LABEL):
             if self.chart.x_scale not in (None, "category"):
                 raise ValueError(f"x_scale {self.chart.x_scale!r} cannot be used with the kind {self.kind!r}")
             return "category"
@@ -1122,6 +1167,15 @@ class _Reader:
             return None
         return 0.0 if abs(number) < 1e-150 else number
 
+    def _change(self, value: Any) -> float | tuple[str, float | None] | None:
+        """A step of a waterfall: a number, ``"total"`` or ``("total", level)``."""
+        if is_total(value):
+            if isinstance(value, str):
+                return "total", None
+            level = self._number(value[1])
+            return None if level is None and value[1] not in (None, "") else ("total", level)
+        return self._number(value)
+
     def _size(self, value: Any) -> float | None:
         size = self._number(value)
         return None if size is None else max(0.0, size)
@@ -1142,7 +1196,7 @@ class _Reader:
 
     def _count_unshown(self) -> None:
         """What a pie or a logarithmic axis has no place for."""
-        if self.kind in ROUND and self.tracks:
+        if self.kind in BY_LABEL and self.tracks:
             self.skipped += sum(1 for value in self.tracks[0].values if value is not None and value < 0)
         if self.kind == "histogram":
             return

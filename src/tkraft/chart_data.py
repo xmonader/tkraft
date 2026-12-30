@@ -215,6 +215,47 @@ class Nearest:
         return found
 
 
+# -- box plot -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Summary:
+    """What a box plot shows of one series. ``low`` and ``high`` are the ends of the whiskers, ``outliers`` the
+    ``(index, value)`` pairs beyond them in rising order of the values."""
+
+    low: float
+    q1: float
+    median: float
+    q3: float
+    high: float
+    count: int
+    outliers: tuple[tuple[int, float], ...]
+
+
+def quantile(ordered: Sequence[float], part: float) -> float:
+    """The value below which ``part`` of a rising list lies, interpolated linearly between the two values around the place
+    ``part * (n - 1)``: the method of ``statistics.quantiles(method="inclusive")``."""
+    place = part * (len(ordered) - 1)
+    at = int(place)
+    after = min(at + 1, len(ordered) - 1)
+    return ordered[at] + (ordered[after] - ordered[at]) * (place - at)
+
+
+def summarize(values: Values, positive: bool = False) -> Summary | None:
+    """Quartiles, whiskers and outliers of the numbers in ``values``, or None when there are none. A whisker ends at the
+    farthest value within 1.5 times the interquartile range of the box. With ``positive`` only values above zero count."""
+    found = sorted((value, index) for index, value in enumerate(values) if value is not None and (value > 0 or not positive))
+    if not found:
+        return None
+    ordered = [value for value, _index in found]
+    q1, median, q3 = (quantile(ordered, part) for part in (0.25, 0.5, 0.75))
+    reach = 1.5 * (q3 - q1)
+    first, last = bisect_left(ordered, q1 - reach), bisect_right(ordered, q3 + reach)
+    outliers = tuple((index, value) for value, index in (*found[:first], *found[last:]))
+    # Between values that lie far apart a quartile can be beyond the last value inside: the whisker then has no length.
+    return Summary(min(ordered[first], q1), q1, median, q3, max(ordered[last - 1], q3), len(ordered), outliers)
+
+
 # -- histogram ----------------------------------------------------------------------------
 
 
@@ -258,5 +299,5 @@ def check_bins(bins: Any) -> None:
     raise ValueError(f"bins must be a number from 1 to 10000 or a rising list of limits, not {bins!r}")
 
 
-__all__ = ["AXES", "MARKS", "Nearest", "Series", "Track", "bin_edges", "check_bins", "closest", "columns", "count_in_bins", "extent", "largest",
-           "runs_of", "stack", "thin_runs"]
+__all__ = ["AXES", "MARKS", "Nearest", "Series", "Summary", "Track", "bin_edges", "check_bins", "closest", "columns", "count_in_bins", "extent", "largest",
+           "quantile", "runs_of", "stack", "summarize", "thin_runs"]

@@ -91,7 +91,7 @@ class _Writer:
         paint_ = f'fill="{self.colour(part.fill)}"' if part.fill else 'fill="none"'
         if part.border:
             return (f'<rect x="{x0 + 0.5}" y="{y0 + 0.5}" width="{max(0, wide - 1)}" height="{max(0, high - 1)}" rx="{_n(part.radius)}" {paint_} '
-                    f'stroke="{self.colour(part.border)}"/>')
+                    f'stroke="{self.colour(part.border)}"' + (f' stroke-width="{_n(part.thick)}"' if part.thick != 1 else "") + "/>")
         r = min(part.radius, wide / 2, high / 2)
         if not part.ends or r <= 0:
             return f'<rect x="{x0}" y="{y0}" width="{wide}" height="{high}" {paint_}/>'

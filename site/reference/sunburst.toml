@@ -1,0 +1,53 @@
+[Sunburst]
+guide = """
+Use a `Sunburst` to show how a whole divides into parts and the parts into smaller ones: the files of a folder by size, a budget by department and account. A `TreeMap` of the same items compares sizes better. A sunburst shows the levels better.
+
+The items are those of `TreeMap`: each has a `name` and either a `value` or `children`, and may have a `colour_key`. The inner ring holds the items of the group in view and each ring further out their children. A value of zero is left out, and so is a segment too thin to see.
+
+A click on a group goes into it, and a click on a leaf chooses it. A click on the centre or on the trail above, or Backspace, goes back. With the keys, Left and Right move round a ring, Up goes to the parent and Down to the first child, Enter or Space goes into a group and Escape chooses nothing. The tip of a segment tells its path, value and share of its group.
+
+`value` is the chosen item as a tuple of names from the top, such as `("src", "ctl.py")`, and `zoom` is the group in the centre.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.sunburst import Sunburst
+
+budget = [{"name": "Sales", "children": [{"name": "Travel", "value": 30}, {"name": "Events", "value": 45}]},
+          {"name": "Office", "children": [{"name": "Rent", "value": 90}, {"name": "Power", "value": 20}]},
+          {"name": "Training", "value": 25}]
+
+view = Sunburst(root, budget, title="Budget", format=lambda value: f"{value:g} k")
+view.pack(padx=20, pady=(20, 10))
+chosen = ttk.Label(root, text="Choose a segment")
+chosen.pack(padx=20, pady=(0, 20))
+view.on_change = lambda path: chosen.configure(text=view.describe(path) if path else "Choose a segment")
+"""
+
+[Sunburst.options]
+items = "A list of items as for `TreeMap`: mappings with `name` and `value` or `children`, and maybe `colour_key`, or `treemap.Item` objects."
+title = "The name of the top level, in the trail and in the centre."
+depth = "How many rings are shown, from 1 to 8."
+format = "A function that turns a value into text. None writes a number with thousands separated."
+on_change = "Called with the path of the chosen item when the choice changes."
+on_zoom = "Called with the path of the group in the centre when it changes."
+state = "`normal` or `disabled`. A disabled sunburst is pale and ignores the mouse and the keys."
+options = "Other options of a Tk canvas, such as `width` and `height` in screen pixels."
+
+[Sunburst.members]
+on_change = "Called with the path of the chosen item when the choice changes."
+on_zoom = "Called with the path of the group in the centre when the zoom changes."
+"<<Changed>>" = "Sent when the chosen item changes."
+"<<Zoomed>>" = "Sent when the zoom changes."
+"<<Hover>>" = "Sent when the segment under the pointer changes."
+items = "The items. Setting them keeps the choice and the zoom as far as the new items have them."
+value = "The path of the chosen item, `()` for none. Setting it zooms if the item would not be in the rings."
+zoom = "The path of the group in the centre, `()` for everything."
+zoom_to = "Puts the group at `path` in the centre."
+zoom_out = "Goes one level up and chooses the group that was left."
+depth = "The same as the `depth` option."
+describe = "The path, value and share of an item as one line of text."
+shown_paths = "The paths that have a segment, inner ring first."
+point_of = "The place in the middle of the segment of `path`, or None while it has none."
+path_at = "The path of the segment at `x`, `y` on the widget, or None."
+hovered = "The path of the segment under the pointer, or None."
+status = "A line about the segment under the pointer or the chosen item, for a status bar."

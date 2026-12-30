@@ -1,0 +1,57 @@
+[OrgChart]
+guide = """
+Use an `OrgChart` to show who belongs under whom: the people of a company, the units of an organisation, the parts of an assembly. It lays the cards out by itself. To browse a deep hierarchy as a list, use a tree view instead.
+
+An item is a mapping with a `title` and, when wanted, a `subtitle`, a `picture` (a `PhotoImage` that the program holds), an `id` and `children`. A card without a picture shows initials. The id tells cards apart, and without one it is the title, so two people of the same name need ids. A list of items makes several trees side by side. At most 10,000 items in 100 levels are taken.
+
+A click chooses a card. The button below a card folds the people under it, and then shows how many there are. A drag moves the view, the wheel scrolls, and with Ctrl it zooms at the pointer. A double click or Return calls `on_open`.
+
+With the keys, Up goes to the parent, Down to the first child, Left and Right to the neighbour on the same level. Home goes to the top, Space folds, plus and minus zoom, 0 is the actual size and F fits everything. Ctrl with an arrow moves the view.
+
+`to_svg(path)` writes the whole chart, with what is folded left folded.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.orgchart import OrgChart
+
+company = {"title": "Ada Lovelace", "subtitle": "Director", "children": [
+    {"title": "Grace Hopper", "subtitle": "Engineering", "children": [{"title": "Alan Turing"}, {"title": "Edsger Dijkstra"}]},
+    {"title": "Katherine Johnson", "subtitle": "Science", "children": [{"title": "Dorothy Vaughan", "subtitle": "Computing"}]}]}
+
+view = OrgChart(root, company, width=560, height=280)
+view.pack(fill="both", expand=True, padx=20, pady=(20, 10))
+chosen = ttk.Label(root, text="Choose a card")
+chosen.pack(padx=20, pady=(0, 20))
+view.on_change = lambda identity: chosen.configure(text=view.describe(identity) if identity else "Choose a card")
+"""
+
+[OrgChart.options]
+items = "One item or a list of items: mappings with `title` and maybe `subtitle`, `picture`, `id` and `children`."
+on_change = "Called with the id of the chosen card, or None, when the choice changes."
+on_open = "Called with the id of a card after a double click on it, or Return."
+state = "`normal` or `disabled`. A disabled chart is pale and ignores the mouse and the keys."
+options = "Other options of a Tk canvas, such as `width` and `height` in screen pixels."
+
+[OrgChart.members]
+on_change = "Called with the id of the chosen card, or None, when the choice changes."
+"<<Changed>>" = "Sent when the choice changes."
+"<<Folded>>" = "Sent when cards are folded or unfolded."
+items = "The top cards as `Person` objects. Setting takes items as the option does."
+value = "The id of the chosen card or None. Setting it unfolds the cards above and moves the view to it."
+on_open = "The same as the `on_open` option."
+person = "The `Person` with this id."
+describe = "Title, subtitle and number of people below, as one line."
+layout = "The cards that are shown, placed."
+folded = "The ids of the folded cards."
+fold = "Hides the cards under a card, or shows them with `folded=False`."
+unfold = "Shows the cards under a card."
+expand_all = "Unfolds everything."
+zoom = "The zoom; 1 is the actual size."
+zoom_to = "Sets the zoom and keeps the place at `at`, or the middle, where it is."
+pan = "Moves the view by so many pixels."
+fit = "Shows everything, at most at the actual size."
+see = "Moves the view as little as it takes to show a card."
+box_of = "Where a card is on the widget, or None while it is folded away."
+button_of = "The middle of the fold button of a card, or None."
+card_at = "The id of the card at `x`, `y` on the widget, or None."
+to_svg = "The whole chart as SVG text, written to `path` when one is given."

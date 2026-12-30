@@ -394,7 +394,7 @@ class ChartInput(Control):
             self.reset_zoom()
         elif key in ("Left", "Right", "Up", "Down"):
             ahead = key in ("Right", "Down")
-            flip = self._plot.zoomable and self._plot.flip
+            flip = self._plot.flip
             along = key in (("Up", "Down") if flip else ("Left", "Right"))
             if int(event.state) & CONTROL:
                 return "break" if moves and self.view_y is not None and self.pan(0.0, -0.1 if ahead else 0.1) else None

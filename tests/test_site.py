@@ -185,6 +185,7 @@ INTERNAL = {  # modules with nothing that a program is meant to use by its own n
     "cells": "the panel, hover and cell editor shared by the grid, the trees and the lists",
     "chart_data": "numbers behind Chart, which hands on Series under its own name",
     "chart_input": "mouse and keyboard of Chart, its base class",
+    "chart_kinds": "the funnel, waterfall and box plot kinds of Chart",
     "chart_paint": "draws the parts of a Chart on the canvas",
     "chart_plot": "the chart kinds with axes",
     "chart_round": "the round chart kinds",

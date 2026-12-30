@@ -1,0 +1,46 @@
+[Sankey]
+guide = """
+Use a `Sankey` to show how amounts move from one place to another through stages: energy from its sources to its uses, visitors from page to page, money from income to spending. The thickness of a band is its amount.
+
+Give the links as `(source, target, value)` tuples or mappings with those keys. The nodes are the names in the links. Two links between the same nodes are added up, a link worth zero (or below 1e-150) is left out, and a negative or non-finite value raises `ValueError`. A flow that returns to where it started cannot be drawn and raises `ValueError` that names the circle. At most 5,000 links and 2,000 nodes are taken.
+
+A node stands in the column after the furthest of its sources, and a node with nothing going out stands in the last column. The order in each column is chosen to make bands cross little. The pointer on a node lights up all its flows. A click or the keys choose a node or a link.
+
+With the keys, Up and Down move in a column. Right goes from a node into its first flow and from a flow to the node it leads to, and Left goes back. On a flow, Up and Down go through the other flows of the node it was entered from. Escape chooses nothing.
+
+Above 300 links the bands are drawn without smooth edges.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.sankey import Sankey
+
+flows = [("Salary", "Budget", 3200), ("Side job", "Budget", 600), ("Budget", "Rent", 1400), ("Budget", "Food", 700),
+         ("Budget", "Savings", 1100), ("Budget", "Other", 600), ("Savings", "Holiday", 300), ("Savings", "Reserve", 800)]
+
+view = Sankey(root, flows, width=520, height=300)
+view.pack(padx=20, pady=(20, 10))
+chosen = ttk.Label(root, text="Choose a node or a flow")
+chosen.pack(padx=20, pady=(0, 20))
+view.on_change = lambda value: chosen.configure(text=view.status or "Choose a node or a flow")
+"""
+
+[Sankey.options]
+data = "The links: `(source, target, value)` tuples or mappings with those keys."
+format = "A function that turns an amount into text. None writes a number with thousands separated."
+on_change = "Called with the chosen node name, the chosen `(source, target)` or None when the choice changes."
+state = "`normal` or `disabled`. A disabled diagram is pale and ignores the mouse and the keys."
+options = "Other options of a Tk canvas, such as `width` and `height` in screen pixels."
+
+[Sankey.members]
+on_change = "Called with the new choice: a node name, `(source, target)` or None."
+"<<Changed>>" = "Sent when the choice changes."
+"<<Hover>>" = "Sent when what is under the pointer changes."
+links = "The links as `Link` objects, added up per pair. Setting them replaces them all."
+total = "What comes into the node `name` and what goes out of it."
+describe = "A node or a link as one line of text."
+value = "The chosen node name, `(source, target)` or None."
+hovered = "What is under the pointer."
+status = "A line about what is under the pointer or chosen, for a status bar."
+connected = "The links that light up with a node or a link."
+at = "The node or the link at `x`, `y` on the widget, or None."
+point_of = "A place on the widget that belongs to a node or a link."

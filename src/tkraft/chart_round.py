@@ -20,6 +20,7 @@ class Round:
     """What pies and radars share: no axes to zoom along, and one spot for each label."""
 
     zoomable = False
+    flip = False  # whether Up and Down go through the labels, and not Left and Right
 
     def __init__(self, chart: Any, sheet: Sheet, box: tuple[float, float, float, float]) -> None:
         self.chart, self.sheet = chart, sheet

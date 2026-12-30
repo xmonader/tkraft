@@ -611,7 +611,7 @@ def test_every_kind_is_written_as_svg_without_a_window(tk_root: tk.Tk, kind: str
     root = ET.fromstring(text)
     assert root.get("width") == "640" and root.find(f"{SVG}title").text == 'Up & <down> "now"\ufffd'
     shape, least = {"line": ("polyline", 2), "area": ("polygon", 2), "scatter": ("circle", 10), "radar": ("polygon", 4), "combo": ("polyline", 1),
-                    "candlestick": ("rect", 5), "heatmap": ("rect", 10), "histogram": ("path", 3)}.get(kind, ("path", 5))
+                    "candlestick": ("rect", 5), "heatmap": ("rect", 10), "histogram": ("path", 3), "funnel": ("rect", 4), "waterfall": ("path", 3), "boxplot": ("circle", 2)}.get(kind, ("path", 5))
     assert len(root.findall(f".//{SVG}{shape}")) >= least
     chart.set_data(None if kind == "histogram" else [], {})
     assert "No data" in chart.to_svg()
