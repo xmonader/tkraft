@@ -1,0 +1,50 @@
+[Data]
+about = "The records of a pivot table, read once."
+guide = """
+Use `pivot_data` to get the numbers of a pivot table without a window, for a report or a test. `pivot_data.Data` reads the records and keeps what it has worked out about a field, and `Data.pivot` groups them into a `pivot_data.Pivot`.
+"""
+sample = """
+from tkraft import pivot_data
+
+data = pivot_data.Data([{"city": "Oslo", "total": 10.0}, {"city": "Oslo", "total": 30.0}, {"city": "Rome", "total": 5.0}])
+found = data.pivot(rows=["city"], values=[pivot_data.Value("total", "avg")])
+for group in found.lines():
+    print(group.label or "Total", found.value(group, found.columns, 0))
+"""
+parts = ["pivot_data.Pivot", "pivot_data.Value", "pivot_data.Node"]
+
+[Data.options]
+source = "A list of dicts, or a `model.Model`."
+
+[Data.members]
+column = "The `model.Column` of a field. A field that the data does not have raises `ValueError`."
+
+[Pivot]
+about = "The groups of a pivot table and their results."
+
+[Pivot.options]
+data = "The `pivot_data.Data` that it was made from."
+rows = "The keys of the row fields."
+columns = "The keys of the column fields."
+values = "The `pivot_data.Value` objects that are worked out."
+kept = "The numbers of the records that the filters keep."
+
+[Pivot.members]
+heading = "The heading of one of the values: its label, or the function and the name of the field."
+
+[Value]
+about = "One field that is summed up, and how."
+
+[Value.options]
+field = "The key of the field."
+function = "One of `sum`, `count`, `avg`, `min`, `max` and `distinct`."
+label = "The heading. Empty means the function and the name of the field."
+format = "A Python format spec for the result, such as `,.2f`. Empty takes the format of the column, or two decimals."
+
+[Node]
+about = "A group of rows or of columns."
+
+[Node.options]
+number = "A number that names the group inside its pivot."
+key = "What the group sorts by, None for blank values."
+label = "The text of the group."
