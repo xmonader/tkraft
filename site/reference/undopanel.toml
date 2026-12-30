@@ -1,0 +1,40 @@
+[UndoPanel]
+guide = """
+Use an undo panel to show the history of an `undo.UndoManager` and to let the user go back several steps at once. The manager does the work; the panel only shows its steps and follows its changes.
+
+The first line is the state before the oldest step that is kept. The steps up to the line with the tick are done, the grey ones below it are undone. A click on a line undoes or redoes up to it. With the keyboard, the arrows, Home, End and the Page keys move the highlight without changing anything, and Enter or Space goes to the highlighted line.
+
+Call `mark_saved` on the manager after saving, and the line of the saved state says so. A step that raises is dropped by the manager: the jump stops there, the error goes to the normal error handler and the list shows what is left.
+"""
+sample = """
+from tkinter import ttk
+from tkraft import undo
+from tkraft.undopanel import UndoPanel
+
+history = undo.UndoManager(root)
+total = ttk.Label(root, text="Total: 0")
+amounts = []
+
+def show():
+    total.configure(text=f"Total: {sum(amounts)}")
+
+def add(amount):
+    history.execute(f"Add {amount}", do=lambda: (amounts.append(amount), show()), undo=lambda: (amounts.pop(), show()))
+
+total.pack(padx=20, pady=(20, 8))
+ttk.Button(root, text="Add 25", command=lambda: add(25)).pack(padx=20, pady=4)
+ttk.Button(root, text="Save", command=history.mark_saved).pack(padx=20, pady=4)
+UndoPanel(root, history).pack(fill="both", expand=True, padx=20, pady=(8, 20))
+add(10)
+add(40)
+"""
+
+[UndoPanel.options]
+manager = "The `undo.UndoManager` whose steps are listed."
+state = "`normal` or `disabled`. A disabled panel is pale and ignores clicks and keys."
+outlined = "Whether a box is drawn around the list. Turn it off inside a panel that already has one."
+width = "The width in screen pixels. None gives 240 design pixels."
+height = "The height in screen pixels. None gives six rows."
+
+[UndoPanel.members]
+value = "The number of steps that are done. Setting it undoes or redoes up to there, also while the panel is disabled. `on_change` is called when it changes."

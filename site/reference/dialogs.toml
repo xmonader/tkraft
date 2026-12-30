@@ -5,6 +5,8 @@ Use a message dialog when the user must pick one of several answers, such as Kee
 Make the dialog with the text and the button captions, then call `execute()`. It waits until the user presses a button and returns that button's text. Escape and the close button return `cancel`, which is None unless you name a button. Compare the result with the captions you gave, and treat None as "no choice".
 
 The dialog is modal. Put the call in the handler of a button or another event, so the code after `execute()` runs only when the user has answered. The first caption is the leftmost button. `default` is the last caption unless you name another, so name the main button yourself. With `danger=True` the main button is red and the keyboard starts on `cancel`, so Enter does no harm. Use it for deletions.
+
+A message can offer the check box "Do not show this again". Put `dialogs.REMEMBER_KEY` among the keys of the program's `settings.Settings`, and give the message a name with `remember` and the store with `settings`; `alert` and `confirm` take both too. When the user ticks the box and presses a button, the next call returns that answer at once without a window. Escape, the close button and the `cancel` button are never remembered. `dialogs.forget_answers(store, name)` asks one message again, and `dialogs.forget_answers(store)` all of them.
 """
 sample = """
 from tkinter import ttk
@@ -42,6 +44,8 @@ buttons = "The captions of the buttons, from left to right. Give at least one, a
 default = "The caption of the main button. It must be one of `buttons`. Empty makes the last caption the main one."
 cancel = "The value `execute()` returns on Escape and on the close button. It is not checked against `buttons`, so None is a safe choice when there is no such button."
 danger = "When True the main button is red, and the keyboard starts on the `cancel` button if there is one."
+remember = "A name for this message. It adds the check box, and a remembered answer is returned without a window. Empty, the default, adds nothing."
+settings = "The `settings.Settings` that keeps the answers, with `dialogs.REMEMBER_KEY` among its keys. Needed with `remember`; without that key it raises ValueError."
 
 [MessageDialog.members]
 execute = "Shows the dialog and waits. Returns the caption of the button pressed, or `cancel`."

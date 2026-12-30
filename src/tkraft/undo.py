@@ -17,7 +17,8 @@ is removed, the error goes to the normal error path, and the rest of the stacks 
 Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z (Command on macOS) work in the whole window, except while a Text that has
 Tk's own undo switched on has the focus. ``attach`` switches the native undo of a Text off, so the two
 never both run. ``changed`` fires whenever the stacks change; ``undo_action`` and ``redo_action`` are
-kept enabled or disabled, and their text reads "Undo <step>" and "Redo <step>". Tk thread only.
+kept enabled or disabled, and their text reads "Undo <step>" and "Redo <step>". ``watch`` tells more than one listener
+about changes, ``history`` lists the steps, and ``mark_saved`` notes the step the program last saved. Tk thread only.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 Handler = Callable[..., Any]
+_NOTHING = object()  # the saved state is the one before the oldest step
 
 
 class Step:
@@ -63,6 +65,8 @@ class UndoManager:
         self._undo_action: Any = None
         self._redo_action: Any = None
         self._watched: dict[tk.Misc, str] = {}
+        self._listeners: list[Handler] = []
+        self._saved: Any = None  # the last step of the saved state, _NOTHING, or None when no state is marked
         if bind_keys:
             self._bind_keys()
         if not isinstance(undo_action, str):
@@ -93,7 +97,44 @@ class UndoManager:
     def __len__(self) -> int:
         return len(self._undo)
 
+    @property
+    def history(self) -> tuple[str, ...]:
+        """The names of the steps from the oldest to the newest. The first ``len(manager)`` are done, the rest undone."""
+        return tuple(step.name for step in (*self._undo, *reversed(self._redo)))
+
+    def mark_saved(self) -> None:
+        """Note that the program's data is saved as it is now. Later changes are not merged into the last step."""
+        if self._group:
+            self._saved = None  # half of a group is saved: no position of the history is that state
+        elif self._undo:
+            self._saved = self._undo[-1]
+            self._saved.merge_key = None  # a merge would change the step, and with it what "saved" means
+        else:
+            self._saved = _NOTHING
+        self._changed()
+
+    @property
+    def saved(self) -> int | None:
+        """How many steps are done in the saved state; None when nothing was marked or the state cannot be reached."""
+        if self._saved is _NOTHING:
+            return 0
+        steps = (*self._undo, *reversed(self._redo))
+        return next((number for number, step in enumerate(steps, 1) if step is self._saved), None)
+
+    def watch(self, callback: Callable[[UndoManager], Any]) -> None:
+        """Call ``callback(manager)`` after every change of the stacks, next to ``changed``."""
+        if callback not in self._listeners:
+            self._listeners.append(callback)
+
+    def unwatch(self, callback: Callable[[UndoManager], Any]) -> None:
+        if callback in self._listeners:
+            self._listeners.remove(callback)
+
     def clear(self) -> None:
+        if self.saved != len(self._undo):
+            self._saved = None
+        elif self._saved is not None:
+            self._saved = _NOTHING
         self._undo.clear()
         self._redo.clear()
         self._changed()
@@ -150,7 +191,12 @@ class UndoManager:
         else:
             self._undo.append(step)
             if len(self._undo) > self.limit:
-                del self._undo[: len(self._undo) - self.limit]
+                dropped = len(self._undo) - self.limit
+                if self._saved is self._undo[dropped - 1]:
+                    self._saved = _NOTHING  # the state after it is now the oldest one there is
+                elif self._saved is _NOTHING:
+                    self._saved = None
+                del self._undo[:dropped]
         self._redo.clear()
         self._changed()
 
@@ -172,6 +218,7 @@ class UndoManager:
             getattr(step, which)()
         except Exception:  # noqa: BLE001 - the step is dropped, the error is reported, the rest stays usable
             self._running = False
+            self._saved = None  # the step may have stopped half way: no position is known to be the saved state
             self._changed()
             self.master._root().report_callback_exception(*sys.exc_info())
             return False
@@ -248,9 +295,11 @@ class UndoManager:
             if action is not None:
                 action.enabled = can
                 action.text = f"{word} {name.replace('&', '&&')}" if name else word  # a caption's single & underlines
-        if self.changed is not None:
+        for listener in (self.changed, *self._listeners):
+            if listener is None:
+                continue
             try:
-                self.changed(self)
+                listener(self)
             except Exception:  # noqa: BLE001
                 self.master._root().report_callback_exception(*sys.exc_info())
 

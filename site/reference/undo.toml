@@ -6,7 +6,9 @@ Create one manager for each window or document. Make the change with `execute`, 
 
 Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z work in the whole window, unless a `Text` that has its own undo has the focus. `attach` turns the typing in an `Entry`, a `Spinbox`, a `Combobox` or a `Text` into steps, and the letters typed one after the other become one step. To show the state on a menu or a button, give an `actions.Action` as `undo_action` and `redo_action`: its text reads "Undo Delete Row" and it is disabled when there is nothing to take back.
 
-Surprises: a change made while an undo or a redo runs is not recorded, so a handler that records its changes cannot record its own undo. A step whose undo or redo raises is removed, and the error goes to the normal error handler. A new step clears the redo stack. The attribute `changed` takes a function that is called with the manager after every change of the stacks.
+Surprises: a change made while an undo or a redo runs is not recorded, so a handler that records its changes cannot record its own undo. A step whose undo or redo raises is removed, and the error goes to the normal error handler. A new step clears the redo stack. The attribute `changed` takes a function that is called with the manager after every change of the stacks, and `watch` adds further listeners.
+
+`history` lists the names of all steps. After saving, call `mark_saved`; `saved` then tells which number of done steps matches the file. To show the steps in a list, use `undopanel.UndoPanel`.
 """
 sample = """
 import tkinter as tk
@@ -47,6 +49,7 @@ can_undo = "`True` when there is a step to take back."
 can_redo = "`True` when there is a step to make again."
 undo_name = "The name of the step that `undo` takes back, or an empty text when there is none."
 redo_name = "The name of the step that `redo` makes again, or an empty text when there is none."
+unwatch = "Stops calling a function that `watch` added."
 clear = "Forgets every step. The changes that were made stay as they are, but nothing can be undone or redone."
 redo = "Makes the last step that was undone again. Returns `False` when there is nothing to redo."
 undo_action = "The `actions.Action` that follows the undo stack, or `None`. Assign an `actions.Action` to set it."

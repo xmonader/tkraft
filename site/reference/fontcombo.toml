@@ -1,0 +1,40 @@
+[FontCombo]
+guide = """
+Use a font combo where the user picks a font family often and quickly, such as in the tool bar of an editor. To choose a size and a style as well, use `choosers.FontDialog`.
+
+The list shows each name in its own font. Typing keeps the families that contain the text. Down, F4 or the arrow button open the list, Up, Down and the Page keys move in it, Enter chooses and Escape closes. A text that is no family is taken back when the field loses the keyboard.
+
+The families the user chooses stand on top of the list, above a line, at most five of them. Read `recent` to keep them between runs, for example in a `settings.Settings`, and give them back with the `recent` option. A family that this computer does not have is left out of `recent`.
+
+Only the rows in view get their font, one at a time, so a list of hundreds of families opens at once. A symbol font cannot spell its own name, so the name is written in the font of the program with a sample beside it. Emoji fonts are never opened, because drawing with colour glyphs can end a program on X11. Both kinds are recognised by their names, so a symbol font with an unusual name is shown in its own face.
+"""
+sample = """
+from tkinter import ttk
+from tkraft.fontcombo import FontCombo
+
+preview = ttk.Label(root, text="The quarterly report is ready.")
+
+def show_family(family):
+    if family:
+        preview.configure(font=(family, 14))
+
+font = FontCombo(root)
+font.on_change = show_family
+font.pack(padx=20, pady=(20, 10))
+preview.pack(padx=20, pady=(0, 20))
+"""
+
+[FontCombo.options]
+value = "The chosen family, in any case of letters. Empty chooses none. A name that is not in the list raises ValueError, so check a name saved on another computer against `choosers.font_families` first."
+recent = "The families to offer on top, the newest first. Unknown names are left out."
+fixed_only = "Offers only the families whose letters all have the same width. Each family has to be opened to find out, so the list fills while it is open."
+placeholder = "The grey text in the empty field."
+max_rows = "The most rows the list shows without scrolling, from 1 to 50."
+state = "`normal`, `readonly` or `disabled`. A disabled or read-only field does not open its list."
+options = "Other options of a field, such as `width` in characters."
+
+[FontCombo.members]
+value = "The chosen family, or an empty text. Setting it does not add to `recent`."
+fixed_only = "The same as the `fixed_only` option. Turning it on empties the value when the chosen family is not of fixed width."
+items = "The families that are offered, by default all of this computer. Assign a list to offer fewer."
+open_list = "Opens the drop-down list. Does nothing unless the state is `normal`."

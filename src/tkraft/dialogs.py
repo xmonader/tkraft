@@ -9,6 +9,16 @@
     bar = ProgressDialog(self, title="Copying", cancellable=True)
     bar.attach(self.copy_task); self.copy_task.start()         # shows, follows progress, closes
 
+A message can carry the check box "Do not show this again". The program declares one key for the answers in its
+``settings.Settings`` and gives every such message a name of its own:
+
+    store = Settings(self, app_name="Ledger", keys=[REMEMBER_KEY, ...])
+    if confirm(self, "Delete the draft?", ok="Delete", remember="delete_draft", settings=store): ...
+    forget_answers(store, "delete_draft")      # ask that one again; forget_answers(store) asks all of them again
+
+A remembered message is not shown: the stored answer comes back at once. Only a button that was pressed with the box
+ticked is remembered, and not the ``cancel`` button, which means the same as Escape and the close button.
+
 Dialogs are modal: they grab the window that owns them and give it back on every way out, including
 Escape and the window's close button. They take the program's theme (light or dark, scaled) when the
 project has one. ``InputDialog`` keeps OK disabled and shows the reason under the field while the value
@@ -28,12 +38,15 @@ from . import look as look
 from . import overlay as overlay
 from . import paint as paint
 from . import theme as theme_api
+from . import toggles as toggles
 from .thread import Dispatcher
 from .tooltip import keep_on_screen
 
 INPUT_KINDS = ("text", "number", "choice")
 PADDING = 20
 BUTTON_WIDTH = 8  # characters: short texts get buttons of the same width
+REMEMBERED = "remembered_answers"  # the settings key that holds the answers, by the name of each message
+REMEMBER_KEY = {"name": REMEMBERED, "type": "json", "default": "{}"}  # the row a program puts in ``Settings(keys=...)``
 
 
 def _filetypes(items: Any) -> list[tuple[str, str]]:
@@ -89,6 +102,25 @@ class FolderDialog:
             options["initialdir"] = self.initialdir
         path = filedialog.askdirectory(**options)
         return str(path) if path else None
+
+
+def _answers(settings: Any) -> dict[str, Any]:
+    """The remembered answers in a program's settings; a file that holds something else there counts as none."""
+    declared = getattr(settings, "keys", None)
+    if not isinstance(declared, dict) or declared.get(REMEMBERED, ("",))[0] != "json":
+        raise ValueError(f"settings must be a settings.Settings with dialogs.REMEMBER_KEY among its keys, not {settings!r}")
+    found = settings.get(REMEMBERED)
+    return dict(found) if isinstance(found, dict) else {}
+
+
+def forget_answers(settings: Any, remember: str | None = None) -> None:
+    """Show a remembered message again: the one called ``remember``, or all of them when no name is given."""
+    answers = _answers(settings)
+    if remember is None:
+        answers = {}
+    else:
+        answers.pop(remember, None)
+    settings.set(REMEMBERED, answers)
 
 
 def _theme(master: tk.Misc) -> Any:
@@ -298,6 +330,7 @@ class _MessageWindow(_Modal):
         else:
             top.rowconfigure(0, minsize=self.px(40))  # one line stands in the middle of the icon
         row, self.buttons = self.button_row(), {}
+        self.again: toggles.Checkbox | None = None
         for text in reversed(dialog.buttons):
             style = "TButton" if text != dialog.default else "Danger.TButton" if dialog.danger else "Accent.TButton"
             made = self.buttons[text] = self.button(row, text, lambda text=text: self.choose(text), style)
@@ -306,14 +339,22 @@ class _MessageWindow(_Modal):
             made.bind("<Left>", lambda _event, text=text: self._step(text, -1))
             made.bind("<Right>", lambda _event, text=text: self._step(text, 1))
             made.lower()  # Tab follows the stacking order: from left to right
+        if dialog.remember:
+            self.again = toggles.Checkbox(row, "Do not show this again")
+            self.again.pack(side="left", padx=(0, self.px(8)))
+            tk.Misc.lower(self.again)  # first for Tab, as it stands left of the buttons
         self.order = list(dialog.buttons)
         safe = dialog.cancel if dialog.danger and dialog.cancel in self.buttons else dialog.default
         self.first_focus = self.buttons[safe]
         self.bind("<Escape>", lambda _event: self.choose(dialog.cancel))
         self.protocol("WM_DELETE_WINDOW", lambda: self.choose(dialog.cancel))
+        self.cancel = dialog.cancel
+        self.remembered: str | None = None  # the pressed button, when the box asks to keep it
 
     def choose(self, text: str | None) -> None:
         self.result = text
+        if self.again is not None and self.again.value and text != self.cancel:
+            self.remembered = text
         self.dismiss()
 
     def _step(self, text: str, step: int) -> str:
@@ -327,10 +368,14 @@ class MessageDialog:
 
     ``kind`` picks the icon: info, success, warning, error or question. The buttons stand in the order given and
     ``default``, the last one unless you name another, is the main one. With ``danger`` the main button is red and the
-    keyboard starts on ``cancel``, so that Enter does no harm. ``detail`` is a second, quieter text."""
+    keyboard starts on ``cancel``, so that Enter does no harm. ``detail`` is a second, quieter text.
+
+    ``remember`` is a name under which the answer is kept in ``settings`` when the user ticks "Do not show this again";
+    see the module text."""
 
     def __init__(self, master: tk.Misc, message: str = "", detail: str = "", title: str = "", kind: str = "info",
-                 buttons: Iterable[str] = ("OK",), default: str = "", cancel: str | None = None, danger: bool = False) -> None:
+                 buttons: Iterable[str] = ("OK",), default: str = "", cancel: str | None = None, danger: bool = False,
+                 remember: str = "", settings: Any = None) -> None:
         if kind not in overlay.KINDS:
             raise ValueError(f"kind must be one of {', '.join(overlay.KINDS)}, not {kind!r}")
         if isinstance(buttons, str):
@@ -340,26 +385,38 @@ class MessageDialog:
             raise ValueError(f"buttons must be one or more different texts, not {names!r}")
         if default and default not in names:
             raise ValueError(f"default must be one of the buttons, not {default!r}")
+        if not isinstance(remember, str):
+            raise ValueError(f"remember must be a name as text, not {remember!r}")
+        if remember:
+            _answers(settings)  # refuses a missing or unfit store now, not when the user has answered
+        self.remember, self.settings = remember, settings
         self.master, self.message, self.detail, self.title, self.kind = master, str(message), str(detail), str(title), kind
         self.buttons, self.default, self.cancel, self.danger = names, default or names[-1], cancel, bool(danger)
 
     def execute(self) -> str | None:
+        if self.remember:
+            answer = _answers(self.settings).get(self.remember)
+            if answer in self.buttons and answer != self.cancel:  # an answer the message no longer offers is asked again
+                return str(answer)
         window = _MessageWindow(self.master, self)
         window.popup()
         window.wait_window()
+        if window.remembered is not None:
+            self.settings.set(REMEMBERED, {**_answers(self.settings), self.remember: window.remembered})
         return window.result
 
 
-def alert(master: tk.Misc, message: str, detail: str = "", title: str = "", kind: str = "info", ok: str = "OK") -> None:
+def alert(master: tk.Misc, message: str, detail: str = "", title: str = "", kind: str = "info", ok: str = "OK",
+          remember: str = "", settings: Any = None) -> None:
     """Show a message and wait until it is closed."""
-    MessageDialog(master, message, detail, title, kind, (ok,)).execute()
+    MessageDialog(master, message, detail, title, kind, (ok,), remember=remember, settings=settings).execute()
 
 
 def confirm(master: tk.Misc, message: str, detail: str = "", title: str = "", kind: str = "", ok: str = "OK", cancel: str = "Cancel",
-            danger: bool = False) -> bool:
+            danger: bool = False, remember: str = "", settings: Any = None) -> bool:
     """Ask before doing something: True only when the user pressed the ``ok`` button."""
     kind = kind or ("warning" if danger else "question")
-    return MessageDialog(master, message, detail, title, kind, (cancel, ok), ok, cancel, danger).execute() == ok
+    return MessageDialog(master, message, detail, title, kind, (cancel, ok), ok, cancel, danger, remember, settings).execute() == ok
 
 
 def _bound(name: str, value: Any) -> float | None:
@@ -558,4 +615,5 @@ class ProgressDialog:
             chain(name, lambda run, *rest: self.close())
 
 
-__all__ = ["FolderDialog", "InputDialog", "MessageDialog", "OpenDialog", "ProgressDialog", "alert", "confirm"]
+__all__ = ["FolderDialog", "InputDialog", "MessageDialog", "OpenDialog", "ProgressDialog", "REMEMBER_KEY", "alert", "confirm",
+           "forget_answers"]

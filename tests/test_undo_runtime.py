@@ -298,3 +298,80 @@ def test_a_programmatic_change_of_an_entry_is_an_undoable_step_too(tk_root: tk.T
 def test_attach_refuses_a_widget_it_cannot_follow(tk_root: tk.Tk) -> None:
     with pytest.raises(TypeError, match="record"):
         u.UndoManager(tk_root).attach(tk.Frame(tk_root))
+
+
+def test_history_lists_done_and_undone_steps_in_order_and_watchers_hear_of_changes(tk_root: tk.Tk) -> None:
+    undo, _ = manager(tk_root)
+    heard: list[tuple[str, ...]] = []
+    own: list[int] = []
+    undo.changed = lambda m: own.append(len(m))
+
+    def listen(m: u.UndoManager) -> None:
+        heard.append(m.history)
+
+    undo.watch(listen)
+    undo.watch(listen)
+    for name in "abc":
+        undo.record(name, lambda: None, lambda: None)
+    undo.undo()
+    undo.undo()
+    assert undo.history == ("a", "b", "c") and len(undo) == 1
+    assert len(heard) == 5 and own == [1, 2, 3, 2, 1]
+    undo.unwatch(listen)
+    undo.unwatch(listen)
+    undo.clear()
+    assert len(heard) == 5 and undo.history == ()
+
+
+def test_the_saved_state_is_followed_through_undo_merging_the_limit_and_clear(tk_root: tk.Tk) -> None:
+    undo, _ = manager(tk_root, limit=3)
+
+    def step(name: str, key: Any = None) -> None:
+        undo.record(name, lambda: None, lambda: None, merge_key=key)
+
+    assert undo.saved is None
+    undo.mark_saved()
+    assert undo.saved == 0
+    step("a", "k")
+    undo.mark_saved()
+    step("b", "k")  # a change after saving is a step of its own
+    assert undo.history == ("a", "b") and undo.saved == 1
+    undo.undo()
+    assert undo.saved == 1
+    undo.undo()
+    step("c")  # the saved state was among the undone steps that are gone now
+    assert undo.saved is None
+    undo.mark_saved()
+    for name in "def":
+        step(name)
+    assert undo.history == ("d", "e", "f") and undo.saved == 0  # the oldest was the saved one: it is the start now
+    step("g")
+    assert undo.saved is None
+    undo.mark_saved()
+    undo.clear()
+    assert undo.saved == 0
+    step("h")
+    undo.clear()
+    assert undo.saved is None
+
+
+def test_a_step_that_fails_leaves_no_saved_position(tk_root: tk.Tk) -> None:
+    undo, _ = manager(tk_root)
+    tk_root.report_callback_exception = lambda *_: None  # type: ignore[method-assign]
+    undo.record("a", lambda: None, lambda: None)
+    undo.mark_saved()
+    undo.record("b", lambda: 1 / 0, lambda: None)
+    assert not undo.undo()
+    assert undo.saved is None and undo.history == ("a",)
+
+
+def test_saving_in_the_middle_of_a_group_marks_no_position(tk_root: tk.Tk) -> None:
+    undo, _ = manager(tk_root)
+    undo.record("a", lambda: None, lambda: None)
+    with undo.group("g"):
+        undo.record("b", lambda: None, lambda: None)
+        undo.mark_saved()  # the saved data holds half of the group
+        undo.record("c", lambda: None, lambda: None)
+    assert undo.saved is None
+    undo.undo()
+    assert undo.saved is None

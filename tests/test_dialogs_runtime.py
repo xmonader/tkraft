@@ -11,7 +11,8 @@ from typing import Any
 
 import pytest
 
-from tkraft import dialogs, theme
+from tkraft import dialogs, theme, toggles
+from tkraft.settings import Settings
 from tkraft.tasks import BackgroundTask
 
 
@@ -394,3 +395,99 @@ def test_an_empty_required_field_is_not_scolded_before_typing(tk_root: tk.Tk) ->
 
     assert run_dialog(tk_root, dialog, script) is None
     assert seen == [("", True, False), ("A value is required.", True, True)]
+
+
+# -- "Do not show this again" ----------------------------------------------------------------------
+
+
+def store(root: tk.Tk, folder: Any) -> Settings:
+    return Settings(root, app_name="answers", keys=[dialogs.REMEMBER_KEY], folder=str(folder), remember_window=False, autosave=False)
+
+
+def answer(root: tk.Tk, dialog: Any, press: str, tick: bool = True) -> Any:
+    """Run a dialog, tick its box as a user would and press a button, Escape or the close button."""
+
+    def script(window: tk.Toplevel) -> None:
+        (box,) = find(window, toggles.Checkbox)
+        assert box.text == "Do not show this again"
+        if tick:
+            box.event_generate("<ButtonPress-1>", x=10, y=10)
+            box.event_generate("<ButtonRelease-1>", x=10, y=10)
+            window.update()
+            assert box.value
+        if press == "escape":
+            window.event_generate("<Escape>")
+        elif press == "close":
+            window.tk.call(window.protocol("WM_DELETE_WINDOW"))
+        else:
+            button(window, press).invoke()
+
+    return run_dialog(root, dialog, script)
+
+
+def test_a_ticked_answer_is_returned_at_once_until_it_is_forgotten(tk_root: tk.Tk, tmp_path: Any) -> None:
+    kept = store(tk_root, tmp_path)
+    ask = dialogs.MessageDialog(tk_root, "Keep it?", buttons=("No", "Yes"), remember="keep", settings=kept)
+    assert answer(tk_root, ask, "No") == "No"
+    assert ask.execute() == "No"  # no window: a window would wait for ever
+    assert not [child for child in tk_root.winfo_children() if isinstance(child, tk.Toplevel)]
+    kept.save()
+    assert dialogs.MessageDialog(tk_root, "Keep it?", buttons=("No", "Yes"), remember="keep",
+                                 settings=store(tk_root, tmp_path)).execute() == "No"  # after a restart too
+    dialogs.forget_answers(kept, "keep")
+    assert answer(tk_root, ask, "Yes", tick=False) == "Yes"
+    assert answer(tk_root, ask, "Yes") == "Yes"
+
+
+@pytest.mark.parametrize("way", ["escape", "close"])
+def test_a_dialog_that_was_closed_is_not_remembered(tk_root: tk.Tk, tmp_path: Any, way: str) -> None:
+    kept = store(tk_root, tmp_path)
+    ask = dialogs.MessageDialog(tk_root, "Save?", buttons=("Discard", "Cancel", "Save"), cancel="Cancel", remember="save", settings=kept)
+    assert answer(tk_root, ask, way) == "Cancel"
+    assert kept.get("remembered_answers") == {}
+
+
+def test_the_cancel_button_is_not_remembered_and_the_short_functions_keep_their_results(tk_root: tk.Tk, tmp_path: Any) -> None:
+    kept = store(tk_root, tmp_path)
+
+    class Ask:
+        def execute(self) -> bool:
+            return dialogs.confirm(tk_root, "Delete?", ok="Delete", remember="delete", settings=kept)
+
+    assert answer(tk_root, Ask(), "Cancel") is False
+    assert kept.get("remembered_answers") == {}
+    assert answer(tk_root, Ask(), "Delete") is True
+    assert Ask().execute() is True
+
+    class Tell:
+        def execute(self) -> None:
+            return dialogs.alert(tk_root, "Saved.", remember="saved", settings=kept)
+
+    assert answer(tk_root, Tell(), "OK") is None
+    assert Tell().execute() is None
+    assert kept.get("remembered_answers") == {"delete": "Delete", "saved": "OK"}
+    dialogs.forget_answers(kept)
+    assert kept.get("remembered_answers") == {}
+
+
+@pytest.mark.parametrize("held", ['["Yes"]', '{"q": 5}', '{"q": "Maybe"}', '{"q": ["Yes"]}', "7", "null"])
+def test_a_stored_value_that_is_no_answer_of_the_dialog_asks_again(tk_root: tk.Tk, tmp_path: Any, held: str) -> None:
+    (tmp_path / "settings.json").write_text(f'{{"remembered_answers": {held}}}', encoding="utf-8")
+    kept = store(tk_root, tmp_path)
+    ask = dialogs.MessageDialog(tk_root, "?", buttons=("No", "Yes"), remember="q", settings=kept)
+    assert answer(tk_root, ask, "Yes") == "Yes"
+    assert kept.get("remembered_answers")["q"] == "Yes"
+
+
+def test_a_dialog_without_a_name_has_no_box_and_a_bad_store_is_refused(tk_root: tk.Tk, tmp_path: Any) -> None:
+    run_dialog(tk_root, dialogs.MessageDialog(tk_root, "Plain"),
+               lambda window: (find(window, toggles.Checkbox) == [] or pytest.fail("a box")) and window.event_generate("<Escape>"))
+    without = Settings(tk_root, app_name="x", folder=str(tmp_path), remember_window=False)
+    wrong = Settings(tk_root, app_name="x", folder=str(tmp_path), remember_window=False, keys=[{"name": "remembered_answers"}])
+    for given in (None, without, wrong, {}):
+        with pytest.raises(ValueError, match="REMEMBER_KEY"):
+            dialogs.MessageDialog(tk_root, "x", remember="q", settings=given)
+        with pytest.raises(ValueError, match="REMEMBER_KEY"):
+            dialogs.forget_answers(given)
+    with pytest.raises(ValueError, match="remember"):
+        dialogs.MessageDialog(tk_root, "x", remember=3, settings=store(tk_root, tmp_path))  # type: ignore[arg-type]

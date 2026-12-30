@@ -1,0 +1,30 @@
+[ShortcutSheet]
+guide = """
+Use a shortcut sheet to show the user all keyboard shortcuts of the program in one window. Give it the `actions.Action` objects the menus and buttons use, so the list cannot fall behind them, and add plain entries for keys that have no action.
+
+An entry is an `actions.Action`, a tuple `(title, shortcut)` or `(title, shortcut, category)`, or a dict with those names. An action is listed with its caption, and under the group named by its `category` attribute when the program sets one. A shortcut is a Tk sequence such as `<Control-s>` or text such as `Ctrl+S`. Entries without a shortcut are left out. The keys are drawn with the names of the platform.
+
+`open` shows the window and returns at once. Typing searches titles, groups and keys, Up, Down and the Page keys scroll, and Escape empties the search and then closes. With `bind_keys=True`, F1 and Ctrl+? open and close it in the window of `master`. Leave it off when `help.ContextHelp` already uses F1.
+
+Two different commands with the same shortcut are reported with a `UserWarning` and listed in `duplicates`.
+"""
+sample = """
+from tkinter import ttk
+from tkraft import actions
+from tkraft.shortcutsheet import ShortcutSheet
+
+save = actions.Action(root, "&Save", "<Control-s>")
+save.category = "File"
+sheet = ShortcutSheet(root, [save, ("Quit", "Ctrl+Q", "File"), ("Zoom in", "Ctrl++", "View")], bind_keys=True)
+ttk.Button(root, text="Keyboard shortcuts (F1)", command=sheet.open).pack(padx=20, pady=20)
+"""
+
+[ShortcutSheet.options]
+entries = "What is listed: actions, tuples or dicts. An entry that cannot be read raises ValueError."
+title = "The heading of the window and its title bar."
+bind_keys = "Whether F1 and Ctrl+? (on macOS also Command+?) open and close the sheet in the window of `master`."
+
+[ShortcutSheet.members]
+is_open = "True while the window is on the screen."
+close = "Closes the window and gives the keyboard back to what had it."
+toggle = "Opens a closed sheet and closes an open one."
