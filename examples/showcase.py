@@ -9,11 +9,15 @@ from __future__ import annotations
 import datetime
 import math
 import random
+import shutil
+import sqlite3
 import struct
 import sys
+import tempfile
 import tkinter as tk
 import zlib
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from tkinter import ttk
 from typing import Any
@@ -22,50 +26,73 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from tkraft import (  # noqa: E402
     agenda,
+    barcode,
     busyoverlay,
     buttons,
+    calcfield,
     cards,
     carousel,
     chart,
+    chat,
     choosers,
+    codeinput,
     codeview,
+    columnbrowser,
+    dbfields,
     dialogs,
     docking,
     duallist,
     duration,
+    emojipicker,
     feedback,
     fields,
     filedrop,
     filterbuilder,
+    fontcombo,
     grid,
+    gridcombo,
     growingtext,
     imageview,
     indicators,
+    kanban,
     lineargauge,
     look,
     markdown,
     navigation,
+    notifications,
+    orgchart,
     pages,
     panes,
+    phonefield,
     pickers,
+    pivot,
     popover,
     press,
     printing,
     progressbutton,
     propgrid,
+    repeater,
     rich_format,
     richtext,
+    runtime,
+    sankey,
     scroll,
     search,
     selectionbar,
+    shortcutsheet,
+    signaturepad,
     slider,
     sliders,
+    sunburst,
+    svgview,
     theme,
     tiles,
     toast,
     toggles,
     tree,
+    treecombo,
     window,
+    workbook,
     yearheatmap,
 )
 from tkraft.model import TableModel  # noqa: E402
@@ -132,6 +159,33 @@ def week_of_events() -> list[agenda.Event]:
     return [*events, agenda.Event("fair", "Trade fair Berlin", monday, monday + datetime.timedelta(days=2), all_day=True, colour="#0f766e"), agenda.Event("free", "Holiday", monday + datetime.timedelta(days=4), monday + datetime.timedelta(days=4), all_day=True, colour="danger")]
 
 
+FLOWS = (("Shop", "Paid", 520), ("Web", "Paid", 760), ("Web", "Returned", 90), ("Phone", "Paid", 140), ("Paid", "Shipped", 1180), ("Paid", "Waiting", 240))
+SPENDING = ({"name": "People", "children": [{"name": "Salaries", "value": 620}, {"name": "Training", "value": 45}]},
+            {"name": "Office", "children": [{"name": "Rent", "value": 180}, {"name": "Power", "value": 38}, {"name": "Cleaning", "value": 22}]}, {"name": "Travel", "value": 74})
+COMPANY = {"title": "Alice Moreau", "subtitle": "Director", "children": [
+    {"title": "Bob Keller", "subtitle": "Engineering", "children": [{"title": "Dina Hassan", "subtitle": "Backend"}, {"title": "Erik Lund", "subtitle": "Interface"}]},
+    {"title": "Carol Duarte", "subtitle": "Sales", "children": [{"title": "Hana Sato", "subtitle": "Partners"}]}]}
+CATEGORIES = ({"id": "kitchen", "text": "Kitchen", "open": True}, {"id": "pans", "parent": "kitchen", "text": "Pans"}, {"id": "knives", "parent": "kitchen", "text": "Knives"},
+              {"id": "garden", "text": "Garden"}, {"id": "tools", "parent": "garden", "text": "Tools"}, {"id": "seeds", "parent": "garden", "text": "Seeds"})
+AIRPORTS = ({"code": "CAI", "name": "Cairo International", "city": "Cairo"}, {"code": "LIS", "name": "Humberto Delgado", "city": "Lisbon"},
+            {"code": "OSL", "name": "Gardermoen", "city": "Oslo"}, {"code": "VIE", "name": "Schwechat", "city": "Vienna"})
+BADGE = """<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="54" fill="#2563eb"/><path d="M34 62 L54 82 L88 42" fill="none" stroke="#fff" stroke-width="12"
+stroke-linecap="round" stroke-linejoin="round"/></svg>"""
+
+
+def shop_database(folder: Path) -> str:
+    """A small shop in a SQLite file, for the page of database controls. Returns the name of the file."""
+    with closing(sqlite3.connect(folder / "shop.db")) as connection, connection:
+        connection.executescript("""
+            create table customers (id integer primary key, name text not null, city text, since date, active boolean not null default 1);
+            create table orders (id integer primary key, customer_id integer not null references customers(id) on delete restrict, item text not null, amount real, placed date);""")
+        connection.executemany("insert into customers values (?, ?, ?, ?, ?)",
+                               [(n, name, CITIES[n % len(CITIES)], f"{2018 + n % 7}-0{n % 9 + 1}-1{n % 9}", n % 4 != 0) for n, name in enumerate(NAMES, 1)])
+        connection.executemany("insert into orders (customer_id, item, amount, placed) values (?, ?, ?, ?)",
+                               [(n % len(NAMES) + 1, ("Lamp", "Chair", "Desk", "Shelf")[n % 4], 40 + n * 37 % 400, f"2026-0{n % 9 + 1}-2{n % 9}") for n in range(40)])
+    return "shop.db"
+
+
 class Gallery:
     """The window: a sidebar, a bar with the page's title, and the page."""
 
@@ -149,12 +203,17 @@ class Gallery:
             "fields": ("Text fields", "edit", "Inputs", "Typing, searching, tagging and choosing files", self.fields),
             "selection": ("Selection", "check", "Inputs", "Switches, check boxes, sliders and ratings", self.selection),
             "pickers": ("Pickers", "calendar", "Inputs", "Dates, times, colours and long lists", self.pickers),
+            "entry": ("Special fields", "star", "Inputs", "Trees and tables in a drop-down, codes, phone numbers, sums and signatures", self.entry),
             "grid": ("Data grid", "database", "Data", "Sort by a heading, filter below it, double-click to edit", self.grid),
+            "records": ("Database", "database", "Data", "A SQLite file: customers, and the orders of the chosen one", self.records),
+            "analysis": ("Analysis", "chart", "Data", "A pivot table, a workbook, and flows and shares as pictures", self.analysis),
             "lists": ("Trees and lists", "folder", "Data", "Hierarchies, tiles and moving items between lists", self.lists),
-            "charts": ("Charts", "chart", "Data", "Fourteen kinds, with zoom, a second axis and pictures as SVG", self.charts),
+            "charts": ("Charts", "chart", "Data", "Seventeen kinds, with zoom, a second axis and pictures as SVG", self.charts),
             "calendar": ("Calendar", "calendar", "Data", "Drag to make, move or stretch an event", self.calendar),
+            "planning": ("Boards", "user", "Data", "Cards on a board, an organisation, and lists whose rows are widgets", self.planning),
             "pictures": ("Pictures", "image", "Data", "Zoom, turn and slide through pictures", self.pictures),
             "feedback": ("Feedback", "bell", "Status", "Messages, progress and placeholders", self.feedback),
+            "messages": ("Messages", "bell", "Status", "A chat and a history of notifications", self.messages),
             "indicators": ("Indicators", "clock", "Status", "Gauges, lights, badges and people", self.indicators),
             "navigation": ("Navigation", "menu", "Structure", "Steps, tabs, pages of results, drawers and panels", self.navigation),
             "docking": ("Docking", "pin", "Structure", "Drag a panel by its title to another side, or out of the window", self.docking),
@@ -257,6 +316,13 @@ class Gallery:
             card.grid(row=row, column=column, columnspan=span, sticky="nsew")
             page.columnconfigure(tuple(range(column, column + span)), weight=1, uniform="cards")
         return card.body
+
+    def fixed(self, body: tk.Misc, height: int) -> tk.Misc:
+        """A place of a set height for a control that takes the room it gets."""
+        holder = ttk.Frame(body, style="Surface.TFrame", height=self.px(height))
+        holder.pack_propagate(False)
+        holder.pack(fill="both", expand=True)
+        return holder
 
     def row(self, body: tk.Misc, *makers: Callable[[tk.Misc], tk.Misc], label: str = "", gap: int = 10) -> None:
         line = ttk.Frame(body, style="Surface.TFrame")
@@ -557,7 +623,91 @@ class Gallery:
         view.pack(fill="both", expand=True)
         slides = carousel.Carousel(self.card(page, "Carousel", "", 1, 0), self.scenes, wrap=True, fit="cover", height=self.px(260))
         slides.pack(fill="both", expand=True)
+        body = self.card(page, "Codes and drawings", "", 2, 0, 2)
+        self.row(body, lambda p: barcode.Barcode(p, "https://xmonader.github.io/tkraft/", symbology="qr"), lambda p: barcode.Barcode(p, "TKRAFT-2026", show_text=True),
+                 lambda p: svgview.SvgView(p, BADGE, width=self.px(120), height=self.px(120)), gap=24)
         cards.EmptyState(self.card(page, "Slides of anything", "", 1, 1), "camera", "Pictures or widgets", "A slide is a picture or a function that fills a frame.").pack(fill="both", expand=True)
+
+    def entry(self, page: ttk.Frame) -> None:
+        body = self.card(page, "A tree or a table in a drop-down", "", 0, 0)
+        self.row(body, lambda p: treecombo.TreeCombo(p, CATEGORIES, value="knives", show_path=True), label="Category")
+        self.row(body, lambda p: gridcombo.GridCombo(p, AIRPORTS, columns=["code", "name", "city"], key="code", text="name", value="CAI"), label="Airport")
+        self.row(body, lambda p: fontcombo.FontCombo(p), label="Font")
+        body = self.card(page, "Codes, numbers and sums", "", 0, 1)
+        self.row(body, lambda p: codeinput.CodeInput(p, length=6), label="Code")
+        self.row(body, lambda p: phonefield.PhoneField(p, country="EG"), label="Phone")
+        self.row(body, lambda p: calcfield.CalcField(p, value="12.50"), label="Amount")
+        signaturepad.SignaturePad(self.card(page, "Signature", "Draw with the mouse or a pen", 1, 0), height=self.px(220)).pack(fill="both", expand=True)
+        emojipicker.EmojiPicker(self.card(page, "Emoji", "", 1, 1), height=self.px(260)).pack(fill="both", expand=True)
+
+    def records(self, page: ttk.Frame) -> None:
+        folder = Path(tempfile.mkdtemp(prefix="tkraft-gallery-"))
+        page.bind("<Destroy>", lambda event: shutil.rmtree(folder, ignore_errors=True) if event.widget is page else None)
+        name = shop_database(folder)
+        customers = runtime.DataSource(page, name, "customers", base_dir=folder, active=True)
+        orders = runtime.DataSource(page, name, "orders", base_dir=folder, active=True, follows=customers, link="customer_id")
+        body = self.card(page, "Customers", "Move with the buttons or the grid; Post writes the record", 0, 0)
+        bar = runtime.DBNavigator(body)
+        bar.pack(anchor="w", pady=(0, self.px(8)))
+        bar.attach(customers)
+        table = runtime.DBGrid(body, height=10)
+        table.pack(fill="both", expand=True)
+        table.attach(customers)
+        dbfields.DbForm(self.card(page, "The chosen customer", "The form is made from the columns of the table", 0, 1), customers).pack(fill="x")
+        body = self.card(page, "Orders of this customer", "A new order belongs to the chosen customer by itself", 1, 0, 2)
+        bar = runtime.DBNavigator(body)
+        bar.pack(anchor="w", pady=(0, self.px(8)))
+        bar.attach(orders)
+        table = runtime.DBGrid(body, height=6)
+        table.pack(fill="both", expand=True)
+        table.attach(orders)
+
+    def analysis(self, page: ttk.Frame) -> None:
+        sales = [{"city": CITIES[n % 4], "year": 2024 + n % 3, "product": ("Lamp", "Chair")[n // 3 % 2], "total": 50 + n * 7919 % 900} for n in range(400)]
+        pivot.PivotTable(self.fixed(self.card(page, "Pivot table", "Drag the fields; double-click a number for the rows behind it", 0, 0, 2), 380), sales, rows=["city", "product"],
+                         columns=["year"], values=[("total", "sum")]).pack(fill="both", expand=True)
+        sankey.Sankey(self.card(page, "Flows", "", 1, 0), FLOWS, height=self.px(280)).pack(fill="both", expand=True)
+        sunburst.Sunburst(self.card(page, "Shares of shares", "Click a segment, double-click to go into it", 1, 1), SPENDING, title="Spending", height=self.px(280)).pack(fill="both", expand=True)
+        prices = [["Item", "Price"], ["Tea", 2.5], ["Coffee", 4]]
+        workbook.Workbook(self.card(page, "Workbook", "The second sheet reads the first one", 2, 0, 2), {"Prices": prices, "Order": [["Tea", 4, "=Prices!B2*B1"], ["Coffee", 2, "=Prices!B3*B2"], ["Sum", "", "=SUM(C1:C2)"]]},
+                          visible_rows=6).pack(fill="both", expand=True)
+
+    def planning(self, page: ttk.Frame) -> None:
+        columns = ["To do", kanban.Column("doing", "Doing", limit=2), "Done"]
+        plans = [kanban.Card(1, "To do", "Write the release notes", labels=(("docs", "accent"),)), kanban.Card(2, "To do", "Order new chairs", avatar="Carol Duarte"),
+                 kanban.Card(3, "doing", "Fix the login page", "It forgets the name", labels=(("bug", "danger"),), progress=0.6, avatar="Dina Hassan"), kanban.Card(4, "Done", "Draw the icons")]
+        kanban.KanbanBoard(self.card(page, "Board", "Drag a card, or move it with Ctrl and the arrows", 0, 0, 2), columns, plans, height=self.px(360)).pack(fill="both", expand=True)
+        orgchart.OrgChart(self.card(page, "Organisation", "", 1, 0, 2), COMPANY, height=self.px(330)).pack(fill="both", expand=True)
+
+        def make(frame: tk.Frame) -> tuple[Any, Any, Any]:
+            person, name, call = indicators.Avatar(frame, "?"), ttk.Label(frame), press.Button(frame, "Call")
+            person.pack(side="left", padx=self.px(8), pady=self.px(6))
+            name.pack(side="left")
+            call.pack(side="right", padx=self.px(8))
+            return person, name, call
+
+        def fill(made: tuple[Any, Any, Any], record: dict[str, Any]) -> None:
+            person, name, call = made
+            person.person = record["name"]
+            person.invalidate()
+            name.configure(text=f"{record['name']}, {record['city']}")
+            call.command = lambda: self.notify(f"Calling {record['name']}", "info")
+
+        repeater.Repeater(self.fixed(self.card(page, "Rows made of widgets", "1,000 records, and only the rows in view exist", 2, 0), 300), people(1000), make, fill).pack(fill="both", expand=True)
+        folders = [{"text": "Documents", "children": [{"text": "Letters", "children": [{"text": "bank.txt"}]}, {"text": "plan.md"}]}, {"text": "Pictures", "children": [{"text": "sea.png"}]}]
+        columnbrowser.ColumnBrowser(self.fixed(self.card(page, "Folders side by side", "", 2, 1), 300), folders).pack(fill="both", expand=True)
+
+    def messages(self, page: ttk.Frame) -> None:
+        start = datetime.datetime(2026, 3, 2, 9, 30)
+        talk = chat.ChatView(self.card(page, "Chat", "Enter sends", 0, 0), height=self.px(460))
+        talk.pack(fill="both", expand=True)
+        for minutes, text, author, own in ((0, "Is the new build ready?", "Alice Moreau", False), (2, "Yes, it is on the server.", "", True), (3, "Notes: https://docs.python.org/3/library/tkinter.html", "", True), (9, "Thanks, I will test it now.", "Alice Moreau", False)):
+            talk.add(text, author=author, own=own, time=start + datetime.timedelta(minutes=minutes))
+        talk.on_send = lambda text: talk.add(text, own=True) and None
+        centre = notifications.NotificationCentre(self.card(page, "Notifications", "", 0, 1), toast=self.toast, height=self.px(460))
+        centre.pack(fill="both", expand=True)
+        centre.post("Backup finished", "12 files were copied", kind="success", toast=False)
+        centre.post("Disk nearly full", "4 GB are left", kind="warning", toast=False)
 
     def docking(self, page: ttk.Frame) -> None:
         area = docking.DockArea(page, height=self.px(640))
@@ -587,6 +737,8 @@ class Gallery:
         status.add_panel("UTF-8", icon="globe", command=lambda: status.show_message("The encoding of this file", 2500))
         status.add_widget(feedback.ProgressBar(status, 60), width=self.px(120))
         body = self.card(page, "Pop-ups")
+        keys = [("Search", "Ctrl+K", "General"), ("Switch light and dark", "Ctrl+T", "General")]
+        self.row(body, lambda p: press.Button(p, "Shortcuts", lambda: shortcutsheet.ShortcutSheet(self.root, keys)))
         self.row(body, self.share_button, lambda p: self.keep("tour_button", press.Button(p, "Take the tour", self.tour, icon="help")), lambda p: press.Button(p, "Splash screen", self.splash), label="Over the page")
         self.row(body, lambda p: press.Button(p, "Choose a colour", self.choose_colour, icon="pipette"), lambda p: press.Button(p, "Choose a font", self.choose_font, icon="text_color"), label="Dialogs")
         self.row(self.card(page, "Printing", "PDF files, a preview and the printers of this computer"), lambda p: self.keep("print_button", press.Button(p, "Preview a report", self.print_report, kind="accent", icon="print")))

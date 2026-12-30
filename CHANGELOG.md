@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Database: DataSource takes dates, times and booleans by the declared type of a column, enforces foreign keys, refuses to overwrite or delete a row that changed elsewhere (`DataConflictError`, `post(overwrite=True)`), and follows a master with `follows` and `link`. DBGrid redraws only the rows that changed.
+- New database editors: DbText, DbNumber, DbDate, DbCheck, DbMemo, DbImage, DbLookup, and DbForm, which makes a form from the columns of a table.
+- New data components: PivotTable, Workbook, KanbanBoard, OrgChart, Repeater, ColumnBrowser, FileBrowser, and `xlsx` to read and write Excel files. DataGrid has `to_xlsx`.
+- New fields: TreeCombo, GridCombo, FontCombo, CodeInput, PhoneField, EmojiPicker, Calculator, CalcField and SignaturePad.
+- New display components: Barcode (with QR codes), AnimatedImage, SvgView, MapView, ImageEditor, Sunburst and Sankey. Chart has the kinds funnel, waterfall and boxplot.
+- New: Report for printed reports in bands with totals, PreferencesDialog, NotificationCentre, ChatView, UndoPanel, ShortcutSheet and AspectFrame.
+- Agenda shows repeating events (`recurrence.Rule`) and people or rooms side by side. Sheet merges cells. RichTextEditor has tables, which are printed as tables.
+- Message dialogs can offer "Do not show this again" (`remember` and `settings`).
+- Behaviour that changed: a delete or insert that breaks a foreign key now fails, a date column refuses plain numbers, and `DataSource.post()` returns False when nothing differs.
 - New components: FilterBuilder, SelectionBar, BusyOverlay, DurationField, GrowingText, ProgressButton, LinearGauge and YearHeatmap.
 - DataGrid sorts by several columns: Shift+click a further heading, or set `sort_columns`.
 - DataTree, TreeTable and ListView find text, highlight it, step through the matches and can show the matches only.

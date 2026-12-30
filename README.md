@@ -36,19 +36,20 @@ There are three styles: the modern one above, and `win95` and `beos` for program
 
 - Foundation: `theme`, `skin` (ttk styles), `paint` (smooth shapes), `look`, `ctl`, `tooltip`, `icons`, `imaging`
 - Actions: `press` (Button, IconButton), `buttons` (Switch, SplitButton, ButtonGroup, LinkLabel), `progressbutton` (ProgressButton)
-- Input: `toggles` (Checkbox, Radio), `slider` (Slider, NumberStepper), `sliders` (RangeSlider, Dial, Rating), `fields`, `search`, `filedrop`, `input`, `entries` (PasswordEntry, IpEntry), `spin` (DomainSpinner, ScrollBar), `duration` (DurationField), `growingtext` (GrowingText)
-- Pickers: `pickers` (dates, times, colours, long lists), `lookup`, `daterange` (DateRangeField, DateTimeField)
+- Input: `toggles` (Checkbox, Radio), `slider` (Slider, NumberStepper), `sliders` (RangeSlider, Dial, Rating), `fields`, `search`, `filedrop`, `input`, `entries` (PasswordEntry, IpEntry), `spin` (DomainSpinner, ScrollBar), `duration` (DurationField), `growingtext` (GrowingText), `codeinput` (CodeInput), `phonefield` (PhoneField), `calcfield` (Calculator, CalcField), `signaturepad` (SignaturePad)
+- Pickers: `pickers` (dates, times, colours, long lists), `lookup`, `daterange` (DateRangeField, DateTimeField), `treecombo` (TreeCombo), `gridcombo` (GridCombo), `fontcombo` (FontCombo), `emojipicker` (EmojiPicker)
 - Cards: `cards` (Card, StatCard, EmptyState, Timeline)
-- Status: `feedback` (ProgressBar, ProgressRing, Alert, Chip, Skeleton, Sparkline), `indicators`, `lineargauge` (LinearGauge), `busyoverlay` (BusyOverlay), `toast`
+- Status: `feedback` (ProgressBar, ProgressRing, Alert, Chip, Skeleton, Sparkline), `indicators`, `lineargauge` (LinearGauge), `busyoverlay` (BusyOverlay), `toast`, `notifications` (NotificationCentre)
 - Navigation: `navigation` (Sidebar, Toolbar, Stepper, Pagination, Drawer, CommandPalette, PopupMenu)
 - Windows: `window` (AppWindow, MenuBar, StatusBar, SplashScreen), `docking` (DockArea), `mdi` (MdiArea), `rebar` (CoolBar), `ribbon` (Ribbon), `popover` (Popover, Tour), `choosers` (ColorDialog, FontDialog)
-- Data views: `grid` (with frozen columns, sorting by several columns, groups, totals and CSV), `filterbuilder` (FilterBuilder), `selectionbar` (SelectionBar), `agenda` (a calendar of events), `tree`, `treetable` (TreeTable), `sheet` (Sheet, a spreadsheet with formulas), `listview` (ListView), `tiles`, `duallist`, `propgrid`, `table`, `records`, `model`, `bind`, `value`, `validate`, `cells`
-- Containers: `pages` (Wizard, DocumentTabs with tabs that tear off), `panes`, `scroll`, `layouts` (FlowPanel, UniformGrid, FormLayout, anchor), `bars` (InfoBar, HeaderBar, Revealer, Flyout)
-- Display: `shapes`, `chart` (14 kinds, zoom, SVG), `markdown`, `imageview`, `carousel`, `treemap` (TreeMap), `gantt` (Gantt), `yearheatmap` (YearHeatmap), `scene` (SceneView, movable shapes)
-- Editors: `codeview` (CodeEditor), `richtext` (RichTextEditor), `rich_format` (Markdown and HTML), `hexview` (HexEditor), `diffview` (DiffViewer), `nodes` (NodeEditor)
-- Paper: `print_layout` (Document), `printing` (PrintPreview, PrintDialog), `pdf`
-- Dialogs and runtime: `dialogs`, `sysdialogs` (SaveDialog, AboutDialog, PageSetupDialog), `runtime`, `thread`, `tasks`, `asyncs`, `cursor`
-- Services: `actions`, `undo`, `find`, `settings`, `errors`, `events`, `logging`, `schedule`, `i18n`, `help`, `tray`, `net`, `dnd`
+- Data views: `grid` (with frozen columns, sorting by several columns, groups, totals and CSV), `filterbuilder` (FilterBuilder), `selectionbar` (SelectionBar), `agenda` (a calendar of events), `tree`, `treetable` (TreeTable), `sheet` (Sheet, a spreadsheet with formulas), `listview` (ListView), `tiles`, `duallist`, `propgrid`, `repeater` (Repeater, rows made of any widgets), `columnbrowser` (ColumnBrowser), `filebrowser` (FileBrowser), `kanban` (KanbanBoard), `orgchart` (OrgChart), `pivot` (PivotTable) and `pivot_data`, `workbook` (Workbook, sheets with tabs), `xlsx` (Excel files), `recurrence` (Rule, repeating events), `table`, `records`, `model`, `bind`, `value`, `validate`, `cells`
+- Database: `runtime` (DataSource over SQLite, with foreign keys, master and detail, and a check for rows changed elsewhere; DBGrid, DBNavigator), `dbfields` (DbForm and an editor for each kind of column)
+- Containers: `pages` (Wizard, DocumentTabs with tabs that tear off), `panes`, `scroll`, `layouts` (FlowPanel, UniformGrid, FormLayout, anchor), `aspectframe` (AspectFrame), `bars` (InfoBar, HeaderBar, Revealer, Flyout)
+- Display: `shapes`, `chart` (17 kinds, zoom, SVG), `sunburst` (Sunburst), `sankey` (Sankey), `svgview` (SvgView), `animation` (AnimatedImage), `barcode` (Barcode, also QR), `mapview` (MapView), `markdown`, `imageview`, `carousel`, `treemap` (TreeMap), `gantt` (Gantt), `yearheatmap` (YearHeatmap), `scene` (SceneView, movable shapes)
+- Editors: `codeview` (CodeEditor), `richtext` (RichTextEditor), `rich_format` (Markdown and HTML), `hexview` (HexEditor), `diffview` (DiffViewer), `nodes` (NodeEditor), `imageeditor` (ImageEditor), `chat` (ChatView)
+- Paper: `print_layout` (Document), `reports` (Report, bands with totals), `printing` (PrintPreview, PrintDialog), `pdf`
+- Dialogs and runtime: `dialogs`, `sysdialogs` (SaveDialog, AboutDialog, PageSetupDialog), `preferences` (PreferencesDialog), `shortcutsheet` (ShortcutSheet), `runtime`, `thread`, `tasks`, `asyncs`, `cursor`
+- Services: `actions`, `undo`, `undopanel` (UndoPanel), `find`, `settings`, `errors`, `events`, `logging`, `schedule`, `i18n`, `help`, `tray`, `net`, `dnd`
 
 Expression bindings in `bind` accept names, attributes, comparisons and boolean operators. Calls, imports and private names are refused.
 
@@ -87,7 +88,7 @@ The programs that keep data write it under your configuration folder (`~/.config
 
 ## Website
 
-The website has a guide and a reference page for each of the 196 components. The pages are in `site/pages`, one file each. Names, types and defaults in the reference are read from the source, and the descriptions are in `site/reference/<module>.toml`; `python3 scripts/api.py <module>` lists what is not described yet or no longer exists. `make site` puts them together with the shared header, menu and search in `build/site`, where `index.html` opens in a browser. `python3 scripts/site_shots.py` takes the pictures again. `.github/workflows/pages.yml` builds and publishes the website when `main` or `master` changes, once GitHub Pages is set to "GitHub Actions" in the settings of the repository.
+The website has a guide and a reference page for each of the 238 components. The pages are in `site/pages`, one file each. Names, types and defaults in the reference are read from the source, and the descriptions are in `site/reference/<module>.toml`; `python3 scripts/api.py <module>` lists what is not described yet or no longer exists. `make site` puts them together with the shared header, menu and search in `build/site`, where `index.html` opens in a browser. `python3 scripts/site_shots.py` takes the pictures again. `.github/workflows/pages.yml` builds and publishes the website when `main` or `master` changes, once GitHub Pages is set to "GitHub Actions" in the settings of the repository.
 
 ## Test
 

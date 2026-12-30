@@ -12,9 +12,9 @@ import pytest
 
 SHOWCASE = Path(__file__).resolve().parents[1] / "examples" / "showcase.py"
 TESTS_PER_PART = 1  # for scripts/run_tests.py: every page builds the whole window
-INPUTS = ("buttons", "fields", "selection", "pickers")
-DATA = ("overview", "grid", "lists", "charts", "calendar", "pictures")
-STRUCTURE = ("feedback", "indicators", "navigation", "docking", "windows", "editors", "writing")
+INPUTS = ("buttons", "fields", "selection", "pickers", "entry")
+DATA = ("overview", "grid", "lists", "charts", "calendar", "pictures", "records", "analysis", "planning")
+STRUCTURE = ("feedback", "messages", "indicators", "navigation", "docking", "windows", "editors", "writing")
 
 
 @pytest.fixture
