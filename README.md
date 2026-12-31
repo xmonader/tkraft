@@ -57,7 +57,7 @@ Expression bindings in `bind` accept names, attributes, comparisons and boolean 
 
 ## Examples
 
-`examples/` holds 18 programs, each small enough to read in one sitting and each driven by a test. Start with the launcher: it lists them, shows the source of the chosen one and runs it.
+`examples/` holds 23 programs, each small enough to read in one sitting and each driven by a test. Start with the launcher: it lists them, shows the source of the chosen one and runs it.
 
 ```bash
 python3 examples/launcher.py
@@ -83,6 +83,11 @@ python3 examples/launcher.py
 | `timer.py` | A focus timer that stays right after the computer slept | `schedule`, `feedback.ProgressRing`, `slider` |
 | `signup.py` | A wizard in four steps that checks each field as you type | `navigation.Stepper`, `validate`, `propgrid` |
 | `responsive.py` | Background work with progress and cancel | `tasks`, `logging` |
+| `regex_tester.py` | Test a regular expression with flags on sample text, with every match in a table | `codeview`, `grid`, `toggles`, `panes` |
+| `sqlite_studio.py` | Browse a SQLite database, edit its tables and run SQL queries | `runtime`, `dbfields`, `codeview`, `tree`, `grid` |
+| `habit_heatmap.py` | Habits as a year heatmap, with streaks and days to mark | `yearheatmap`, `cards`, `buttons` |
+| `hex_viewer.py` | A read-only hex viewer with text and byte search | `hexview`, `toggles`, `buttons`, `window` |
+| `json_tree_viewer.py` | Edit JSON beside its tree, with errors marked in the editor | `codeview`, `tree`, `panes` |
 
 The programs that keep data write it under your configuration folder (`~/.config` on Linux), never into the repository.
 
